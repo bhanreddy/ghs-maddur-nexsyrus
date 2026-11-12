@@ -2,7 +2,7 @@ import { TourTarget } from '@/src/features/app-tour';
 import * as Crypto from 'expo-crypto';
 import DriverTrackingHealth from '../../src/components/DriverTrackingHealth';
 import { useTransportPolling } from '../../src/hooks/useTransportPolling';
-import React, { useState, useCallback, useEffect, useRef } from 'react';
+import React, { useState, useCallback, useEffect, useRef, useMemo } from 'react';
 import {
   View,
   Text,
@@ -17,7 +17,6 @@ import {
 } from 'react-native';
 import * as Location from 'expo-location';
 import { Ionicons } from '@expo/vector-icons';
-import { useFocusEffect } from 'expo-router';
 import ScreenLayout from '../../src/components/ScreenLayout';
 import StudentHeader from '../../src/components/StudentHeader';
 import { api } from '../../src/services/apiClient';
@@ -29,7 +28,6 @@ import { useTranslation } from 'react-i18next';
 import { driverDateLocale } from '../../src/utils/driverI18n';
 import {
   setDriverNextStopTarget,
-  postBusLocation,
   startDriverLocationUpdates,
   stopDriverLocationUpdates,
 } from '../../src/services/driverLocationTask';
@@ -95,8 +93,6 @@ export default function DriverTripScreen() {
   const [confirmComplete, setConfirmComplete] = useState(false);
   const [confirmSos, setConfirmSos] = useState(false);
   const [sosSending, setSosSending] = useState(false);
-  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const foregroundWatchRef = useRef<Location.LocationSubscription | null>(null);
   const { theme } = useTheme();
   const { requestPermissions: requestDriverLocationPermissions, disclosureModal } = useDriverLocationPermission();
   const { t, i18n } = useTranslation();
@@ -130,7 +126,7 @@ export default function DriverTripScreen() {
   useTransportPolling(() => loadTrip(true), 10000, `${selectedRouteId}:${selectedLeg}`);
 
   const trip = payload?.trip;
-  const stops = payload?.stops ?? [];
+  const stops = useMemo(() => payload?.stops ?? [], [payload?.stops]);
 
   const stopAllLocationTracking = stopDriverLocationUpdates;
   useEffect(() => {

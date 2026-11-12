@@ -109,15 +109,15 @@ it('keeps the boot gate and retries when secure storage is temporarily locked', 
   expect(context.user?.userId).toBe('staff-1');
 });
 
-it('opens with the remembered login after the live SDK restore stalls', async () => {
+it('opens with the remembered login immediately while live SDK restore stalls', async () => {
   (AuthService.restorePersistedSession as jest.Mock).mockReturnValue(new Promise(() => {}));
   (AuthService.refreshSession as jest.Mock).mockReturnValue(new Promise(() => {}));
   await mount();
-  expect(context.loading).toBe(true);
-  expect(context.authChecked).toBe(false);
-  await tick(7999);
-  expect(context.loading).toBe(true);
-  await tick(1);
+  expect(context.loading).toBe(false);
+  expect(context.authChecked).toBe(true);
+  expect(context.user?.userId).toBe('staff-1');
+  expect(supabase.auth.onAuthStateChange).toHaveBeenCalledTimes(1);
+  await tick(8000);
   expect(context.loading).toBe(false);
   expect(context.authChecked).toBe(true);
   expect(context.user?.userId).toBe('staff-1');
@@ -141,14 +141,17 @@ it('does not block startup on session-policy metadata', async () => {
   expect(context.user?.userId).toBe('staff-1');
 });
 
-it('does not subscribe or publish a late restore after unmount', async () => {
+it('unsubscribes immediately and ignores a late restore after unmount', async () => {
   let finish!: (value: typeof saved) => void;
   (AuthService.restorePersistedSession as jest.Mock).mockReturnValue(new Promise((resolve) => { finish = resolve; }));
   await mount();
   await act(async () => { root?.unmount(); });
   root = undefined;
-  await act(async () => { finish(saved); });
-  expect(supabase.auth.onAuthStateChange).not.toHaveBeenCalled();
+  const beforeUnmount = context.session;
+  await act(async () => { finish({ ...saved, tokenExpiresAt: Date.now() + 7200000 }); });
+  expect(supabase.auth.onAuthStateChange).toHaveBeenCalledTimes(1);
+  expect(unsubscribe).toHaveBeenCalledTimes(1);
+  expect(context.session).toBe(beforeUnmount);
 });
 
 it('does not rotate a healthy session on every native foreground transition', async () => {
@@ -210,4 +213,38 @@ it('waits for driver tracking to stop before changing the live account', async (
   expect(AuthService.switchAccount).not.toHaveBeenCalled();
   await act(async () => { stop(); await switching; });
   expect(AuthService.switchAccount).toHaveBeenCalledWith('staff-1');
+});
+
+it('adopts a recovered session silently after the dashboard is available', async () => {
+  let finish!: (value: typeof saved) => void;
+  (AuthService.restorePersistedSession as jest.Mock).mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+  await mount();
+  expect(context.loading).toBe(false);
+  expect(context.authChecked).toBe(true);
+  const renewed = { ...saved, supabaseSession: { ...saved.supabaseSession, access_token: 'renewed' } };
+  await act(async () => { finish(renewed); });
+  expect(context.session).toBe(renewed);
+  expect(context.loading).toBe(false);
+});
+
+it('does not restore an old account after signing out during background recovery', async () => {
+  let finish!: (value: typeof saved) => void;
+  (AuthService.restorePersistedSession as jest.Mock).mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+  await mount();
+  await act(async () => { await context.signOutKeepAccount(); });
+  await act(async () => { finish(saved); });
+  expect(context.user).toBeNull();
+  expect(AuthService.refreshSession).not.toHaveBeenCalled();
+});
+
+it('does not overwrite a switched account with a late startup restore', async () => {
+  let finish!: (value: typeof saved) => void;
+  (AuthService.restorePersistedSession as jest.Mock).mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+  await mount();
+  const target = { ...saved, validatedUser: { ...saved.validatedUser, userId: 'staff-2' } };
+  (requireFingerprintForVaultAccount as jest.Mock).mockResolvedValue({ allowed: true });
+  (AuthService.switchAccount as jest.Mock).mockResolvedValue({ session: target });
+  await act(async () => { await context.switchAccount('staff-2'); });
+  await act(async () => { finish(saved); });
+  expect(context.user?.userId).toBe('staff-2');
 });

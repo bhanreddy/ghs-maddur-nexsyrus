@@ -7,7 +7,7 @@ import { AuthProvider, useAuth } from '../src/hooks/useAuth';
 import { ThemeProvider, ThemeContext } from '../src/context/ThemeContext';
 import { ThemeProvider as NavThemeProvider, DefaultTheme, DarkTheme } from '@react-navigation/native';
 import { StatusBar } from 'expo-status-bar';
-import { useContext, useState, useEffect } from 'react';
+import { useContext, useState, useEffect, useCallback } from 'react';
 import { View, Text, ScrollView, Platform, StyleSheet, Alert, useWindowDimensions } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { KeyboardProvider } from 'react-native-keyboard-controller';
@@ -49,11 +49,11 @@ import FestivalPosterGate from '../src/components/FestivalPosterGate';
 import PopupQueueProvider from '../src/features/popups/components/PopupQueueProvider';
 import { TourProvider, TourOverlayHost } from '../src/features/app-tour';
 import { selectDisposableVersionCacheKeys } from '../src/utils/updateCachePolicy';
-import AppStartupScreen from '../src/components/AppStartupScreen';
+import StartupSplashHandoff from '../src/components/StartupSplashHandoff';
 
 export { default as ErrorBoundary } from '../src/components/RouteErrorBoundary';
 
-// Keep the splash screen visible while we fetch resources
+// Keep one native launch screen until local identity and privacy are ready.
 void SplashScreen.preventAutoHideAsync().catch(() => {});
 
 function hideSplash() {
@@ -61,12 +61,11 @@ function hideSplash() {
 }
 
 export default function Layout() {
-  const [loaded, error] = useFonts({
+  // Preload icons alongside local session restoration, never ahead of it.
+  useFonts({
     ...FontAwesome5.font
   });
 
-  const [fontWaitExpired, setFontWaitExpired] = useState(false);
-  const appReady = loaded || Boolean(error) || fontWaitExpired;
   const [buildConfigError, setBuildConfigError] = useState<string | null>(null);
   const { updateRequired } = useVersionCheck();
   const playUpdate = usePlayStoreUpdate(updateRequired);
@@ -123,17 +122,6 @@ export default function Layout() {
 
 
 
-  useEffect(() => {
-    if (loaded || error) return;
-    // Icons can finish loading later; they must never hold the entire app open.
-    const timer = setTimeout(() => setFontWaitExpired(true), 3000);
-    return () => clearTimeout(timer);
-  }, [loaded, error]);
-
-  if (!appReady) {
-    return <AppStartupScreen onLayout={hideSplash} />;
-  }
-
   if (updateRequired) {
     return (
       <View style={styles.gestureRoot} onLayout={hideSplash}>
@@ -161,7 +149,7 @@ export default function Layout() {
   }
 
   return (
-    <View style={[styles.gestureRoot, { backgroundColor: '#FFFFFF' }]} onLayout={hideSplash}>
+    <View style={[styles.gestureRoot, { backgroundColor: '#FFFFFF' }]}>
       <AuthProvider>
         <ThemeProvider>
           <KeyboardProvider>
@@ -177,6 +165,8 @@ export default function Layout() {
 
 function ThemeSyncWrapper({ playUpdate }: { playUpdate: PlayStoreUpdateController }) {
   const { theme, isDark } = useContext(ThemeContext);
+  const [privacyReady, setPrivacyReady] = useState(false);
+  const onPrivacyReady = useCallback((ready: boolean) => setPrivacyReady(ready), []);
   const getSchoolHeader = useSchoolHeader();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
@@ -256,12 +246,11 @@ function ThemeSyncWrapper({ playUpdate }: { playUpdate: PlayStoreUpdateControlle
         <TourOverlayHost />
 
         <Toast config={toastConfig} />
-        {/* Global Animated Splash Screen Overlay removed - now native AnimatedSplash handles this */}
-
         {/* Fingerprint lock — last child so it covers every screen, toast, and
             overlay above. Renders nothing on web/Tauri or for accounts that
             have not opted in. */}
-        <FingerprintLockGate />
+        <StartupSplashHandoff privacyReady={privacyReady} />
+        <FingerprintLockGate onReadyChange={onPrivacyReady} />
       </GestureHandlerRootView>
     </NavThemeProvider>);
 

@@ -274,6 +274,8 @@
     "resume": "Resume",
     "replay": "Replay",
     "bus_left": "Bus left",
+    "reached": "Reached",
+    "skipped": "Skipped",
     "upcoming": "Upcoming",
     "route_ended": "Route ended",
     "simulated_at": "Simulated · {{time}}",

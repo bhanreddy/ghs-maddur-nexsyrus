@@ -34,6 +34,7 @@ import LogoLoader from '../../src/components/LogoLoader';
 import { BusAttendanceService } from '../../src/services/busAttendanceService';
 import LiveBusMap, { LiveStop } from '../../src/components/LiveBusMap';
 import LiveRouteTracker from '../../src/components/LiveRouteTracker';
+import { isBusAtStop, hasBusDeparted } from '../../src/services/transportStopState';
 import { fixAgeSeconds, hasMapCoordinate } from '../../src/services/transportMapModel';
 import {
   interpolateRouteCoordinate,
@@ -93,6 +94,8 @@ type BusPayload = {
     longitude?: number | null;
     status?: string | null;
     reached_at?: string | null;
+    arrival_time?: string | null;
+    departure_time?: string | null;
   }[];
   current_stop?: { id: string; name: string; stop_order: number; status?: string } | null;
   stops_until_boarding?: number | null;
@@ -413,8 +416,9 @@ export default function StudentBusTrackerScreen() {
   const boarding = data.boarding_stop;
   const boardingStopId = data.boarding_stop_id;
   const until = data.stops_until_boarding;
-  const atYourStop =
-    isLive && boardingStopId != null && data.current_stop?.id === boardingStopId && data.current_stop?.status === 'arrived';
+  const currentStop = stops.find(isBusAtStop) || data.current_stop;
+  const atYourStop = isLive && boardingStopId != null
+    && currentStop?.id === boardingStopId && isBusAtStop(currentStop);
 
   const statusLabel = isLive
     ? t('busTracker.status_in_progress')
@@ -883,15 +887,15 @@ export default function StudentBusTrackerScreen() {
             const isReached = reachedFromServer || reachedInSimulation;
             const isCurrent = routeSimulationActive
               ? idx === simulationJourneyIndex
-              : isLive && stop.id === data.current_stop?.id;
+              : isLive && stop.id === currentStop?.id;
             const isBoardingStop = stop.id === boardingStopId;
             const isLast = idx === stops.length - 1;
             const isUpcoming = !isReached && !isCurrent;
             const simulatedStopTime = simulationClockRef.current
               ? simulationClockRef.current + idx * 4 * 60_000
               : null;
-            const reachedTime = stop.reached_at
-              ? new Date(stop.reached_at)
+            const reachedTime = stop.reached_at || stop.arrival_time
+              ? new Date((stop.reached_at || stop.arrival_time)!)
               : simulatedStopTime != null
                 ? new Date(simulatedStopTime)
                 : null;
@@ -904,7 +908,9 @@ export default function StudentBusTrackerScreen() {
                 ? t('busTracker.route_ended')
                 : t('busTracker.bus_here')
               : isReached
-                ? t('busTracker.bus_left')
+                ? stop.status === 'skipped'
+                  ? t('busTracker.skipped')
+                  : hasBusDeparted(stop) ? t('busTracker.bus_left') : t('busTracker.reached')
                 : routeSimulationActive
                   ? t('busTracker.upcoming')
                   : t('busTracker.pending');

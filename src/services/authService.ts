@@ -1232,9 +1232,8 @@ export const AuthService = {
     const session = await readPersistedAuthSession();
     if (!session) return null;
     // Restore the locally validated app identity immediately, even when its
-    // short-lived access token is stale. AuthProvider explicitly awaits live
-    // client hydration during boot; this local read never starts a second,
-    // unobserved recovery job.
+    // short-lived access token is stale. AuthProvider repairs the live client
+    // in the background; this local read never starts a second recovery job.
     return session;
   },
 

@@ -9,7 +9,7 @@ jest.mock('./staffBiometricService', () => ({ staffBiometricService: {
   getStoredRegistration: jest.fn(async () => ({ devicePublicKey: 'device-key', keyAlias: 'alias' })),
 } }));
 
-import { api } from './apiClient';
+import { api, registerSessionRecoveryCallback } from './apiClient';
 import { supabase } from './supabaseConfig';
 import { getActiveContextId } from './activeContextStore';
 const fetchMock = global.fetch as jest.Mock;
@@ -43,4 +43,28 @@ it.each([401, 403])('returns a target validation failure (%s) without recovering
   expect(fetchMock).toHaveBeenCalledTimes(1);
   expect(supabase.auth.getSession).not.toHaveBeenCalled();
   expect(supabase.auth.refreshSession).not.toHaveBeenCalled();
+});
+
+it('holds cold-start dashboard requests behind shared session recovery without blocking the UI', async () => {
+  (supabase.auth.getSession as jest.Mock).mockResolvedValue({ data: { session: null } });
+  let finish!: (session: any) => void;
+  const recover = jest.fn(() => new Promise<any>((resolve) => { finish = resolve; }));
+  registerSessionRecoveryCallback(recover);
+  fetchMock.mockResolvedValue({
+    ok: true, status: 200, headers: { get: () => null },
+    json: async () => ({ success: true, school_id: 12, data: { ready: true } }),
+  });
+  const first = api.get('/dashboard/startup-metrics', undefined, { silent: true });
+  const second = api.get('/dashboard/startup-notices', undefined, { silent: true });
+  // Both requests can wait asynchronously while the cached dashboard renders.
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(recover).toHaveBeenCalledTimes(1);
+  expect(fetchMock).not.toHaveBeenCalled();
+  finish({ access_token: 'restored-token', refresh_token: 'refresh', expires_at: Date.now() / 1000 + 3600, user: { id: 'staff-1' } });
+  await expect(Promise.all([first, second])).resolves.toEqual([{ ready: true }, { ready: true }]);
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  for (const [, request] of fetchMock.mock.calls) {
+    expect(request.headers.Authorization).toBe('Bearer restored-token');
+  }
 });

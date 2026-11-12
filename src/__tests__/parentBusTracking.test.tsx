@@ -81,3 +81,27 @@ it('marks fixes older than thirty seconds as delayed and passes the accuracy rad
   expect(props.isFresh).toBe(false);
   expect(props.accuracy).toBe(35);
 });
+
+
+it('shows the bus here after GPS reaches the boarding stop before departure', async () => {
+  assignment.stops = stops.map(stop => stop.id === 'b' ? { ...stop, status: 'completed',
+    arrival_time: '2026-11-03T02:59:55Z', reached_at: '2026-11-03T02:59:55Z', departure_time: null } : stop);
+  live.stops = assignment.stops;
+  assignment.current_stop = null; // Older backend summary may omit the completed checkpoint.
+  await render();
+  const text = tree.root.findAllByType(Text).map((node: any) => node.props.children);
+  expect(text).toContain('busTracker.head_to_boarding');
+  expect(text).toContain('busTracker.bus_here');
+});
+
+it('shows departure only after the GPS-reached stop has a departure time', async () => {
+  assignment.stops = stops.map(stop => ({ ...stop, status: 'completed',
+    arrival_time: '2026-11-03T02:59:40Z', departure_time: '2026-11-03T02:59:55Z' }));
+  live.stops = assignment.stops;
+  assignment.current_stop = null;
+  await render();
+  const text = tree.root.findAllByType(Text).map((node: any) => node.props.children);
+  expect(text).not.toContain('busTracker.head_to_boarding');
+  expect(text).not.toContain('busTracker.bus_here');
+  expect(text).toContain('busTracker.bus_left');
+});

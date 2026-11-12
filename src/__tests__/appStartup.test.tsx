@@ -2,7 +2,7 @@
 jest.mock('expo-router', () => {
   const Stack = ({ children }: any) => children;
   Stack.Screen = function Screen() { return null; };
-  return { Stack };
+  return { Stack, useSegments: jest.fn(() => ['staff', 'dashboard']), Redirect: jest.fn(() => null) };
 });
 jest.mock('expo-font', () => ({ useFonts: jest.fn(() => [false, null]) }));
 jest.mock('@expo/vector-icons', () => ({ FontAwesome5: { font: {} } }));
@@ -16,14 +16,18 @@ jest.mock('../constants/school', () => ({ validateBuildConfig: jest.fn() }));
 jest.mock('../i18n', () => ({}));
 jest.mock('../hooks/useAuth', () => ({
   AuthProvider: ({ children }: any) => children,
-  useAuth: () => ({ user: null, authChecked: true, loading: false }),
+  useAuth: jest.fn(() => ({ user: null, authChecked: true, loading: false })),
 }));
 jest.mock('../hooks/useNotifications', () => ({ useNotifications: jest.fn() }));
 jest.mock('../hooks/useAuthGuard', () => ({ useAuthGuard: jest.fn() }));
 jest.mock('../hooks/useNotificationObserver', () => ({ useNotificationObserver: jest.fn() }));
 jest.mock('../hooks/useAdminScreenUsage', () => ({ useAdminScreenUsage: jest.fn() }));
 jest.mock('../components/AuthGate', () => ({ AuthGate: ({ children }: any) => children }));
-jest.mock('../components/FingerprintLockGate', () => () => null);
+jest.mock('../components/FingerprintLockGate', () => ({ __esModule: true, default: function MockFingerprintLockGate({ onReadyChange }: any) {
+  const React = require('react');
+  React.useEffect(() => { onReadyChange?.(true); }, [onReadyChange]);
+  return null;
+} }));
 jest.mock('../components/SchoolRibbon', () => ({
   __esModule: true, default: () => null, MOBILE_RIBBON_CONTENT_HEIGHT: 48,
   SCHOOL_RIBBON_OVERLAP: 8, WEB_DESKTOP_RIBBON_MIN_WIDTH: 900,
@@ -45,36 +49,77 @@ import React from 'react';
 import * as SplashScreen from 'expo-splash-screen';
 import { useFonts } from 'expo-font';
 import Layout, { ErrorBoundary } from '../../app/_layout';
-import { AuthProvider } from '../hooks/useAuth';
+import { AuthProvider, useAuth } from '../hooks/useAuth';
+import { Redirect, useSegments } from 'expo-router';
+import StartupSplashHandoff from '../components/StartupSplashHandoff';
+import StartupRoute from '../../app/index';
 import AppStartupScreen from '../components/AppStartupScreen';
 import RouteErrorBoundary from '../components/RouteErrorBoundary';
 const renderer = require('react-test-renderer');
 const { act } = renderer;
 let root: any;
 
-beforeEach(() => { jest.useFakeTimers(); jest.clearAllMocks(); (useFonts as jest.Mock).mockReturnValue([false, null]); });
+beforeEach(() => {
+  jest.useFakeTimers(); jest.clearAllMocks();
+  (useFonts as jest.Mock).mockReturnValue([false, null]);
+  (useAuth as jest.Mock).mockReturnValue({ user: null, authChecked: true, loading: false });
+  (useSegments as jest.Mock).mockReturnValue(['staff', 'dashboard']);
+});
 afterEach(async () => { await act(async () => { root?.unmount(); }); root = undefined; jest.useRealTimers(); jest.restoreAllMocks(); });
 
-it('shows native loading content before dismissing the splash screen', async () => {
-  const hide = jest.spyOn(SplashScreen, 'hideAsync').mockResolvedValue(undefined);
+it('starts session restoration immediately even when icon fonts never load', async () => {
   await act(async () => { root = renderer.create(<Layout />); });
-  const startup = root.root.findByType(AppStartupScreen);
-  expect(hide).not.toHaveBeenCalled();
-  await act(async () => { startup.props.onLayout(); });
-  expect(hide).toHaveBeenCalled();
-});
-
-it('mounts the app when icon font loading never settles', async () => {
-  await act(async () => { root = renderer.create(<Layout />); });
-  expect(root.root.findAllByType(AuthProvider)).toHaveLength(0);
-  await act(async () => { jest.advanceTimersByTime(3000); });
   expect(root.root.findAllByType(AuthProvider)).toHaveLength(1);
+  expect(root.root.findAllByType(AppStartupScreen)).toHaveLength(0);
 });
 
 it('mounts immediately when font loading fails', async () => {
   (useFonts as jest.Mock).mockReturnValue([false, new Error('asset unavailable')]);
   await act(async () => { root = renderer.create(<Layout />); });
   expect(root.root.findAllByType(AuthProvider)).toHaveLength(1);
+});
+
+it('keeps the native splash until auth, privacy, and the destination are ready', async () => {
+  const hide = jest.spyOn(SplashScreen, 'hideAsync').mockResolvedValue(undefined);
+  (useAuth as jest.Mock).mockReturnValue({ authChecked: false });
+  await act(async () => { root = renderer.create(<StartupSplashHandoff privacyReady={false} />); });
+  await act(async () => { jest.advanceTimersByTime(100); });
+  expect(hide).not.toHaveBeenCalled();
+  (useAuth as jest.Mock).mockReturnValue({ authChecked: true });
+  await act(async () => { root.update(<StartupSplashHandoff privacyReady={false} />); });
+  await act(async () => { jest.advanceTimersByTime(100); });
+  expect(hide).not.toHaveBeenCalled();
+  (useSegments as jest.Mock).mockReturnValue([]);
+  await act(async () => { root.update(<StartupSplashHandoff privacyReady />); });
+  await act(async () => { jest.advanceTimersByTime(100); });
+  expect(hide).not.toHaveBeenCalled();
+  (useSegments as jest.Mock).mockReturnValue(['staff', 'dashboard']);
+  await act(async () => { root.update(<StartupSplashHandoff privacyReady />); });
+  expect(hide).not.toHaveBeenCalled();
+  await act(async () => { jest.advanceTimersByTime(100); });
+  expect(hide).toHaveBeenCalledTimes(1);
+});
+
+it('cancels splash dismissal if the privacy decision becomes pending', async () => {
+  const hide = jest.spyOn(SplashScreen, 'hideAsync').mockResolvedValue(undefined);
+  await act(async () => { root = renderer.create(<StartupSplashHandoff privacyReady />); });
+  await act(async () => { root.update(<StartupSplashHandoff privacyReady={false} />); });
+  await act(async () => { jest.advanceTimersByTime(100); });
+  expect(hide).not.toHaveBeenCalled();
+});
+
+it('routes the remembered account straight to its dashboard without an animation', async () => {
+  (useAuth as jest.Mock).mockReturnValue({ user: { role: { code: 'staff' } }, authChecked: true, loading: false });
+  await act(async () => { root = renderer.create(<StartupRoute />); });
+  expect(root.root.findByType(Redirect).props.href).toBe('/staff/dashboard');
+  expect(root.root.findAllByType(AppStartupScreen)).toHaveLength(0);
+});
+
+it('does not redirect to welcome on a timer while local storage is still locked', async () => {
+  (useAuth as jest.Mock).mockReturnValue({ user: null, authChecked: false, loading: true });
+  await act(async () => { root = renderer.create(<StartupRoute />); });
+  await act(async () => { jest.advanceTimersByTime(10000); });
+  expect(root.root.findAllByType(Redirect)).toHaveLength(0);
 });
 
 it('exports the Expo Router error-prop fallback from the root layout', () => {

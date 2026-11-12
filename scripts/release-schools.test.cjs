@@ -8,6 +8,8 @@ const os = require('node:os');
 const { spawnSync } = require('node:child_process');
 const { parseEnv, profileFor, childEnv, parseBuilds, loadConfig, inspectSchool } = require('./release-schools.cjs');
 const runner = path.join(__dirname, 'release-schools.cjs');
+const githubRunner = path.join(__dirname, 'github-push.cjs');
+const fullRunner = path.join(__dirname, 'github-eas-release.cjs');
 
 function write(file, content, executable = false) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -147,7 +149,7 @@ test('full release preserves source, pushes overlay, submits once, resumes witho
   const accountConfig = path.join(f.root, 'accounts', 'group.json');
   write(accountConfig, { extends: '../config.json', account: 'group' });
   const before = run('git', ['-C', f.source, 'status', '--porcelain']);
-  const result = spawnSync(process.execPath, [runner, '--config', accountConfig, '--execute'], { env: f.env, encoding: 'utf8' });
+  const result = spawnSync(process.execPath, [fullRunner, '--config', accountConfig, '--execute'], { env: f.env, encoding: 'utf8' });
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
   const dir = path.join(f.root, 'runs', fs.readdirSync(path.join(f.root, 'runs'))[0]);
   const state = JSON.parse(fs.readFileSync(path.join(dir, 'state.json')));
@@ -155,6 +157,9 @@ test('full release preserves source, pushes overlay, submits once, resumes witho
   assert.equal(narrowedResume.status, 1);
   assert.match(narrowedResume.stderr, /original frozen configuration and selection/);
   assert.equal(state.progress.test.phase, 'submitted');
+  const wrongResume = spawnSync(process.execPath, [githubRunner, '--resume', dir, '--execute'], { env: f.env, encoding: 'utf8' });
+  assert.equal(wrongResume.status, 1);
+  assert.match(wrongResume.stderr, /requires a git-only run/);
   assert.equal(run('git', ['--git-dir', f.remote, 'show', 'main:common.txt']), 'dirty latest code');
   assert.equal(run('git', ['--git-dir', f.remote, 'show', 'main:new-module.txt']), 'untracked feature');
   assert.equal(run('git', ['--git-dir', f.remote, 'show', 'main:modules/custom/android/NativeModule.kt']), 'native module code');
@@ -170,7 +175,7 @@ test('full release preserves source, pushes overlay, submits once, resumes witho
   assert.ok(calls[0].args.includes('--no-wait'));
   assert.equal(calls[0].envSchool, '7');
   assert.match(fs.readFileSync(f.env.MOCK_TYPECHECK_CALLS, 'utf8'), /work[/\\]test/);
-  run(process.execPath, [runner, '--resume', dir, '--execute'], { env: f.env });
+  run(process.execPath, [fullRunner, '--resume', dir, '--execute'], { env: f.env });
   assert.equal(fs.readFileSync(f.env.MOCK_BUILD_CALLS, 'utf8').trim().split('\n').length, 1);
 });
 test('a school-overlay typecheck failure blocks push and build', t => {
@@ -317,7 +322,7 @@ test('Git-only pushes school files without EAS, npm or prebuild and resume remai
   fs.rmSync(path.join(f.source, 'node_modules'), { recursive: true, force: true });
   // Any attempted npm invocation fails; Expo/EAS executables do not exist.
   write(path.join(f.root, 'bin', 'npm'), '#!/usr/bin/env node\nprocess.exit(99);\n', true);
-  const result = spawnSync(process.execPath, [runner, '--config', f.configFile, '--account', 'group', '--git-only', '--execute'],
+  const result = spawnSync(process.execPath, [githubRunner, '--config', f.configFile, '--account', 'group', '--execute'],
     { env: { ...f.env, RELEASE_TEST_TOKEN: '' }, encoding: 'utf8' });
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
   assert.match(result.stdout, /All selected schools pushed/);
@@ -334,7 +339,10 @@ test('Git-only pushes school files without EAS, npm or prebuild and resume remai
   assert.equal(fs.existsSync(f.env.MOCK_BUILD_CALLS), false);
   assert.equal(fs.existsSync(path.join(dir, 'test.build.json')), false);
   const commit = run('git', ['--git-dir', f.remote, 'rev-parse', 'main']);
-  const resumed = run(process.execPath, [runner, '--resume', dir, '--execute'], { env: f.env });
+  const wrongResume = spawnSync(process.execPath, [fullRunner, '--resume', dir, '--execute'], { env: f.env, encoding: 'utf8' });
+  assert.equal(wrongResume.status, 1);
+  assert.match(wrongResume.stderr, /requires a build run/);
+  const resumed = run(process.execPath, [githubRunner, '--resume', dir, '--execute'], { env: f.env });
   assert.match(resumed, /already pushed/);
   assert.equal(run('git', ['--git-dir', f.remote, 'rev-parse', 'main']), commit);
   assert.equal(fs.existsSync(f.env.MOCK_BUILD_CALLS), false);
@@ -348,5 +356,13 @@ test('a frozen build run cannot be resumed as Git-only', t => {
   const refused = spawnSync(process.execPath, [runner, '--resume', dir, '--git-only', '--execute'], { env: f.env, encoding: 'utf8' });
   assert.equal(refused.status, 1);
   assert.match(refused.stderr, /Cannot change an existing build run to Git-only/);
+  assert.equal(fs.existsSync(f.env.MOCK_BUILD_CALLS), false);
+});
+test('full release entry point rejects Git-only flag before touching source or remote', t => {
+  const f = fixture(t);
+  const result = spawnSync(process.execPath, [fullRunner, '--config', f.configFile, '--git-only', '--execute'], { env: f.env, encoding: 'utf8' });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /always runs the full workflow/);
+  assert.equal(fs.existsSync(path.join(f.root, 'runs')), false);
   assert.equal(fs.existsSync(f.env.MOCK_BUILD_CALLS), false);
 });

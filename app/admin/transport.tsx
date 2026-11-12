@@ -4,7 +4,6 @@ import {
   View,
   Text,
   StyleSheet,
-  FlatList,
   TouchableOpacity,
   StatusBar,
   Modal,
@@ -14,7 +13,6 @@ import {
   Platform,
   useWindowDimensions,
   Switch,
-  ScrollView,
 } from 'react-native';
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import { useRouter } from 'expo-router';
@@ -26,7 +24,6 @@ import { TransportService, BusItem } from '../../src/services/commonServices';
 import { api } from '../../src/services/apiClient';
 import { useTheme } from '../../src/hooks/useTheme';
 import { Theme } from '../../src/theme/themes';
-import LogoLoader from '../../src/components/LogoLoader';
 import { LinearGradient } from 'expo-linear-gradient';
 
 type LiveRouteRow = {
@@ -50,6 +47,27 @@ type RouteRow = {
 };
 
 type BusFilter = 'all' | 'needs' | 'no_driver' | 'no_route' | 'inactive';
+type TransportTab = 'buses' | 'routes' | 'live' | 'safety' | 'settings';
+
+const TABS: { key: TransportTab; label: string; icon: keyof typeof Ionicons.glyphMap }[] = [
+  { key: 'buses', label: 'Buses', icon: 'bus-outline' },
+  { key: 'routes', label: 'Routes', icon: 'map-outline' },
+  { key: 'live', label: 'Live Today', icon: 'navigate-outline' },
+  { key: 'safety', label: 'Safety', icon: 'shield-checkmark-outline' },
+  { key: 'settings', label: 'Settings', icon: 'settings-outline' },
+];
+
+const TAB_TITLES: Record<TransportTab, string> = {
+  buses: 'Buses', routes: 'Routes', live: 'Today’s trips', safety: 'Safety', settings: 'Settings',
+};
+
+const transportPalette = (dark: boolean) => ({
+  primary: { ink: dark ? '#C7D5FF' : '#273F7C', fill: dark ? '#23365A' : '#EDF2FC', edge: dark ? '#415780' : '#CDD9F1' },
+  ready: { ink: dark ? '#88E2C2' : '#11664F', fill: dark ? '#173D35' : '#E6F5EF', edge: dark ? '#326657' : '#B9DFCE' },
+  attention: { ink: dark ? '#FFD38A' : '#945408', fill: dark ? '#44321C' : '#FFF3DB', edge: dark ? '#7D5A2D' : '#ECCE91' },
+  inactive: { ink: dark ? '#AFBED1' : '#5C6B7F', fill: dark ? '#253244' : '#EDF1F6', edge: dark ? '#45536A' : '#D2DBE7' },
+  live: { ink: dark ? '#91D9FF' : '#12608F', fill: dark ? '#17384D' : '#E6F3FB', edge: dark ? '#355E78' : '#B8D9ED' },
+});
 
 const DIR_LABEL: Record<string, string> = {
   morning: 'Morning',
@@ -68,19 +86,28 @@ const BUS_FILTERS: { key: BusFilter; label: string }[] = [
 
 export default function AdminTransport() {
   const router = useRouter();
-  const { theme } = useTheme();
-  const styles = React.useMemo(() => getStyles(theme as any), [theme]);
+  const { theme, isDark } = useTheme();
+  const styles = React.useMemo(() => getStyles(theme), [theme]);
   const { width } = useWindowDimensions();
   const isDesktop = width >= 768;
+  const hasSidebar = width >= 1180;
+  const useGrid = width >= 1580;
+  const palette = React.useMemo(() => transportPalette(isDark), [isDark]);
 
-  const [tab, setTab] = useState<'buses' | 'routes' | 'live' | 'safety' | 'settings'>('buses');
+  const [tab, setTab] = useState<TransportTab>('buses');
+  const activeTab = React.useRef(tab);
+  activeTab.current = tab;
   const [transportData, setTransportData] = useState<BusItem[]>([]);
+  const [busesLoaded, setBusesLoaded] = useState(false);
+  const [routesLoaded, setRoutesLoaded] = useState(false);
+  const [liveLoaded, setLiveLoaded] = useState(false);
   const [routeRows, setRouteRows] = useState<RouteRow[]>([]);
   const [liveRows, setLiveRows] = useState<LiveRouteRow[]>([]);
   const [routeCount, setRouteCount] = useState(0);
   const [liveCount, setLiveCount] = useState(0);
   const [busAttendanceEnabled, setBusAttendanceEnabled] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const [safetyDashboard, setSafetyDashboard] = useState<{
     activeSosCount: number;
@@ -94,6 +121,8 @@ export default function AdminTransport() {
   const [busQuery, setBusQuery] = useState('');
   const [busFilter, setBusFilter] = useState<BusFilter>('all');
   const [routeQuery, setRouteQuery] = useState('');
+  const [routeDirection, setRouteDirection] = useState('all');
+  const [sortDescending, setSortDescending] = useState(false);
 
   const [addOpen, setAddOpen] = useState(false);
   const [newName, setNewName] = useState('');
@@ -134,71 +163,79 @@ export default function AdminTransport() {
   const fetchTransportData = useCallback(async () => {
     try {
       setLoading(true);
+      setLoadError(null);
       const data = await TransportService.getAllBuses();
       setTransportData(data);
+      setBusesLoaded(true);
     } catch {
-      alertCompat('Error', 'Failed to load transport data');
+      if (activeTab.current === 'buses') setLoadError('We couldn’t load your buses. Please try again.');
     } finally {
-      setLoading(false);
+      if (activeTab.current === 'buses') setLoading(false);
     }
   }, []);
 
   const fetchRoutes = useCallback(async (opts?: { silent?: boolean }) => {
     try {
-      if (!opts?.silent) setLoading(true);
+      if (!opts?.silent) { setLoading(true); setLoadError(null); }
       const data = await api.get<RouteRow[]>('/transport/routes');
       const rows = Array.isArray(data) ? data : [];
       setRouteRows(rows);
+      setRoutesLoaded(true);
       setRouteCount(rows.length);
       return rows;
     } catch {
-      if (!opts?.silent) alertCompat('Error', 'Failed to load routes');
+      if (!opts?.silent && activeTab.current === 'routes') setLoadError('We couldn’t load your routes. Please try again.');
       return [] as RouteRow[];
     } finally {
-      if (!opts?.silent) setLoading(false);
+      if (!opts?.silent && activeTab.current === 'routes') setLoading(false);
     }
   }, []);
 
   const fetchLive = useCallback(async (opts?: { silent?: boolean }) => {
     try {
-      if (!opts?.silent) setLoading(true);
+      if (!opts?.silent) { setLoading(true); setLoadError(null); }
       const data = await api.get<LiveRouteRow[]>('/transport/live-today');
       const rows = Array.isArray(data) ? data : [];
       setLiveRows(rows);
+      setLiveLoaded(true);
       setLiveCount(rows.filter((r) => r.trip_id && (r.status === 'in_progress' || r.status === 'active')).length);
       return rows;
     } catch {
-      if (!opts?.silent) alertCompat('Error', 'Failed to load live routes');
+      if (!opts?.silent && activeTab.current === 'live') setLoadError('We couldn’t load today’s trips. Please try again.');
       return [] as LiveRouteRow[];
     } finally {
-      if (!opts?.silent) setLoading(false);
+      if (!opts?.silent && activeTab.current === 'live') setLoading(false);
     }
   }, []);
 
   const fetchSettings = useCallback(async () => {
     try {
       setLoading(true);
+      setLoadError(null);
       const res = await api.get<any>('/school-settings');
       setBusAttendanceEnabled(res?.enable_driver_bus_attendance === 'true');
     } catch {
-      alertCompat('Error', 'Failed to load transport settings');
+      if (activeTab.current === 'settings') setLoadError('We couldn’t load transport settings. Please try again.');
     } finally {
-      setLoading(false);
+      if (activeTab.current === 'settings') setLoading(false);
     }
   }, []);
 
   const refreshSummaryCounts = useCallback(async () => {
     try {
       const [routes, live] = await Promise.all([
-        api.get<RouteRow[]>('/transport/routes').catch(() => [] as RouteRow[]),
-        api.get<LiveRouteRow[]>('/transport/live-today').catch(() => [] as LiveRouteRow[]),
+        api.get<RouteRow[]>('/transport/routes').catch(() => null),
+        api.get<LiveRouteRow[]>('/transport/live-today').catch(() => null),
       ]);
-      const routeList = Array.isArray(routes) ? routes : [];
-      const liveList = Array.isArray(live) ? live : [];
-      setRouteCount(routeList.length);
-      setLiveCount(liveList.filter((r) => r.trip_id && (r.status === 'in_progress' || r.status === 'active')).length);
-      // Warm caches when not on those tabs so assignment sheet has routes ready
-      if (routeList.length) setRouteRows((prev) => (prev.length ? prev : routeList));
+      if (Array.isArray(routes)) {
+        setRouteCount(routes.length);
+        setRouteRows(routes);
+        setRoutesLoaded(true);
+      }
+      if (Array.isArray(live)) {
+        setLiveLoaded(true);
+        setLiveCount(live.filter((r) => r.trip_id && (r.status === 'in_progress' || r.status === 'active')).length);
+      }
     } catch {
       // non-blocking summary
     }
@@ -217,6 +254,7 @@ export default function AdminTransport() {
   const fetchSafetyData = useCallback(async () => {
     try {
       setLoading(true);
+      setLoadError(null);
       const [dashRes, incRes] = await Promise.all([
         api.get<any>('/transport/safety/dashboard'),
         api.get<any>('/transport/safety/incidents'),
@@ -224,9 +262,9 @@ export default function AdminTransport() {
       setSafetyDashboard(dashRes?.data || dashRes || null);
       setSafetyIncidents(Array.isArray(incRes?.data) ? incRes.data : Array.isArray(incRes) ? incRes : []);
     } catch {
-      alertCompat('Error', 'Failed to load safety data');
+      if (activeTab.current === 'safety') setLoadError('We couldn’t load safety incidents. Please try again.');
     } finally {
-      setLoading(false);
+      if (activeTab.current === 'safety') setLoading(false);
     }
   }, []);
 
@@ -306,16 +344,21 @@ export default function AdminTransport() {
   };
 
   const createBus = async () => {
-    if (!newBusNo || !newBusReg || !newBusCap) {
+    const capacity = Number(newBusCap);
+    if (!newBusNo.trim() || !newBusReg.trim() || !newBusCap.trim()) {
       alertCompat('Validation', 'Please fill all bus details');
+      return;
+    }
+    if (!Number.isInteger(capacity) || capacity <= 0) {
+      alertCompat('Validation', 'Capacity must be a whole number greater than zero');
       return;
     }
     try {
       setCreating(true);
       await api.post('/transport/buses', {
-        bus_no: newBusNo,
-        registration_no: newBusReg,
-        capacity: parseInt(newBusCap, 10),
+        bus_no: newBusNo.trim(),
+        registration_no: newBusReg.trim(),
+        capacity,
       });
       setAddBusOpen(false);
       setNewBusNo('');
@@ -340,8 +383,13 @@ export default function AdminTransport() {
   };
 
   const saveEditBus = async () => {
+    const capacity = Number(editBusCap);
     if (!editBusId || !editBusNo.trim() || !editBusReg.trim() || !editBusCap) {
       alertCompat('Validation', 'Please fill all bus details');
+      return;
+    }
+    if (!Number.isInteger(capacity) || capacity <= 0) {
+      alertCompat('Validation', 'Capacity must be a whole number greater than zero');
       return;
     }
     try {
@@ -349,7 +397,7 @@ export default function AdminTransport() {
       await TransportService.updateBus(editBusId, {
         bus_no: editBusNo.trim(),
         registration_no: editBusReg.trim(),
-        capacity: parseInt(editBusCap, 10),
+        capacity,
         is_active: editBusActive,
       });
       setEditBusOpen(false);
@@ -510,20 +558,36 @@ export default function AdminTransport() {
         .join(' ')
         .toLowerCase();
       return hay.includes(q);
-    });
-  }, [transportData, busQuery, busFilter]);
+    }).sort((a, b) => (a.bus_no || a.registration_no || '').localeCompare(b.bus_no || b.registration_no || '', undefined, { numeric: true, sensitivity: 'base' }) * (sortDescending ? -1 : 1));
+  }, [transportData, busQuery, busFilter, sortDescending]);
 
   const filteredRoutes = React.useMemo(() => {
     const q = routeQuery.trim().toLowerCase();
-    if (!q) return routeRows;
     return routeRows.filter((r) => {
+      if (routeDirection !== 'all' && (r.direction || 'morning') !== routeDirection) return false;
+      if (!q) return true;
       const hay = [r.name, r.bus_no, r.route_driver_name, r.direction]
         .filter(Boolean)
         .join(' ')
         .toLowerCase();
       return hay.includes(q);
-    });
-  }, [routeRows, routeQuery]);
+    }).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }) * (sortDescending ? -1 : 1));
+  }, [routeRows, routeQuery, routeDirection, sortDescending]);
+
+  const busFilterCounts: Record<BusFilter, number> = React.useMemo(() => ({
+    all: transportData.length,
+    needs: transportData.filter((b) => !(b.driver_id || b.driver_name) || !(b.route_id || b.route_name)).length,
+    no_driver: transportData.filter((b) => !(b.driver_id || b.driver_name)).length,
+    no_route: transportData.filter((b) => !(b.route_id || b.route_name)).length,
+    inactive: transportData.filter((b) => b.is_active === false).length,
+  }), [transportData]);
+
+  const clearFilters = () => {
+    setBusQuery('');
+    setBusFilter('all');
+    setRouteQuery('');
+    setRouteDirection('all');
+  };
 
   const filteredAssignDrivers = React.useMemo(() => {
     const q = assignPickerQuery.trim().toLowerCase();
@@ -555,197 +619,145 @@ export default function AdminTransport() {
   const assignDirty =
     assignDriverId !== initialDriverId || assignRouteId !== initialRouteId;
 
-  const needsSetupCount = React.useMemo(
-    () =>
-      transportData.filter(
-        (b) => !(b.driver_id || b.driver_name) || !(b.route_id || b.route_name),
-      ).length,
-    [transportData],
+  const needsSetupCount = busFilterCounts.needs;
+  const readyCount = transportData.filter((b) => b.is_active !== false && (b.driver_id || b.driver_name) && (b.route_id || b.route_name)).length;
+  const activeSetupCount = transportData.length - readyCount - busFilterCounts.inactive;
+  const totalStops = routeRows.reduce((total, route) => total + Number(route.stop_count || 0), 0);
+  const routesWithBus = routeRows.filter((route) => route.bus_id || route.bus_no).length;
+
+  const renderFleetSidebar = () => (
+    <View style={styles.fleetSidebar}>
+      <View style={styles.insightCard}>
+        <View style={styles.insightHeading}><Ionicons name="shield-checkmark-outline" size={18} color={palette.ready.ink} /><Text style={styles.insightTitle}>Fleet readiness</Text></View>
+        <View style={styles.readinessValueRow}>
+          <Text style={styles.readinessValue}>{busesLoaded ? readyCount : '—'}<Text style={styles.readinessDenominator}> / {busesLoaded ? transportData.length : '—'}</Text></Text>
+          <View style={[styles.percentBadge, { backgroundColor: palette.ready.fill }]}><Text style={[styles.percentText, { color: palette.ready.ink }]}>{busesLoaded && transportData.length ? `${Math.round(readyCount / transportData.length * 100)}%` : '—'}</Text></View>
+        </View>
+        <Text style={styles.insightCaption}>Active buses with a driver and route</Text>
+        <View style={styles.readinessTrack} accessibilityRole="progressbar" accessibilityLabel="Fleet assignments" accessibilityValue={{ min: 0, max: transportData.length || 1, now: readyCount, text: busesLoaded ? `${readyCount} of ${transportData.length} buses have a driver and route` : 'Loading assignments' }}>
+          {busesLoaded && transportData.length > 0 && [
+            { count: readyCount, color: '#259779' },
+            { count: activeSetupCount, color: '#E5A53E' },
+            { count: busFilterCounts.inactive, color: '#95A3B7' },
+          ].filter((part) => part.count > 0).map((part) => <View key={part.color} style={{ width: `${part.count / transportData.length * 100}%`, height: '100%', backgroundColor: part.color }} />)}
+        </View>
+        <View style={styles.readinessLegend}>
+          {[{ label: 'Assigned', count: readyCount, color: '#259779' }, { label: 'Setup', count: activeSetupCount, color: '#E5A53E' }, { label: 'Inactive', count: busFilterCounts.inactive, color: '#95A3B7' }].map((part) => <View key={part.label} style={styles.legendItem}><View style={[styles.statusDot, { backgroundColor: part.color }]} /><Text style={styles.legendLabel}>{part.label}</Text><Text style={styles.legendCount}>{busesLoaded ? part.count : '—'}</Text></View>)}
+        </View>
+        <View style={styles.sidebarDivider} />
+        {([{ label: 'Missing driver', count: busFilterCounts.no_driver, filter: 'no_driver', icon: 'person-outline' }, { label: 'Missing route', count: busFilterCounts.no_route, filter: 'no_route', icon: 'map-outline' }] as const).map((issue) => (
+          <TouchableOpacity key={issue.filter} style={styles.issueRow} accessibilityRole="button" accessibilityLabel={`Show buses ${issue.filter === 'no_driver' ? 'without drivers' : 'without routes'}`} onPress={() => { setTab('buses'); setBusQuery(''); setBusFilter(issue.filter); }}>
+            <View style={[styles.issueIcon, { backgroundColor: issue.count ? palette.attention.fill : palette.inactive.fill }]}><Ionicons name={issue.icon} size={15} color={issue.count ? palette.attention.ink : palette.inactive.ink} /></View>
+            <Text style={styles.issueLabel}>{issue.label}</Text>
+            <Text style={[styles.issueCount, { color: issue.count ? palette.attention.ink : palette.inactive.ink }]}>{busesLoaded ? issue.count : '—'}</Text>
+            <Ionicons name="chevron-forward" size={14} color={theme.colors.textSecondary} />
+          </TouchableOpacity>
+        ))}
+      </View>
+      <View style={styles.insightCard}>
+        <View style={styles.insightHeading}><Ionicons name="map-outline" size={18} color={palette.primary.ink} /><Text style={styles.insightTitle}>Route coverage</Text></View>
+        <View style={styles.coverageStats}>
+          <View style={styles.coverageMetric}><Text style={styles.coverageValue}>{routesLoaded ? routesWithBus : '—'}<Text style={styles.coverageDenominator}> / {routesLoaded ? routeRows.length : '—'}</Text></Text><Text style={styles.insightCaption}>Bus assigned</Text></View>
+          <View style={styles.coverageMetric}><Text style={styles.coverageValue}>{routesLoaded ? totalStops : '—'}</Text><Text style={styles.insightCaption}>Stops</Text></View>
+        </View>
+        <View style={styles.sidebarDivider} />
+        {Object.entries(DIR_LABEL).map(([direction, label]) => {
+          const count = routeRows.filter((route) => (route.direction || 'morning') === direction).length;
+          const icon = direction === 'morning' ? 'sunny-outline' : direction === 'evening' ? 'moon-outline' : direction === 'afternoon' ? 'partly-sunny-outline' : 'swap-horizontal-outline';
+          return <TouchableOpacity key={direction} style={styles.directionRow} accessibilityRole="button" accessibilityLabel={`View ${label.toLowerCase()} routes`} onPress={() => { setTab('routes'); setRouteQuery(''); setRouteDirection(direction); }}><Ionicons name={icon} size={16} color={palette.primary.ink} /><Text style={styles.directionLabel}>{label}</Text><View style={styles.directionTrack}><View style={[styles.directionFill, { width: `${routeRows.length ? count / routeRows.length * 100 : 0}%` }]} /></View><Text style={styles.directionCount}>{routesLoaded ? count : '—'}</Text></TouchableOpacity>;
+        })}
+      </View>
+    </View>
   );
 
-  const dirChipStyle = (d?: string | null) => {
-    const base = '#F3F4F6';
-    const map: Record<string, string> = {
-      morning: '#DBEAFE',
-      afternoon: '#FEF3C7',
-      evening: '#EDE9FE',
-      both: '#D1FAE5',
-    };
-    return { backgroundColor: map[d || ''] || base };
-  };
-
-  const renderBusItem = ({ item, index }: { item: BusItem; index: number }) => {
+  const renderBusItem = ({ item }: { item: BusItem; index: number }) => {
     const hasDriver = Boolean(item.driver_id || item.driver_name);
     const hasRoute = Boolean(item.route_id || item.route_name);
-    const needsSetup = !hasDriver || !hasRoute;
+    const inactive = item.is_active === false;
+    const tone = inactive ? palette.inactive : !hasDriver || !hasRoute ? palette.attention : palette.ready;
+    const status = inactive ? 'Inactive' : !hasDriver || !hasRoute ? 'Needs setup' : 'Assigned';
+    const statusIcon = inactive ? 'pause-circle' : !hasDriver || !hasRoute ? 'alert-circle' : 'checkmark-circle';
 
     return (
-      <Animated.View entering={index < 10 ? FadeInDown.delay(index * 40).duration(280) : undefined}>
-        <View style={[styles.card, needsSetup && styles.cardNeedsAttention]}>
-          <View style={styles.cardHeader}>
-            <View style={[styles.routeContainer, { flex: 1, paddingRight: 8 }]}>
-              <LinearGradient
-                colors={item.is_active === false ? ['#94A3B8', '#64748B'] : ['#4F46E5', '#6366F1']}
-                style={styles.iconBox}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 1 }}
-              >
-                <Ionicons name="bus" size={20} color="#fff" />
-              </LinearGradient>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.routeTitle} numberOfLines={1}>{item.bus_no || 'Untitled bus'}</Text>
-                <Text style={styles.vehicleText} numberOfLines={1}>
-                  {item.registration_no || 'No registration'} · Cap {item.capacity ?? '—'}
-                </Text>
-              </View>
+      <View style={[styles.card, { borderLeftColor: tone.ink }]}>
+        <View style={styles.cardHeader}>
+          <View style={[styles.routeContainer, styles.cardIdentity]}>
+            <View style={[styles.vehicleIcon, { backgroundColor: tone.fill }]}>
+              <Ionicons name="bus" size={23} color={tone.ink} />
             </View>
-            <View style={[styles.statusBadge, item.is_active !== false ? styles.statusOnTime : styles.statusDelayed]}>
-              <Text style={[styles.statusText, { color: item.is_active !== false ? '#065F46' : '#92400E' }]}>
-                {item.is_active !== false ? 'Active' : 'Inactive'}
-              </Text>
+            <View style={styles.identityText}>
+              <Text style={styles.routeTitle} numberOfLines={1}>{item.bus_no || 'Untitled bus'}</Text>
+              <Text style={styles.vehicleText} numberOfLines={1}>{item.registration_no || 'No registration'}</Text>
             </View>
           </View>
-
-          <View style={styles.assignChipRow}>
-            <TouchableOpacity
-              style={[styles.assignChip, !hasRoute && styles.assignChipWarn]}
-              onPress={() => openAssignModal(item, 'route')}
-              activeOpacity={0.85}
-            >
-              <Ionicons name="map-outline" size={14} color={hasRoute ? '#4338CA' : '#B45309'} />
-              <Text style={[styles.assignChipTxt, !hasRoute && styles.assignChipTxtWarn]} numberOfLines={1}>
-                {item.route_name || 'Assign route'}
-              </Text>
-              <Ionicons name="chevron-down" size={12} color={hasRoute ? '#818CF8' : '#D97706'} />
+          <View style={styles.cardUtilities}>
+            <View style={[styles.statusBadge, { backgroundColor: tone.fill }]} accessibilityLabel={`${item.bus_no}: ${status}`}>
+              <Ionicons name={statusIcon} size={13} color={tone.ink} />
+              <Text style={[styles.statusText, { color: tone.ink }]}>{status}</Text>
+            </View>
+            <TouchableOpacity style={styles.iconAction} onPress={() => openEditBusModal(item)} accessibilityRole="button" accessibilityLabel={`Edit bus ${item.bus_no}`} disabled={creating}>
+              <Ionicons name="create-outline" size={19} color={palette.primary.ink} />
             </TouchableOpacity>
-            <TouchableOpacity
-              style={[styles.assignChip, !hasDriver && styles.assignChipWarn]}
-              onPress={() => openAssignModal(item, 'driver')}
-              activeOpacity={0.85}
-            >
-              <Ionicons name="person-outline" size={14} color={hasDriver ? '#4338CA' : '#B45309'} />
-              <Text style={[styles.assignChipTxt, !hasDriver && styles.assignChipTxtWarn]} numberOfLines={1}>
-                {item.driver_name || 'Assign driver'}
-              </Text>
-              <Ionicons name="chevron-down" size={12} color={hasDriver ? '#818CF8' : '#D97706'} />
-            </TouchableOpacity>
-          </View>
-
-          <View style={styles.busActionsRow}>
-            <TouchableOpacity
-              style={[styles.editActionBtn, styles.busActionBtn]}
-              onPress={() => openEditBusModal(item)}
-              disabled={creating}
-              activeOpacity={0.8}
-            >
-              <Ionicons name="create-outline" size={16} color="#4338CA" />
-              <Text style={styles.editActionText}>Edit</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={[styles.deleteActionBtn, styles.busActionBtn]}
-              onPress={() => handleDeleteBus(item)}
-              disabled={creating}
-              activeOpacity={0.8}
-            >
-              <Ionicons name="trash-outline" size={16} color="#DC2626" />
-              <Text style={styles.deleteActionText}>Delete</Text>
+            <TouchableOpacity style={styles.iconAction} onPress={() => handleDeleteBus(item)} accessibilityRole="button" accessibilityLabel={`Delete bus ${item.bus_no}`} disabled={creating}>
+              <Ionicons name="trash-outline" size={17} color={theme.dark ? '#EE9FA7' : '#AB4652'} />
             </TouchableOpacity>
           </View>
         </View>
-      </Animated.View>
+        <View style={styles.busAssignments}>
+          {([
+            { key: 'route', icon: 'map-outline', label: 'ROUTE', value: item.route_name || (hasRoute ? 'Route assigned' : 'Assign route'), assigned: hasRoute },
+            { key: 'driver', icon: 'person-outline', label: 'DRIVER', value: item.driver_name || (hasDriver ? 'Driver assigned' : 'Assign driver'), assigned: hasDriver },
+          ] as const).map((field) => (
+            <TouchableOpacity key={field.key} style={[styles.assignmentField, !field.assigned && { backgroundColor: palette.attention.fill, borderColor: palette.attention.edge }]} onPress={() => openAssignModal(item, field.key)} accessibilityRole="button" accessibilityLabel={`Change ${field.key} for bus ${item.bus_no}`}>
+              <Ionicons name={field.icon} size={18} color={field.assigned ? palette.ready.ink : palette.attention.ink} />
+              <View style={styles.assignmentText}>
+                <Text style={styles.fieldLabel}>{field.label}</Text>
+                <Text style={[styles.fieldValue, !field.assigned && { color: palette.attention.ink }]} numberOfLines={1}>{field.value}</Text>
+              </View>
+              <Ionicons name={field.assigned ? 'chevron-down' : 'add-circle-outline'} size={16} color={field.assigned ? theme.colors.textSecondary : palette.attention.ink} />
+            </TouchableOpacity>
+          ))}
+        </View>
+        <View style={styles.cardFootnote}>
+          <View style={styles.inlineDetail}><Ionicons name="people-outline" size={14} color={theme.colors.textSecondary} /><Text style={styles.capacityText}>{item.capacity ?? '—'} seats</Text></View>
+          {!inactive && (!hasDriver || !hasRoute) ? <Text style={[styles.capacityText, { color: palette.attention.ink }]}>{!hasDriver && !hasRoute ? 'Driver + route needed' : !hasDriver ? 'Driver needed' : 'Route needed'}</Text> : <View style={styles.inlineDetail}><View style={[styles.statusDot, { backgroundColor: tone.ink }]} /><Text style={styles.capacityText}>{inactive ? 'Not in service' : 'Driver + route assigned'}</Text></View>}
+        </View>
+      </View>
     );
   };
 
-  const renderRouteItem = ({ item, index }: { item: RouteRow; index: number }) => {
-    const stops = Number(item.stop_count ?? 0);
-    const studs = Number(item.student_count ?? 0);
+  const renderRouteItem = ({ item }: { item: RouteRow; index: number }) => {
     const dir = item.direction || 'morning';
+    const assigned = Boolean(item.bus_id || item.bus_no);
+    const tone = assigned ? palette.ready : palette.attention;
+    const directionIcon = dir === 'morning' ? 'sunny-outline' : dir === 'evening' ? 'moon-outline' : dir === 'afternoon' ? 'partly-sunny-outline' : 'swap-horizontal-outline';
+    const openRoute = () => router.push({ pathname: '/admin/routeDetail', params: { routeId: item.id, routeName: encodeURIComponent(item.name) } });
     return (
-      <Animated.View entering={FadeInDown.delay(index * 60).duration(400).springify()}>
-        <View style={styles.card}>
-          <TouchableOpacity
-            activeOpacity={0.85}
-            onPress={() =>
-              router.push({
-                pathname: '/admin/routeDetail',
-                params: {
-                  routeId: item.id,
-                  routeName: encodeURIComponent(item.name),
-                },
-              })
-            }
-          >
-            <View style={styles.cardHeader}>
-              <View style={styles.routeContainer}>
-                <LinearGradient
-                  colors={['#059669', '#10B981']}
-                  style={styles.iconBox}
-                  start={{ x: 0, y: 0 }}
-                  end={{ x: 1, y: 1 }}
-                >
-                  <Ionicons name="map" size={22} color="#fff" />
-                </LinearGradient>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.routeTitle}>{item.name}</Text>
-                  <Text style={styles.vehicleText}>
-                    {stops} stops · {studs} students
-                  </Text>
-                </View>
-              </View>
-              <Ionicons name="chevron-forward" size={22} color="#CBD5E1" />
-            </View>
-            <View style={styles.divider} />
-            <View style={styles.routeFooter}>
-              <View style={[styles.dirBadge, dirChipStyle(dir)]}>
-                <Text style={styles.dirBadgeTxt}>{DIR_LABEL[dir] || dir}</Text>
-              </View>
-              <View style={styles.driverInfo}>
-                <Ionicons name="bus-outline" size={14} color="#CBD5E1" />
-                <Text style={styles.driverHint} numberOfLines={1}>
-                  {item.bus_no ? item.bus_no : 'No bus'}
-                </Text>
-                <Text style={styles.driverHintSep}>·</Text>
-                <Ionicons name="person-circle-outline" size={16} color="#CBD5E1" />
-                <Text style={styles.driverHint} numberOfLines={1}>
-                  {item.route_driver_name ? item.route_driver_name : 'No driver'}
-                </Text>
-              </View>
-            </View>
+      <View style={[styles.card, { borderLeftColor: tone.ink }]}>
+        <View style={styles.cardHeader}>
+          <TouchableOpacity style={[styles.routeContainer, styles.cardIdentity]} accessibilityRole="button" accessibilityLabel={`Open route ${item.name}`} onPress={openRoute}>
+            <View style={[styles.vehicleIcon, { backgroundColor: palette.primary.fill }]}><Ionicons name="map-outline" size={23} color={palette.primary.ink} /></View>
+            <View style={styles.identityText}><Text style={styles.routeTitle} numberOfLines={2}>{item.name}</Text><View style={styles.inlineDetail}><Ionicons name={directionIcon} size={13} color={theme.colors.textSecondary} /><Text style={styles.vehicleText}>{DIR_LABEL[dir] || dir}</Text></View></View>
           </TouchableOpacity>
-          <View style={styles.busActionsRow}>
-            <TouchableOpacity
-              style={[styles.editActionBtn, styles.busActionBtn]}
-              onPress={() => router.push({
-                pathname: '/admin/route-calibration' as any,
-                params: { routeId: item.id, routeName: encodeURIComponent(item.name) },
-              })}
-              disabled={creating}
-              activeOpacity={0.8}
-            >
-              <Ionicons name="analytics-outline" size={16} color="#4338CA" />
-              <Text style={styles.editActionText}>Calibration</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={[styles.editActionBtn, styles.busActionBtn]}
-              onPress={() => openEditRouteModal(item)}
-              disabled={creating}
-              activeOpacity={0.8}
-            >
-              <Ionicons name="create-outline" size={16} color="#4338CA" />
-              <Text style={styles.editActionText}>Edit</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={[styles.deleteActionBtn, styles.busActionBtn]}
-              onPress={() => handleDeleteRoute(item)}
-              disabled={creating}
-              activeOpacity={0.8}
-            >
-              <Ionicons name="trash-outline" size={16} color="#DC2626" />
-              <Text style={styles.deleteActionText}>Delete</Text>
-            </TouchableOpacity>
+          <View style={styles.cardUtilities}>
+            <TouchableOpacity style={styles.iconAction} onPress={() => openEditRouteModal(item)} accessibilityRole="button" accessibilityLabel={`Edit route ${item.name}`} disabled={creating}><Ionicons name="create-outline" size={19} color={palette.primary.ink} /></TouchableOpacity>
+            <TouchableOpacity style={styles.iconAction} onPress={() => handleDeleteRoute(item)} accessibilityRole="button" accessibilityLabel={`Delete route ${item.name}`} disabled={creating}><Ionicons name="trash-outline" size={17} color={theme.dark ? '#EE9FA7' : '#AB4652'} /></TouchableOpacity>
           </View>
         </View>
-      </Animated.View>
+        <View style={styles.routeMetrics}>
+          <View style={styles.routeMetric}><Ionicons name="location-outline" size={17} color={palette.primary.ink} /><Text style={styles.routeMetricValue}>{Number(item.stop_count ?? 0)}</Text><Text style={styles.vehicleText}>stops</Text></View>
+          <View style={styles.routeMetric}><Ionicons name="people-outline" size={17} color={palette.primary.ink} /><Text style={styles.routeMetricValue}>{Number(item.student_count ?? 0)}</Text><Text style={styles.vehicleText}>students</Text></View>
+          <View style={[styles.statusBadge, { backgroundColor: tone.fill }]}><Ionicons name={assigned ? 'checkmark-circle' : 'alert-circle'} size={13} color={tone.ink} /><Text style={[styles.statusText, { color: tone.ink }]}>{assigned ? 'Bus assigned' : 'Bus needed'}</Text></View>
+        </View>
+        <View style={styles.routeAssignmentLine}>
+          <View style={styles.inlineDetail}><Ionicons name="bus-outline" size={15} color={assigned ? palette.ready.ink : palette.attention.ink} /><Text style={styles.fieldValue} numberOfLines={1}>{item.bus_no || (item.bus_id ? 'Bus assigned' : 'No bus')}</Text></View>
+          <View style={[styles.inlineDetail, styles.driverSummary]}><Ionicons name="person-outline" size={15} color={item.route_driver_name ? palette.ready.ink : palette.attention.ink} /><Text style={styles.vehicleText} numberOfLines={1}>{item.route_driver_name || 'No driver'}</Text></View>
+        </View>
+        <View style={styles.routeActionRow}>
+          <TouchableOpacity style={styles.routeSmallAction} accessibilityRole="button" accessibilityLabel={`Calibrate route ${item.name}`} onPress={() => router.push({ pathname: '/admin/route-calibration' as any, params: { routeId: item.id, routeName: encodeURIComponent(item.name) } })}><Ionicons name="analytics-outline" size={15} color={theme.colors.textSecondary} /><Text style={styles.capacityText}>Calibration</Text></TouchableOpacity>
+          <TouchableOpacity style={styles.routeSmallAction} accessibilityRole="button" accessibilityLabel={`Manage stops for ${item.name}`} onPress={openRoute}><Text style={styles.linkText}>Manage stops</Text><Ionicons name="arrow-forward" size={15} color={palette.primary.ink} /></TouchableOpacity>
+        </View>
+      </View>
     );
   };
 
@@ -755,7 +767,7 @@ export default function AdminTransport() {
         item.status === 'in_progress' || item.status === 'active' ? 'Live' :
           item.status === 'scheduled' ? 'Scheduled' : item.trip_id ? item.status : 'No trip';
     return (
-      <Animated.View entering={FadeInDown.delay(index * 60).duration(400).springify()}>
+      <Animated.View entering={index < 10 ? FadeInDown.delay(index * 40).duration(280) : undefined}>
         <View style={styles.card}>
           <View style={styles.cardHeader}>
             <View style={styles.routeContainer}>
@@ -807,21 +819,23 @@ export default function AdminTransport() {
   const EmptyState = ({
     message,
     icon,
+    description,
     actionLabel,
     onAction,
   }: {
     message: string;
     icon: keyof typeof Ionicons.glyphMap;
+    description?: string;
     actionLabel?: string;
     onAction?: () => void;
   }) => (
     <Animated.View entering={FadeInUp.duration(500)} style={styles.emptyContainer}>
       <View style={styles.emptyIconWrapper}>
-        <Ionicons name={icon} size={64} color="#CBD5E1" />
+        <Ionicons name={icon} size={32} color={palette.primary.ink} />
       </View>
       <Text style={styles.emptyTitle}>{message}</Text>
       <Text style={styles.emptySub}>
-        {actionLabel ? 'Get started with the action below.' : 'Pull to refresh or check back later.'}
+        {description || (actionLabel ? 'Add a record to continue.' : 'Use Refresh to check for updates.')}
       </Text>
       {actionLabel && onAction ? (
         <TouchableOpacity style={styles.emptyCta} onPress={onAction} activeOpacity={0.85}>
@@ -917,7 +931,7 @@ export default function AdminTransport() {
 
   return (
     <View style={styles.container}>
-      <StatusBar barStyle="dark-content" />
+      <StatusBar barStyle={isDark ? "light-content" : "dark-content"} />
       <TourTarget id="screen.admin-transport.overview"><AdminHeader
         title="Transport Management"
         showBackButton={true}
@@ -927,187 +941,94 @@ export default function AdminTransport() {
         }}
       /></TourTarget>
 
-      <TourTarget id="screen.admin-transport.workspace" native><FlatList
-        data={listData as any[]}
-        keyExtractor={(item: any) =>
-          item.route_id && !item.bus_no && item.trip_id !== undefined
-            ? String(item.route_id)
-            : item.id
-              ? String(item.id)
-              : String(item.route_id)
-        }
-        renderItem={tab === 'buses' ? renderBusItem as any : tab === 'routes' ? renderRouteItem as any : tab === 'live' ? renderLiveRow as any : tab === 'safety' ? renderSafetyItem as any : null}
+      {/* One bounded scroll surface renders every record. Virtualized batches inside
+          the web navigation shell could leave the directory stuck at eight rows. */}
+      <TourTarget id="screen.admin-transport.workspace" native><TourScrollView
+        testID="transport-directory"
+        style={styles.scrollArea}
         contentContainerStyle={[styles.listContent, isDesktop && styles.listContentDesktop]}
+        keyboardShouldPersistTaps="handled"
         refreshControl={<RefreshControl refreshing={loading} onRefresh={onRefresh} tintColor="#6366F1" />}
-        windowSize={7}
-        maxToRenderPerBatch={8}
-        initialNumToRender={8}
-        removeClippedSubviews
-        ListHeaderComponent={
-          <>
-            <View style={styles.statsContainer}>
-              <View style={styles.statCard}>
-                <View style={[styles.statIconBadge, { backgroundColor: '#EEF2FF' }]}>
-                  <Ionicons name="bus-outline" size={22} color="#6366F1" />
-                </View>
-                <View style={styles.statTextGroup}>
-                  <Text style={styles.statValue}>{transportData.length}</Text>
-                  <Text style={styles.statLabel}>Buses</Text>
-                </View>
+      >
+        <View style={styles.statsContainer}>
+          {[
+            { label: 'Buses', accessible: 'total buses', value: busesLoaded ? transportData.length : '—', hint: busesLoaded ? `${readyCount} assigned · ${busFilterCounts.inactive} inactive` : 'Fleet overview', icon: 'bus-outline', fill: theme.dark ? '#253D69' : '#243B6B', ink: '#FFFFFF', detail: '#C9D8F2', onPress: () => { setTab('buses'); clearFilters(); } },
+            { label: 'Routes', accessible: 'total routes', value: routesLoaded ? routeCount : '—', hint: 'Stops & student assignments', visibleHint: routesLoaded ? `${totalStops} stops · ${routesWithBus} with a bus` : 'Route coverage', icon: 'map-outline', fill: palette.primary.fill, ink: palette.primary.ink, detail: palette.primary.ink, onPress: () => { setTab('routes'); clearFilters(); } },
+            { label: 'Live trips', accessible: 'live trips', value: liveLoaded ? liveCount : '—', hint: liveLoaded ? liveCount ? 'On the road now' : 'No trips running' : 'Today', icon: 'navigate-outline', fill: palette.live.fill, ink: palette.live.ink, detail: palette.live.ink, onPress: () => setTab('live') },
+            { label: 'Needs setup', accessible: 'needs setup', value: busesLoaded ? needsSetupCount : '—', hint: 'Driver or route missing', icon: 'alert-circle-outline', fill: needsSetupCount ? palette.attention.fill : palette.inactive.fill, ink: needsSetupCount ? palette.attention.ink : palette.inactive.ink, detail: needsSetupCount ? palette.attention.ink : palette.inactive.ink, onPress: () => { setTab('buses'); setBusQuery(''); setBusFilter('needs'); } },
+          ].map((stat) => (
+            <TouchableOpacity key={stat.label} style={[styles.statCard, { backgroundColor: stat.fill }, !isDesktop && styles.statCardMobile]} onPress={stat.onPress} accessibilityRole="button" accessibilityLabel={`${stat.value} ${stat.accessible}. ${stat.hint}`} activeOpacity={0.85}>
+              <View style={styles.statMainRow}>
+                <View style={[styles.statIconBadge, { backgroundColor: stat.label === 'Buses' ? 'rgba(255,255,255,0.12)' : theme.dark ? 'rgba(255,255,255,0.05)' : 'rgba(255,255,255,0.6)' }]}><Ionicons name={stat.icon as keyof typeof Ionicons.glyphMap} size={22} color={stat.ink} /></View>
+                <View style={styles.statTextGroup}><Text style={[styles.statValue, { color: stat.ink }]}>{stat.value}</Text><Text style={[styles.statLabel, { color: stat.ink }]}>{stat.label}</Text></View>
               </View>
-              <View style={styles.statCard}>
-                <View style={[styles.statIconBadge, { backgroundColor: '#ECFDF5' }]}>
-                  <Ionicons name="map-outline" size={22} color="#10B981" />
-                </View>
-                <View style={styles.statTextGroup}>
-                  <Text style={styles.statValue}>{routeCount}</Text>
-                  <Text style={styles.statLabel}>Routes</Text>
-                </View>
-              </View>
-              <View style={[styles.statCard, { marginRight: 0 }]}>
-                <View style={[styles.statIconBadge, { backgroundColor: '#E0F2FE' }]}>
-                  <Ionicons name="navigate-circle-outline" size={22} color="#0EA5E9" />
-                </View>
-                <View style={styles.statTextGroup}>
-                  <Text style={styles.statValue}>{liveCount}</Text>
-                  <Text style={styles.statLabel}>Live trips</Text>
-                </View>
-              </View>
-            </View>
+              {isDesktop && <Text style={[styles.statHint, { color: stat.detail }]} numberOfLines={1}>{stat.visibleHint || stat.hint}</Text>}
+            </TouchableOpacity>
+          ))}
+        </View>
 
-            {tab === 'buses' && needsSetupCount > 0 ? (
-              <TouchableOpacity
-                style={styles.setupBanner}
-                onPress={() => setBusFilter('needs')}
-                activeOpacity={0.85}
-              >
-                <Ionicons name="alert-circle" size={18} color="#B45309" />
-                <Text style={styles.setupBannerTxt}>
-                  {needsSetupCount} bus{needsSetupCount === 1 ? '' : 'es'} need a driver or route
-                </Text>
-                <Text style={styles.setupBannerAction}>Review</Text>
-              </TouchableOpacity>
-            ) : null}
+        <TourScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.tabScroll} contentContainerStyle={styles.pillNav} accessibilityRole="tablist">
+          {TABS.map((item) => (
+            <TouchableOpacity key={item.key} style={[styles.pillBtn, tab === item.key && styles.pillBtnOn]} onPress={() => setTab(item.key)} accessibilityRole="tab" accessibilityLabel={item.label} accessibilityState={{ selected: tab === item.key }} activeOpacity={0.8}>
+              <Ionicons name={item.icon} size={17} color={tab === item.key ? palette.primary.ink : theme.colors.textSecondary} />
+              <Text style={[styles.pillTxt, tab === item.key && styles.pillTxtOn]}>{item.label}</Text>
+              {item.key === 'safety' && Boolean(safetyDashboard?.activeSosCount) && <Text style={styles.alertCount}>{safetyDashboard?.activeSosCount}</Text>}
+            </TouchableOpacity>
+          ))}
+        </TourScrollView>
 
+        <View style={styles.workspaceColumns}>
+          <View style={styles.directoryMain}>
             <View style={styles.controlsRow}>
-              <View style={styles.pillNav}>
-                <TouchableOpacity
-                  style={[styles.pillBtn, tab === 'buses' && styles.pillBtnOn]}
-                  onPress={() => setTab('buses')}
-                  activeOpacity={0.8}
-                >
-                  <Text style={[styles.pillTxt, tab === 'buses' && styles.pillTxtOn]}>Buses</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={[styles.pillBtn, tab === 'routes' && styles.pillBtnOn]}
-                  onPress={() => setTab('routes')}
-                  activeOpacity={0.8}
-                >
-                  <Text style={[styles.pillTxt, tab === 'routes' && styles.pillTxtOn]}>Routes</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={[styles.pillBtn, tab === 'live' && styles.pillBtnOn]}
-                  onPress={() => setTab('live')}
-                  activeOpacity={0.8}
-                >
-                  <Text style={[styles.pillTxt, tab === 'live' && styles.pillTxtOn]}>Live Today</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={[styles.pillBtn, tab === 'safety' && styles.pillBtnOn]}
-                  onPress={() => setTab('safety')}
-                  activeOpacity={0.8}
-                >
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                    <Text style={[styles.pillTxt, tab === 'safety' && styles.pillTxtOn]}>Safety</Text>
-                    {Boolean(safetyDashboard?.activeSosCount) && (
-                      <View style={{ backgroundColor: '#EF4444', borderRadius: 8, paddingHorizontal: 5, paddingVertical: 1 }}>
-                        <Text style={{ color: '#fff', fontSize: 10, fontWeight: '700' }}>{safetyDashboard?.activeSosCount}</Text>
-                      </View>
-                    )}
-                  </View>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={[styles.pillBtn, tab === 'settings' && styles.pillBtnOn]}
-                  onPress={() => setTab('settings')}
-                  activeOpacity={0.8}
-                >
-                  <Text style={[styles.pillTxt, tab === 'settings' && styles.pillTxtOn]}>Settings</Text>
-                </TouchableOpacity>
+              <View style={styles.sectionHeading}><Text style={styles.sectionTitle}>{TAB_TITLES[tab]}</Text>{(tab === 'buses' || tab === 'routes') && <View style={styles.sectionCount}><Text style={styles.sectionCountText}>{(tab === 'buses' ? busesLoaded : routesLoaded) ? tab === 'buses' ? transportData.length : routeRows.length : '—'}</Text></View>}</View>
+              <View style={styles.introActions}>
+                {isDesktop && <TouchableOpacity style={styles.secondaryButton} accessibilityRole="button" accessibilityLabel="Import transport data" onPress={() => router.push('/admin/transport-import')}><Ionicons name="cloud-upload-outline" size={17} color={palette.primary.ink} /><Text style={styles.secondaryButtonText}>Import</Text></TouchableOpacity>}
+                <TouchableOpacity style={styles.refreshButton} accessibilityRole="button" accessibilityLabel="Refresh transport data" accessibilityState={{ disabled: loading, busy: loading }} disabled={loading} onPress={onRefresh}><Ionicons name="refresh-outline" size={19} color={palette.primary.ink} /></TouchableOpacity>
+                {(tab === 'buses' || tab === 'routes') && <TouchableOpacity style={styles.actionBtn} accessibilityRole="button" accessibilityLabel={tab === 'buses' ? 'Add bus' : 'Add route'} onPress={() => tab === 'buses' ? setAddBusOpen(true) : setAddOpen(true)} activeOpacity={0.85}><Ionicons name="add" size={19} color="#FFFFFF" /><Text style={styles.actionBtnTxt}>{tab === 'buses' ? 'Add bus' : 'Add route'}</Text></TouchableOpacity>}
               </View>
-
-              {tab === 'routes' && (
-                <TouchableOpacity style={styles.actionBtn} onPress={() => setAddOpen(true)} activeOpacity={0.8}>
-                  <LinearGradient colors={['#4F46E5', '#6366F1']} style={styles.actionBtnBg} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}>
-                    <Ionicons name="add" size={20} color="#fff" />
-                    <Text style={styles.actionBtnTxt}>Add Route</Text>
-                  </LinearGradient>
-                </TouchableOpacity>
-              )}
-              {tab === 'buses' && (
-                <TouchableOpacity style={styles.actionBtn} onPress={() => setAddBusOpen(true)} activeOpacity={0.8}>
-                  <LinearGradient colors={['#4F46E5', '#6366F1']} style={styles.actionBtnBg} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}>
-                    <Ionicons name="add" size={20} color="#fff" />
-                    <Text style={styles.actionBtnTxt}>Add Bus</Text>
-                  </LinearGradient>
-                </TouchableOpacity>
-              )}
             </View>
 
-            {tab === 'buses' && (
+            {tab === 'buses' && needsSetupCount > 0 && (
+              <TouchableOpacity style={styles.setupBanner} onPress={() => { setBusQuery(''); setBusFilter('needs'); }} accessibilityRole="button" accessibilityLabel="Review buses needing setup" activeOpacity={0.85}>
+                <Ionicons name="alert-circle-outline" size={20} color={palette.attention.ink} />
+                <Text style={styles.setupBannerTxt}>{needsSetupCount} bus{needsSetupCount === 1 ? '' : 'es'} need assignments</Text>
+                <Text style={styles.setupBannerAction}>Review</Text>
+                <Ionicons name="arrow-forward" size={16} color={palette.attention.ink} />
+              </TouchableOpacity>
+            )}
+
+            {(tab === 'buses' || tab === 'routes') && (
               <View style={styles.toolbarBlock}>
                 <View style={styles.searchBar}>
-                  <Ionicons name="search" size={18} color="#94A3B8" />
-                  <TextInput
-                    style={styles.searchInput}
-                    placeholder="Search bus, plate, driver, route…"
-                    placeholderTextColor="#94A3B8"
-                    value={busQuery}
-                    onChangeText={setBusQuery}
-                    autoCorrect={false}
-                    clearButtonMode="while-editing"
-                  />
-                  {busQuery ? (
-                    <TouchableOpacity onPress={() => setBusQuery('')} hitSlop={8}>
-                      <Ionicons name="close-circle" size={18} color="#CBD5E1" />
+                  <Ionicons name="search" size={18} color={theme.colors.textSecondary} />
+                  <TextInput style={styles.searchInput} accessibilityLabel={tab === 'buses' ? 'Search buses' : 'Search routes'} placeholder={tab === 'buses' ? 'Search bus, registration, driver or route…' : 'Search route, bus or driver…'} placeholderTextColor={theme.colors.textSecondary} value={tab === 'buses' ? busQuery : routeQuery} onChangeText={tab === 'buses' ? setBusQuery : setRouteQuery} autoCorrect={false} />
+                  {(tab === 'buses' ? busQuery : routeQuery) ? (
+                    <TouchableOpacity accessibilityRole="button" accessibilityLabel="Clear search" onPress={() => tab === 'buses' ? setBusQuery('') : setRouteQuery('')} hitSlop={8}>
+                      <Ionicons name="close-circle" size={20} color={theme.colors.textSecondary} />
                     </TouchableOpacity>
                   ) : null}
                 </View>
                 <View style={styles.filterRow}>
-                  {BUS_FILTERS.map((f) => (
-                    <TouchableOpacity
-                      key={f.key}
-                      style={[styles.filterChip, busFilter === f.key && styles.filterChipOn]}
-                      onPress={() => setBusFilter(f.key)}
-                      activeOpacity={0.85}
-                    >
-                      <Text style={[styles.filterChipTxt, busFilter === f.key && styles.filterChipTxtOn]}>
-                        {f.label}
-                      </Text>
+                  {tab === 'buses' ? BUS_FILTERS.map((f) => (
+                    <TouchableOpacity key={f.key} style={[styles.filterChip, busFilter === f.key && styles.filterChipOn]} onPress={() => setBusFilter(f.key)} accessibilityRole="button" accessibilityLabel={`${f.label}: ${busFilterCounts[f.key]} buses`} accessibilityState={{ selected: busFilter === f.key }} activeOpacity={0.85}>
+                      <Text style={[styles.filterChipTxt, busFilter === f.key && styles.filterChipTxtOn]}>{f.label}</Text>
+                      <Text style={[styles.filterChipCount, busFilter === f.key && styles.filterChipTxtOn]}>{busFilterCounts[f.key]}</Text>
+                    </TouchableOpacity>
+                  )) : ['all', ...Object.keys(DIR_LABEL)].map((direction) => (
+                    <TouchableOpacity key={direction} style={[styles.filterChip, routeDirection === direction && styles.filterChipOn]} onPress={() => setRouteDirection(direction)} accessibilityRole="button" accessibilityLabel={direction === 'all' ? 'All routes' : `${DIR_LABEL[direction]} routes`} accessibilityState={{ selected: routeDirection === direction }} activeOpacity={0.85}>
+                      <Text style={[styles.filterChipTxt, routeDirection === direction && styles.filterChipTxtOn]}>{direction === 'all' ? 'All routes' : DIR_LABEL[direction]}</Text>
+                      <Text style={[styles.filterChipCount, routeDirection === direction && styles.filterChipTxtOn]}>{direction === 'all' ? routeRows.length : routeRows.filter((r) => (r.direction || 'morning') === direction).length}</Text>
                     </TouchableOpacity>
                   ))}
                 </View>
               </View>
             )}
 
-            {tab === 'routes' && (
-              <View style={styles.toolbarBlock}>
-                <View style={styles.searchBar}>
-                  <Ionicons name="search" size={18} color="#94A3B8" />
-                  <TextInput
-                    style={styles.searchInput}
-                    placeholder="Search routes, bus, driver…"
-                    placeholderTextColor="#94A3B8"
-                    value={routeQuery}
-                    onChangeText={setRouteQuery}
-                    autoCorrect={false}
-                    clearButtonMode="while-editing"
-                  />
-                  {routeQuery ? (
-                    <TouchableOpacity onPress={() => setRouteQuery('')} hitSlop={8}>
-                      <Ionicons name="close-circle" size={18} color="#CBD5E1" />
-                    </TouchableOpacity>
-                  ) : null}
-                </View>
+            {loadError && (
+              <View style={styles.errorBanner} accessibilityRole="alert">
+                <Ionicons name="alert-circle-outline" size={20} color="#DC2626" />
+                <Text style={styles.errorText}>{loadError}</Text>
+                <TouchableOpacity accessibilityRole="button" accessibilityLabel="Retry loading transport data" onPress={onRefresh}><Text style={styles.deleteActionText}>Retry</Text></TouchableOpacity>
               </View>
             )}
 
@@ -1155,7 +1076,7 @@ export default function AdminTransport() {
               </Animated.View>
             )}
 
-            {tab === 'settings' && (
+            {tab === 'settings' && !loadError && (
               <Animated.View
                 entering={FadeInDown.duration(400).springify()}
                 style={styles.settingsCard}
@@ -1172,6 +1093,8 @@ export default function AdminTransport() {
                     </Text>
                   </View>
                   <Switch
+                    disabled={loading}
+                    accessibilityLabel="Enable driver bus attendance"
                     value={busAttendanceEnabled}
                     onValueChange={toggleBusAttendance}
                     trackColor={{ false: '#D1D5DB', true: '#C7D2FE' }}
@@ -1180,51 +1103,48 @@ export default function AdminTransport() {
                 </View>
               </Animated.View>
             )}
-          </>
-        }
-        ListEmptyComponent={
-          !loading ? (
-            tab === 'settings' ? null : (
-              <EmptyState
-                message={
-                  tab === 'buses'
-                    ? busQuery || busFilter !== 'all'
-                      ? 'No buses match your filters'
-                      : 'No buses yet'
-                    : tab === 'routes'
-                      ? routeQuery
-                        ? 'No routes match your search'
-                        : 'No routes yet'
-                    : tab === 'safety'
-                      ? 'No safety incidents recorded'
-                      : 'No live trips today'
-                }
-                icon={tab === 'buses' ? 'bus-outline' : tab === 'routes' ? 'map-outline' : tab === 'safety' ? 'shield-checkmark-outline' : 'navigate-outline'}
-                actionLabel={
-                  tab === 'buses' && !busQuery && busFilter === 'all'
-                    ? 'Add first bus'
-                    : tab === 'routes' && !routeQuery
-                      ? 'Add first route'
-                      : undefined
-                }
-                onAction={
-                  tab === 'buses'
-                    ? () => setAddBusOpen(true)
-                    : tab === 'routes'
-                      ? () => setAddOpen(true)
-                      : undefined
-                }
-              />
-            )
-          ) : (
-            <View style={styles.loaderArea}>
-              <LogoLoader size={60} color="#6366F1" />
-            </View>
-          )
-        }
-      /></TourTarget>
+            {(tab === 'buses' || tab === 'routes') && (
+              <View style={styles.resultsRow}>
+                <Text style={styles.resultText} accessibilityLiveRegion="polite">
+                  {(tab === 'buses' ? busesLoaded : routesLoaded) ? `${loading ? 'Updating' : 'Showing'} ${listData.length} of ${tab === 'buses' ? transportData.length : routeRows.length} ${tab === 'buses' ? 'buses' : 'routes'}` : loading ? 'Loading directory…' : 'Directory unavailable'}
+                </Text>
+                <View style={styles.resultActions}>
+                  {(tab === 'buses' ? busQuery || busFilter !== 'all' : routeQuery || routeDirection !== 'all') ? (
+                    <TouchableOpacity accessibilityRole="button" accessibilityLabel="Clear filters" onPress={clearFilters}><Text style={styles.linkText}>Clear filters</Text></TouchableOpacity>
+                  ) : null}
+                  <TouchableOpacity style={styles.sortButton} accessibilityRole="button" accessibilityLabel={`Sort ${tab === 'buses' ? 'buses' : 'routes'} ${sortDescending ? 'ascending' : 'descending'}`} onPress={() => setSortDescending((value) => !value)}>
+                    <Ionicons name={sortDescending ? 'arrow-up' : 'arrow-down'} size={14} color={theme.colors.textSecondary} />
+                    <Text style={styles.resultText}>{sortDescending ? 'Z–A' : 'A–Z'}</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            )}
 
-      <Modal visible={addOpen} transparent animationType="fade">
+            <View style={[styles.directoryGrid, useGrid && listData.length > 1 && (tab === 'buses' || tab === 'routes') && styles.directoryGridWide]}>
+              {listData.map((item, index) => (
+                <View key={`${tab}-${'id' in item ? item.id : item.route_id}`} style={[styles.directoryCell, useGrid && listData.length > 1 && (tab === 'buses' || tab === 'routes') && styles.directoryCellWide]}>
+                  {tab === 'buses' ? renderBusItem({ item: item as BusItem, index }) : tab === 'routes' ? renderRouteItem({ item: item as RouteRow, index }) : tab === 'live' ? renderLiveRow({ item: item as LiveRouteRow, index }) : renderSafetyItem({ item })}
+                </View>
+              ))}
+            </View>
+            {!listData.length && tab !== 'settings' && !loadError && (
+              loading ? <View style={styles.loadingDirectory} accessibilityLabel="Loading transport records">{Array.from({ length: isDesktop ? 4 : 3 }, (_, index) => <View key={index} style={styles.skeletonCard}><View style={styles.skeletonHeading}><View style={styles.skeletonIcon} /><View style={styles.skeletonTitle} /><View style={styles.skeletonStatus} /></View><View style={styles.skeletonHeading}><View style={styles.skeletonField} /><View style={styles.skeletonField} /></View></View>)}</View> : (
+                <EmptyState
+                  message={tab === 'buses' ? busQuery || busFilter !== 'all' ? 'No buses match your filters' : 'No buses added' : tab === 'routes' ? routeQuery || routeDirection !== 'all' ? 'No routes match your filters' : 'No routes added' : tab === 'safety' ? 'No safety incidents recorded' : 'No trips to show today'}
+                  description={tab === 'buses' ? busQuery || busFilter !== 'all' ? 'Try another search or clear your filters to see the full fleet.' : 'Add your first bus, then assign a driver and route.' : tab === 'routes' ? routeQuery || routeDirection !== 'all' ? 'Try another search or direction to find your route.' : 'Create a route to organise stops and student pickups.' : tab === 'safety' ? 'New alerts and incidents will appear here.' : 'Trips will appear here when they are scheduled or started.'}
+                  icon={tab === 'buses' ? 'bus-outline' : tab === 'routes' ? 'map-outline' : tab === 'safety' ? 'shield-checkmark-outline' : 'navigate-outline'}
+                  actionLabel={tab === 'buses' ? busQuery || busFilter !== 'all' ? 'Clear filters' : 'Add first bus' : tab === 'routes' ? routeQuery || routeDirection !== 'all' ? 'Clear filters' : 'Add first route' : undefined}
+                  onAction={tab === 'buses' ? busQuery || busFilter !== 'all' ? clearFilters : () => setAddBusOpen(true) : tab === 'routes' ? routeQuery || routeDirection !== 'all' ? clearFilters : () => setAddOpen(true) : undefined}
+                />
+              )
+            )}
+            {listData.length > 0 && <Text style={styles.directoryEnd}>All {listData.length} {tab === 'buses' ? 'buses' : tab === 'routes' || tab === 'live' ? 'routes' : 'incidents'} shown{(tab === 'buses' && (busQuery || busFilter !== 'all')) || (tab === 'routes' && (routeQuery || routeDirection !== 'all')) ? ' for your filters' : ''}</Text>}
+          </View>
+          {hasSidebar && (tab === 'buses' || tab === 'routes') && renderFleetSidebar()}
+        </View>
+      </TourScrollView></TourTarget>
+
+      <Modal visible={addOpen} transparent animationType="fade" onRequestClose={() => !creating && setAddOpen(false)}>
         <Pressable style={styles.modalBackdrop} onPress={() => !creating && setAddOpen(false)}>
           <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ width: '100%', maxWidth: 500 }}>
             <Pressable style={styles.sheet} onPress={(e) => e.stopPropagation()}>
@@ -1272,21 +1192,21 @@ export default function AdminTransport() {
       </Modal>
 
       {/* ADD BUS MODAL */}
-      <Modal visible={addBusOpen} transparent animationType="fade">
+      <Modal visible={addBusOpen} transparent animationType="fade" onRequestClose={() => !creating && setAddBusOpen(false)}>
         <Pressable style={styles.modalBackdrop} onPress={() => !creating && setAddBusOpen(false)}>
           <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ width: '100%', maxWidth: 500 }}>
             <Pressable style={styles.sheet} onPress={(e) => e.stopPropagation()}>
               <Text style={styles.sheetTitle}>Create New Bus</Text>
-              
+
               <Text style={styles.inputLabel}>Bus Number / Name</Text>
               <TextInput style={styles.input} placeholder="e.g. Bus 01" placeholderTextColor="#9CA3AF" value={newBusNo} onChangeText={setNewBusNo} />
-              
+
               <Text style={styles.inputLabel}>Registration Number</Text>
               <TextInput style={styles.input} placeholder="e.g. IND-1234" placeholderTextColor="#9CA3AF" value={newBusReg} onChangeText={setNewBusReg} />
-              
+
               <Text style={styles.inputLabel}>Capacity</Text>
               <TextInput style={styles.input} placeholder="e.g. 40" placeholderTextColor="#9CA3AF" keyboardType="numeric" value={newBusCap} onChangeText={setNewBusCap} />
-              
+
               <View style={styles.sheetActions}>
                 <TouchableOpacity style={styles.cancelBtn} disabled={creating} onPress={() => setAddBusOpen(false)}>
                   <Text style={styles.cancelBtnTxt}>Cancel</Text>
@@ -1307,7 +1227,7 @@ export default function AdminTransport() {
       </Modal>
 
       {/* EDIT BUS MODAL */}
-      <Modal visible={editBusOpen} transparent animationType="fade">
+      <Modal visible={editBusOpen} transparent animationType="fade" onRequestClose={() => !creating && setEditBusOpen(false)}>
         <Pressable style={styles.modalBackdrop} onPress={() => !creating && setEditBusOpen(false)}>
           <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ width: '100%', maxWidth: 500 }}>
             <Pressable style={styles.sheet} onPress={(e) => e.stopPropagation()}>
@@ -1358,7 +1278,7 @@ export default function AdminTransport() {
       </Modal>
 
       {/* EDIT ROUTE MODAL */}
-      <Modal visible={editRouteOpen} transparent animationType="fade">
+      <Modal visible={editRouteOpen} transparent animationType="fade" onRequestClose={() => !creating && setEditRouteOpen(false)}>
         <Pressable style={styles.modalBackdrop} onPress={() => !creating && setEditRouteOpen(false)}>
           <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ width: '100%', maxWidth: 500 }}>
             <Pressable style={styles.sheet} onPress={(e) => e.stopPropagation()}>
@@ -1406,7 +1326,7 @@ export default function AdminTransport() {
       </Modal>
 
       {/* ASSIGN BUS MODAL — compact summary + focused picker */}
-      <Modal visible={assignBusOpen} transparent animationType="fade">
+      <Modal visible={assignBusOpen} transparent animationType="fade" onRequestClose={() => !creating && setAssignBusOpen(false)}>
         <Pressable style={styles.modalBackdrop} onPress={() => !creating && setAssignBusOpen(false)}>
           <KeyboardAvoidingView
             behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -1685,135 +1605,185 @@ export default function AdminTransport() {
 
 const getStyles = (theme: Theme) =>
   StyleSheet.create({
+    loadingDirectory: { gap: 10 },
+    skeletonCard: { padding: 14, borderRadius: 12, backgroundColor: theme.colors.card, borderWidth: 1, borderColor: theme.colors.border, gap: 14 },
+    skeletonHeading: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+    skeletonIcon: { width: 40, height: 40, borderRadius: 10, backgroundColor: theme.dark ? '#293B55' : '#E4EBF5' },
+    skeletonTitle: { height: 14, width: '30%', borderRadius: 4, backgroundColor: theme.dark ? '#293B55' : '#E4EBF5' },
+    skeletonStatus: { height: 20, width: 64, borderRadius: 5, marginLeft: 'auto', backgroundColor: theme.dark ? '#293B55' : '#E4EBF5' },
+    skeletonField: { height: 42, flex: 1, borderRadius: 7, backgroundColor: theme.dark ? '#203147' : '#F0F4F9' },
+    statMainRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+    workspaceColumns: { flexDirection: 'row', alignItems: 'flex-start', gap: 16 },
+    directoryMain: { flex: 1, minWidth: 0 },
+    sectionHeading: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+    sectionCount: { backgroundColor: theme.dark ? '#24364F' : '#DFE7F2', borderRadius: 6, paddingHorizontal: 7, paddingVertical: 3 },
+    sectionCountText: { fontSize: 11, fontWeight: '800', color: theme.colors.textSecondary },
+    refreshButton: { width: 40, height: 40, justifyContent: 'center', alignItems: 'center', borderRadius: 8, borderWidth: 1, borderColor: theme.colors.border, backgroundColor: theme.colors.card },
+    cardIdentity: { flex: 1, minWidth: 120 },
+    identityText: { flex: 1, minWidth: 0 },
+    vehicleIcon: { width: 42, height: 42, borderRadius: 10, alignItems: 'center', justifyContent: 'center', marginRight: 10 },
+    cardUtilities: { flexDirection: 'row', alignItems: 'center', gap: 2 },
+    iconAction: { width: 34, height: 38, justifyContent: 'center', alignItems: 'center', borderRadius: 7 },
+    busAssignments: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12 },
+    assignmentField: { flex: 1, flexBasis: 150, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 10, paddingVertical: 9, borderRadius: 8, borderWidth: 1, borderColor: theme.dark ? '#34445C' : '#DEE6F0', backgroundColor: theme.dark ? '#19283C' : '#F5F8FC' },
+    assignmentText: { flex: 1, minWidth: 0 },
+    fieldLabel: { fontSize: 9, fontWeight: '700', letterSpacing: 1, color: theme.colors.textSecondary, marginBottom: 3 },
+    fieldValue: { fontSize: 12, fontWeight: '700', color: theme.colors.textStrong, flexShrink: 1 },
+    cardFootnote: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: 10 },
+    inlineDetail: { flexDirection: 'row', alignItems: 'center', gap: 5, minWidth: 0 },
+    capacityText: { fontSize: 10, fontWeight: '500', color: theme.colors.textSecondary },
+    statusDot: { width: 6, height: 6, borderRadius: 3 },
+    routeMetrics: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginTop: 12, paddingVertical: 10, borderTopWidth: 1, borderBottomWidth: 1, borderColor: theme.colors.border },
+    routeMetric: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+    routeMetricValue: { fontSize: 17, fontWeight: '800', color: theme.colors.textStrong },
+    routeAssignmentLine: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 14, paddingTop: 10 },
+    driverSummary: { flex: 1, minWidth: 100 },
+    routeActionRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 6 },
+    routeSmallAction: { flexDirection: 'row', alignItems: 'center', gap: 5, minHeight: 36 },
+    fleetSidebar: { width: 280, gap: 12 },
+    insightCard: { backgroundColor: theme.colors.card, borderWidth: 1, borderColor: theme.dark ? '#31415A' : '#DCE4EF', borderRadius: 12, padding: 16 },
+    insightHeading: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 14 },
+    insightTitle: { fontSize: 13, fontWeight: '800', color: theme.colors.textStrong },
+    readinessValueRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+    readinessValue: { fontSize: 32, fontWeight: '800', color: transportPalette(theme.dark).ready.ink, fontVariant: ['tabular-nums'] },
+    readinessDenominator: { fontSize: 18, fontWeight: '500', color: theme.colors.textSecondary },
+    percentBadge: { paddingHorizontal: 8, paddingVertical: 5, borderRadius: 6 },
+    percentText: { fontSize: 12, fontWeight: '800' },
+    insightCaption: { fontSize: 10, color: theme.colors.textSecondary, marginTop: 4, lineHeight: 15 },
+    readinessTrack: { flexDirection: 'row', height: 9, borderRadius: 5, overflow: 'hidden', backgroundColor: theme.dark ? '#2A3B52' : '#E7EDF5', marginTop: 14 },
+    readinessLegend: { flexDirection: 'row', justifyContent: 'space-between', gap: 6, marginTop: 10 },
+    legendItem: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+    legendLabel: { fontSize: 9, color: theme.colors.textSecondary },
+    legendCount: { fontSize: 10, fontWeight: '800', color: theme.colors.textStrong },
+    sidebarDivider: { height: 1, backgroundColor: theme.colors.border, marginVertical: 12 },
+    issueRow: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 38 },
+    issueIcon: { width: 26, height: 26, borderRadius: 7, alignItems: 'center', justifyContent: 'center' },
+    issueLabel: { flex: 1, fontSize: 11, color: theme.colors.text },
+    issueCount: { fontSize: 13, fontWeight: '800' },
+    coverageStats: { flexDirection: 'row', gap: 16 },
+    coverageMetric: { flex: 1 },
+    coverageValue: { fontSize: 23, fontWeight: '800', color: theme.colors.textStrong },
+    coverageDenominator: { fontSize: 14, fontWeight: '500', color: theme.colors.textSecondary },
+    directionRow: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 34 },
+    directionLabel: { width: 64, fontSize: 11, color: theme.colors.text },
+    directionTrack: { flex: 1, height: 5, borderRadius: 3, backgroundColor: theme.dark ? '#293A54' : '#E9EEF6', overflow: 'hidden' },
+    directionFill: { height: '100%', backgroundColor: theme.dark ? '#819BD0' : '#6F88B9', borderRadius: 3 },
+    directionCount: { width: 20, textAlign: 'right', fontSize: 11, fontWeight: '800', color: theme.colors.textStrong },
+
+    scrollArea: { flex: 1, minHeight: 0 },
+
+    introActions: {
+      flexDirection: 'row', alignItems: 'center', gap: 6,
+    },
+    secondaryButton: {
+      flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 11, minHeight: 40, borderRadius: 8, borderWidth: 1, borderColor: theme.colors.border, backgroundColor: theme.colors.card,
+    },
+    secondaryButtonText: {
+      fontSize: 12, fontWeight: '600', color: transportPalette(theme.dark).primary.ink,
+    },
+
+    statCardMobile: {
+      flexBasis: '45%', minWidth: 0, paddingHorizontal: 12, paddingVertical: 10,
+    },
+    tabScroll: {
+      flexGrow: 0, flexShrink: 0, backgroundColor: theme.dark ? '#17243A' : '#E3EAF4', borderRadius: 11, marginBottom: 16,
+    },
+    statHint: {
+      fontSize: 11, lineHeight: 16, marginTop: 8, opacity: 0.9,
+    },
+    sectionTitle: {
+      fontSize: 18, fontWeight: '800', color: theme.colors.textStrong,
+    },
+
+    alertCount: { color: '#DC2626', backgroundColor: '#FEE2E2', borderRadius: 8, paddingHorizontal: 5, fontSize: 11, fontWeight: '700' },
+    filterChipCount: {
+      fontSize: 11, fontWeight: '800', color: theme.colors.textSecondary,
+    },
+    resultsRow: {
+      flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 8,
+    },
+    resultText: {
+      fontSize: 11, fontWeight: '500', color: theme.colors.textSecondary,
+    },
+    resultActions: { flexDirection: 'row', alignItems: 'center', gap: 14 },
+    linkText: {
+      color: transportPalette(theme.dark).primary.ink, fontSize: 12, fontWeight: '700',
+    },
+    sortButton: {
+      flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 36, paddingHorizontal: 8,
+    },
+    directoryGrid: {
+      gap: 10,
+    },
+    directoryGridWide: {
+      flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start',
+    },
+    directoryCell: { width: '100%', minWidth: 0 },
+    directoryCellWide: {
+      width: 'auto', flexBasis: '48%', flexGrow: 1, maxWidth: '50%',
+    },
+    directoryEnd: {
+      textAlign: 'center', color: theme.colors.textSecondary, fontSize: 10, paddingTop: 14, paddingBottom: 4,
+    },
+    errorBanner: { flexDirection: 'row', gap: 10, alignItems: 'center', backgroundColor: theme.dark ? '#371F2A' : '#FEF2F2', padding: 16, borderRadius: 12, marginBottom: 16 },
+    errorText: { flex: 1, color: theme.colors.text, fontSize: 13, lineHeight: 20 },
     container: {
-      flex: 1,
-      backgroundColor: 'transparent', // softer default background
+      flex: 1, minHeight: 0, backgroundColor: theme.dark ? '#101A2C' : '#F0F4FA',
     },
     listContent: {
-      paddingHorizontal: 20,
-      paddingTop: 16,
-      paddingBottom: 40,
+      paddingHorizontal: 12, paddingTop: 14, paddingBottom: 28,
     },
     listContentDesktop: {
-      maxWidth: 1100,
-      alignSelf: 'center',
-      width: '100%',
+      width: '100%', paddingHorizontal: 20,
     },
     statsContainer: {
-      flexDirection: 'row',
-      justifyContent: 'space-between',
-      marginBottom: 24,
+      flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginBottom: 14,
     },
     statCard: {
-      flex: 1,
-      flexDirection: 'row',
-      alignItems: 'center',
-      backgroundColor: '#fff',
-      padding: 16,
-      borderRadius: 16,
-      marginRight: 12,
-      shadowColor: '#000',
-      shadowOffset: { width: 0, height: 2 },
-      shadowOpacity: 0.05,
-      shadowRadius: 5,
-      elevation: 2,
+      flex: 1, minWidth: 140, paddingHorizontal: 16, paddingVertical: 12, borderRadius: 12,
     },
     statIconBadge: {
-      width: 48,
-      height: 48,
-      borderRadius: 12,
-      justifyContent: 'center',
-      alignItems: 'center',
-      marginRight: 12,
+      width: 42, height: 42, borderRadius: 11, justifyContent: 'center', alignItems: 'center',
     },
     statTextGroup: {
-      flex: 1,
-      justifyContent: 'center',
+      flex: 1, minWidth: 0,
     },
     statValue: {
-      fontSize: 22,
-      fontWeight: '800',
-      color: '#111827',
+      fontSize: 27, lineHeight: 30, fontWeight: '800', fontVariant: ['tabular-nums'],
     },
     statLabel: {
-      fontSize: 13,
-      fontWeight: '500',
-      color: '#6B7280',
-      marginTop: 2,
+      fontSize: 12, fontWeight: '600', marginTop: 1,
     },
     controlsRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      marginBottom: 20,
-      flexWrap: 'wrap',
-      gap: 12,
+      flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12, flexWrap: 'wrap', gap: 8,
     },
     pillNav: {
-      flexDirection: 'row',
-      backgroundColor: '#E5E7EB',
-      borderRadius: 999,
-      padding: 4,
+      flexDirection: 'row', gap: 4, padding: 4,
     },
     pillBtn: {
-      paddingHorizontal: 20,
-      paddingVertical: 10,
-      borderRadius: 999,
+      flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, paddingHorizontal: 17, paddingVertical: 10, borderRadius: 8, minHeight: 40,
     },
     pillBtnOn: {
-      backgroundColor: '#fff',
-      shadowColor: '#000',
-      shadowOffset: { width: 0, height: 1 },
-      shadowOpacity: 0.08,
-      shadowRadius: 3,
-      elevation: 2,
+      backgroundColor: theme.dark ? '#334D78' : '#FFFFFF', shadowColor: '#1B2E50', shadowOpacity: 0.06, shadowRadius: 3, shadowOffset: { width: 0, height: 1 },
     },
     pillTxt: {
-      fontSize: 14,
-      fontWeight: '600',
-      color: '#4B5563',
+      fontSize: 13, fontWeight: '600', color: theme.colors.textSecondary,
     },
     pillTxtOn: {
-      color: '#111827',
+      color: transportPalette(theme.dark).primary.ink, fontWeight: '800',
     },
     actionBtn: {
-      borderRadius: 999,
-      overflow: 'hidden',
-      shadowColor: '#4F46E5',
-      shadowOffset: { width: 0, height: 4 },
-      shadowOpacity: 0.3,
-      shadowRadius: 6,
-      elevation: 4,
+      flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 13, minHeight: 40, backgroundColor: '#2C447F', borderRadius: 8,
     },
-    actionBtnBg: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      paddingHorizontal: 16,
-      paddingVertical: 10,
-      gap: 6,
-    },
+
     actionBtnTxt: {
-      color: '#fff',
-      fontWeight: '700',
-      fontSize: 14,
+      color: '#FFFFFF', fontSize: 13, fontWeight: '700',
     },
     card: {
-      backgroundColor: '#fff',
-      borderRadius: 16,
-      padding: 16,
-      marginBottom: 12,
-      shadowColor: '#000',
-      shadowOffset: { width: 0, height: 2 },
-      shadowOpacity: 0.05,
-      shadowRadius: 6,
-      elevation: 2,
-      borderWidth: 1,
-      borderColor: '#F3F4F6',
+      backgroundColor: theme.colors.card, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12, borderWidth: 1, borderColor: theme.dark ? '#31415A' : '#DCE4EF', borderLeftWidth: 4, borderLeftColor: '#95A3B7',
     },
     cardHeader: {
-      flexDirection: 'row',
-      justifyContent: 'space-between',
-      alignItems: 'center',
+      flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap',
     },
     routeContainer: {
       flexDirection: 'row',
@@ -1828,110 +1798,22 @@ const getStyles = (theme: Theme) =>
       marginRight: 14,
     },
     routeTitle: {
-      fontSize: 16,
-      fontWeight: '700',
-      color: '#111827',
-      marginBottom: 2,
+      fontSize: 17, fontWeight: '800', color: theme.colors.textStrong, marginBottom: 2,
     },
     vehicleText: {
-      fontSize: 13,
-      color: '#6B7280',
-      fontWeight: '500',
+      fontSize: 12, color: theme.colors.textSecondary, fontWeight: '500', flexShrink: 1,
     },
     statusBadge: {
-      paddingHorizontal: 12,
-      paddingVertical: 6,
-      borderRadius: 20,
+      flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 7, paddingVertical: 5, borderRadius: 6,
     },
-    statusOnTime: {
-      backgroundColor: '#D1FAE5',
-    },
-    statusDelayed: {
-      backgroundColor: '#FEF3C7',
-    },
+
     statusArrived: {
       backgroundColor: '#E0F2FE',
     },
     statusText: {
-      fontSize: 12,
-      fontWeight: '700',
-      letterSpacing: 0.5,
+      fontSize: 10, fontWeight: '700',
     },
-    divider: {
-      height: 1,
-      backgroundColor: '#F3F4F6',
-      marginVertical: 16,
-    },
-    detailsContainer: {
-    },
-    detailRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      marginBottom: 8,
-    },
-    detailIcon: {
-      marginRight: 10,
-    },
-    detailText: {
-      fontSize: 14,
-      color: '#4B5563',
-      fontWeight: '500',
-    },
-    routeFooter: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-    },
-    dirBadge: {
-      paddingHorizontal: 12,
-      paddingVertical: 4,
-      borderRadius: 8,
-    },
-    dirBadgeTxt: { fontSize: 12, fontWeight: '700', color: '#374151', textTransform: 'uppercase' },
-    driverInfo: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 6,
-      flex: 1,
-      justifyContent: 'flex-end',
-    },
-    driverHint: { fontSize: 13, color: '#64748B', fontWeight: '500' },
-    busActionsRow: {
-      flexDirection: 'row',
-      gap: 10,
-      marginTop: 10,
-    },
-    busActionBtn: {
-      flex: 1,
-      paddingVertical: 8,
-    },
-    editActionBtn: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'center',
-      backgroundColor: '#EEF2FF',
-      borderRadius: 12,
-      borderWidth: 1,
-      borderColor: '#C7D2FE',
-      gap: 6,
-    },
-    editActionText: {
-      color: '#4338CA',
-      fontWeight: '700',
-      fontSize: 13,
-    },
-    routeEditBtn: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'center',
-      gap: 6,
-      marginTop: 14,
-      paddingVertical: 10,
-      borderRadius: 12,
-      backgroundColor: '#EEF2FF',
-      borderWidth: 1,
-      borderColor: '#C7D2FE',
-    },
+
     trackButton: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -1943,18 +1825,9 @@ const getStyles = (theme: Theme) =>
       borderWidth: 1,
       borderColor: '#BAE6FD',
     },
-    deleteActionBtn: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'center',
-      backgroundColor: '#FEF2F2',
-      borderRadius: 12,
-      borderWidth: 1,
-      borderColor: '#FECACA',
-      gap: 6,
-    },
+
     deleteActionText: {
-      color: '#DC2626',
+      color: theme.dark ? '#FCA5A5' : '#DC2626',
       fontWeight: '700',
       fontSize: 13,
     },
@@ -1964,35 +1837,20 @@ const getStyles = (theme: Theme) =>
       marginRight: 8,
     },
     emptyContainer: {
-      alignItems: 'center',
-      justifyContent: 'center',
-      marginTop: 60,
-      paddingHorizontal: 20,
+      alignItems: 'center', justifyContent: 'center', paddingHorizontal: 20, paddingVertical: 28, backgroundColor: theme.colors.card, borderWidth: 1, borderColor: theme.colors.border, borderRadius: 12,
     },
     emptyIconWrapper: {
-      width: 100,
-      height: 100,
-      borderRadius: 50,
-      backgroundColor: '#F1F5F9',
-      justifyContent: 'center',
-      alignItems: 'center',
-      marginBottom: 20,
+      width: 64, height: 64, borderRadius: 16, backgroundColor: transportPalette(theme.dark).primary.fill, justifyContent: 'center', alignItems: 'center', marginBottom: 12,
     },
     emptyTitle: {
-      fontSize: 18,
-      fontWeight: '700',
-      color: '#1E293B',
-      marginBottom: 8,
+      fontSize: 18, fontWeight: '700', color: theme.colors.textStrong, marginBottom: 8, textAlign: 'center',
     },
     emptySub: {
       fontSize: 14,
-      color: '#64748B',
+      color: theme.colors.textSecondary,
       textAlign: 'center',
     },
-    loaderArea: {
-      marginTop: 80,
-      alignItems: 'center',
-    },
+
     modalBackdrop: {
       flex: 1,
       backgroundColor: 'rgba(15, 23, 42, 0.65)',
@@ -2001,7 +1859,7 @@ const getStyles = (theme: Theme) =>
       padding: 20,
     },
     sheet: {
-      backgroundColor: '#fff',
+      backgroundColor: theme.colors.card,
       borderRadius: 20,
       padding: 24,
       width: '100%',
@@ -2015,41 +1873,41 @@ const getStyles = (theme: Theme) =>
       fontSize: 20,
       fontWeight: '800',
       marginBottom: 20,
-      color: '#111827',
+      color: theme.colors.textStrong,
     },
     inputLabel: {
       fontSize: 13,
       fontWeight: '700',
-      color: '#374151',
+      color: theme.colors.text,
       marginBottom: 8,
       textTransform: 'uppercase',
       letterSpacing: 0.5,
     },
     input: {
-      backgroundColor: '#F9FAFB',
+      backgroundColor: theme.colors.background,
       borderWidth: 1,
-      borderColor: '#E5E7EB',
+      borderColor: theme.colors.border,
       borderRadius: 12,
       padding: 14,
       fontSize: 16,
       marginBottom: 20,
-      color: '#111827',
+      color: theme.colors.textStrong,
     },
     segRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginBottom: 24 },
     segChip: {
       paddingHorizontal: 14,
       paddingVertical: 10,
       borderRadius: 10,
-      backgroundColor: '#F3F4F6',
+      backgroundColor: theme.colors.background,
       borderWidth: 1,
-      borderColor: '#E5E7EB',
+      borderColor: theme.colors.border,
     },
     segChipOn: {
-      backgroundColor: '#EEF2FF',
+      backgroundColor: theme.dark ? '#252449' : '#EEF2FF',
       borderColor: '#818CF8',
     },
-    segChipTxt: { fontSize: 13, fontWeight: '700', color: '#64748B' },
-    segChipTxtOn: { color: '#4338CA' },
+    segChipTxt: { fontSize: 13, fontWeight: '700', color: theme.colors.textSecondary },
+    segChipTxtOn: { color: theme.dark ? '#C7D2FE' : '#4338CA' },
     sheetActions: {
       flexDirection: 'row',
       justifyContent: 'flex-end',
@@ -2061,15 +1919,19 @@ const getStyles = (theme: Theme) =>
       paddingHorizontal: 16,
       paddingVertical: 12,
       borderRadius: 10,
-      backgroundColor: '#F3F4F6',
+      backgroundColor: theme.colors.background,
     },
     cancelBtnTxt: {
-      color: '#4B5563',
+      color: theme.colors.textSecondary,
       fontWeight: '700',
       fontSize: 14,
     },
     submitBtn: {
       borderRadius: 10,
+      backgroundColor: '#4F46E5',
+      minHeight: 44,
+      justifyContent: 'center',
+      alignItems: 'center',
       overflow: 'hidden',
     },
     submitBtnBg: {
@@ -2082,7 +1944,7 @@ const getStyles = (theme: Theme) =>
       fontSize: 14,
     },
     settingsCard: {
-      backgroundColor: '#fff',
+      backgroundColor: theme.colors.card,
       borderRadius: 20,
       padding: 20,
       marginHorizontal: 4,
@@ -2099,13 +1961,13 @@ const getStyles = (theme: Theme) =>
       alignItems: 'center',
       marginBottom: 16,
       borderBottomWidth: 1,
-      borderBottomColor: '#F3F4F6',
+      borderBottomColor: theme.colors.border,
       paddingBottom: 12,
     },
     settingsTitle: {
       fontSize: 16,
       fontWeight: '800',
-      color: '#111827',
+      color: theme.colors.textStrong,
     },
     settingsRow: {
       flexDirection: 'row',
@@ -2115,124 +1977,48 @@ const getStyles = (theme: Theme) =>
     settingLabel: {
       fontSize: 15,
       fontWeight: '700',
-      color: '#111827',
+      color: theme.colors.textStrong,
       marginBottom: 4,
     },
     settingDesc: {
       fontSize: 12,
-      color: '#6B7280',
+      color: theme.colors.textSecondary,
       lineHeight: 18,
     },
-    cardNeedsAttention: {
-      borderColor: '#FDE68A',
-      backgroundColor: '#FFFBEB',
-    },
+
     setupBanner: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 8,
-      backgroundColor: '#FFFBEB',
-      borderWidth: 1,
-      borderColor: '#FCD34D',
-      borderRadius: 14,
-      paddingHorizontal: 14,
-      paddingVertical: 12,
-      marginBottom: 14,
-      minHeight: 48,
+      flexDirection: 'row', alignItems: 'center', gap: 7, backgroundColor: transportPalette(theme.dark).attention.fill, borderWidth: 1, borderColor: transportPalette(theme.dark).attention.edge, borderRadius: 8, paddingHorizontal: 11, paddingVertical: 9, marginBottom: 10,
     },
     setupBannerTxt: {
-      flex: 1,
-      fontSize: 13,
-      fontWeight: '600',
-      color: '#92400E',
+      flex: 1, fontSize: 12, fontWeight: '600', color: transportPalette(theme.dark).attention.ink,
     },
     setupBannerAction: {
-      fontSize: 13,
-      fontWeight: '800',
-      color: '#B45309',
+      fontSize: 12, fontWeight: '800', color: transportPalette(theme.dark).attention.ink,
     },
-    assignChipRow: {
-      flexDirection: 'row',
-      flexWrap: 'wrap',
-      gap: 8,
-      marginTop: 14,
-      marginBottom: 4,
-    },
-    assignChip: {
-      flexGrow: 1,
-      flexBasis: '46%',
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 6,
-      paddingHorizontal: 12,
-      paddingVertical: 10,
-      borderRadius: 12,
-      backgroundColor: '#EEF2FF',
-      borderWidth: 1,
-      borderColor: '#C7D2FE',
-      minHeight: 44,
-    },
-    assignChipWarn: {
-      backgroundColor: '#FFFBEB',
-      borderColor: '#FCD34D',
-    },
-    assignChipTxt: {
-      flex: 1,
-      fontSize: 13,
-      fontWeight: '600',
-      color: '#3730A3',
-    },
-    assignChipTxtWarn: {
-      color: '#92400E',
-    },
+
     toolbarBlock: {
-      marginBottom: 16,
-      gap: 10,
+      marginBottom: 4, gap: 8,
     },
     searchBar: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 10,
-      backgroundColor: '#fff',
-      borderRadius: 14,
-      borderWidth: 1,
-      borderColor: '#E5E7EB',
-      paddingHorizontal: 14,
-      paddingVertical: Platform.OS === 'ios' ? 12 : 4,
-      marginBottom: 4,
+      flexDirection: 'row', alignItems: 'center', gap: 9, backgroundColor: theme.colors.card, borderRadius: 9, borderWidth: 1, borderColor: theme.dark ? '#34455F' : '#CBD7E7', paddingHorizontal: 12, minHeight: 42,
     },
     searchInput: {
-      flex: 1,
-      fontSize: 15,
-      color: '#111827',
-      paddingVertical: 8,
+      flex: 1, minWidth: 0, fontSize: 13, color: theme.colors.textStrong, paddingVertical: 10,
     },
     filterRow: {
-      flexDirection: 'row',
-      flexWrap: 'wrap',
-      gap: 8,
+      flexDirection: 'row', flexWrap: 'wrap', gap: 6,
     },
     filterChip: {
-      paddingHorizontal: 12,
-      paddingVertical: 8,
-      borderRadius: 999,
-      backgroundColor: '#F3F4F6',
-      borderWidth: 1,
-      borderColor: '#E5E7EB',
-      minHeight: 36,
-      justifyContent: 'center',
+      flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, paddingVertical: 7, borderRadius: 7, backgroundColor: theme.dark ? '#1A293E' : '#EAF0F7', borderWidth: 1, borderColor: 'transparent', minHeight: 36, justifyContent: 'center',
     },
     filterChipOn: {
-      backgroundColor: '#EEF2FF',
-      borderColor: '#818CF8',
+      backgroundColor: transportPalette(theme.dark).primary.fill, borderColor: transportPalette(theme.dark).primary.edge,
     },
     filterChipTxt: {
-      fontSize: 12,
-      fontWeight: '700',
-      color: '#6B7280',
+      fontSize: 11, fontWeight: '600', color: theme.colors.textSecondary,
     },
     filterChipTxtOn: {
-      color: '#4338CA',
+      color: transportPalette(theme.dark).primary.ink,
     },
     emptyCta: {
       marginTop: 16,
@@ -2268,14 +2054,14 @@ const getStyles = (theme: Theme) =>
     assignTitle: {
       fontSize: 20,
       fontWeight: '800',
-      color: '#111827',
+      color: theme.colors.textStrong,
       letterSpacing: -0.3,
     },
     assignCloseBtn: {
       width: 36,
       height: 36,
       borderRadius: 12,
-      backgroundColor: '#F1F5F9',
+      backgroundColor: theme.colors.background,
       alignItems: 'center',
       justifyContent: 'center',
     },
@@ -2289,13 +2075,13 @@ const getStyles = (theme: Theme) =>
       backgroundColor: '#F8FAFC',
       borderRadius: 14,
       borderWidth: 1.5,
-      borderColor: '#E2E8F0',
+      borderColor: theme.colors.border,
       paddingHorizontal: 12,
       paddingVertical: 12,
       minHeight: 72,
     },
     assignSummaryCardOn: {
-      backgroundColor: '#EEF2FF',
+      backgroundColor: theme.dark ? '#252449' : '#EEF2FF',
       borderColor: '#818CF8',
     },
     assignSummaryCardEmpty: {
@@ -2310,14 +2096,14 @@ const getStyles = (theme: Theme) =>
     assignSummaryLabel: {
       fontSize: 11,
       fontWeight: '700',
-      color: '#64748B',
+      color: theme.colors.textSecondary,
       textTransform: 'uppercase',
       letterSpacing: 0.4,
     },
     assignSummaryValue: {
       fontSize: 14,
       fontWeight: '700',
-      color: '#1E293B',
+      color: theme.colors.textStrong,
     },
     assignSummaryValueEmpty: {
       color: '#94A3B8',
@@ -2327,9 +2113,9 @@ const getStyles = (theme: Theme) =>
       flexDirection: 'row',
       alignItems: 'flex-start',
       gap: 8,
-      backgroundColor: '#FFFBEB',
+      backgroundColor: theme.dark ? '#30291B' : '#FFFBEB',
       borderWidth: 1,
-      borderColor: '#FCD34D',
+      borderColor: theme.dark ? '#78551C' : '#FCD34D',
       borderRadius: 12,
       paddingHorizontal: 12,
       paddingVertical: 10,
@@ -2339,7 +2125,7 @@ const getStyles = (theme: Theme) =>
       flex: 1,
       fontSize: 13,
       fontWeight: '600',
-      color: '#92400E',
+      color: theme.dark ? '#FDE68A' : '#92400E',
       lineHeight: 18,
     },
     assignPickerHeader: {
@@ -2351,7 +2137,7 @@ const getStyles = (theme: Theme) =>
     assignPickerTitle: {
       fontSize: 14,
       fontWeight: '800',
-      color: '#111827',
+      color: theme.colors.textStrong,
     },
     clearLink: {
       flexDirection: 'row',
@@ -2364,7 +2150,7 @@ const getStyles = (theme: Theme) =>
     clearLinkTxt: {
       fontSize: 13,
       fontWeight: '700',
-      color: '#DC2626',
+      color: theme.dark ? '#FCA5A5' : '#DC2626',
     },
     assignSearchBar: {
       flexDirection: 'row',
@@ -2373,7 +2159,7 @@ const getStyles = (theme: Theme) =>
       backgroundColor: '#F8FAFC',
       borderRadius: 12,
       borderWidth: 1,
-      borderColor: '#E2E8F0',
+      borderColor: theme.colors.border,
       paddingHorizontal: 12,
       paddingVertical: Platform.OS === 'ios' ? 10 : 2,
       marginBottom: 10,
@@ -2391,20 +2177,20 @@ const getStyles = (theme: Theme) =>
       paddingHorizontal: 10,
       paddingVertical: 10,
       borderRadius: 14,
-      backgroundColor: '#FFFFFF',
+      backgroundColor: theme.colors.card,
       borderWidth: 1,
-      borderColor: '#E2E8F0',
+      borderColor: theme.colors.border,
       marginBottom: 8,
       minHeight: 56,
       gap: 10,
     },
     pickerRowOn: {
-      backgroundColor: '#EEF2FF',
+      backgroundColor: theme.dark ? '#252449' : '#EEF2FF',
       borderColor: '#818CF8',
     },
     pickerRowConflict: {
-      borderColor: '#FCD34D',
-      backgroundColor: '#FFFBEB',
+      borderColor: theme.dark ? '#78551C' : '#FCD34D',
+      backgroundColor: theme.dark ? '#30291B' : '#FFFBEB',
     },
     pickerAvatar: {
       width: 36,
@@ -2426,15 +2212,15 @@ const getStyles = (theme: Theme) =>
       color: '#475569',
     },
     pickerAvatarTxtOn: {
-      color: '#3730A3',
+      color: theme.dark ? '#C7D2FE' : '#3730A3',
     },
     pickerRowTxt: {
       fontSize: 14,
       fontWeight: '700',
-      color: '#334155',
+      color: theme.colors.text,
     },
     pickerRowTxtOn: {
-      color: '#3730A3',
+      color: theme.dark ? '#C7D2FE' : '#3730A3',
     },
     pickerRowMeta: {
       fontSize: 12,
@@ -2443,7 +2229,7 @@ const getStyles = (theme: Theme) =>
       fontWeight: '500',
     },
     pickerRowMetaWarn: {
-      color: '#B45309',
+      color: theme.dark ? '#FCD34D' : '#B45309',
       fontWeight: '600',
     },
     conflictPill: {
@@ -2455,7 +2241,7 @@ const getStyles = (theme: Theme) =>
     conflictPillTxt: {
       fontSize: 10,
       fontWeight: '800',
-      color: '#B45309',
+      color: theme.dark ? '#FCD34D' : '#B45309',
       letterSpacing: 0.2,
     },
     radioOuter: {
@@ -2477,7 +2263,7 @@ const getStyles = (theme: Theme) =>
       backgroundColor: '#4F46E5',
     },
     pickerEmpty: {
-      color: '#64748B',
+      color: theme.colors.textSecondary,
       fontStyle: 'italic',
       paddingVertical: 16,
       textAlign: 'center',
@@ -2489,15 +2275,12 @@ const getStyles = (theme: Theme) =>
       gap: 10,
       paddingTop: 4,
       borderTopWidth: 1,
-      borderTopColor: '#F1F5F9',
+      borderTopColor: theme.colors.border,
     },
     submitBtnDisabled: {
       opacity: 0.85,
     },
-    driverHintSep: {
-      color: '#CBD5E1',
-      marginHorizontal: 2,
-    },
+
     safetyOverviewBox: {
       marginBottom: 16,
       gap: 12,
@@ -2508,34 +2291,27 @@ const getStyles = (theme: Theme) =>
     },
     safetyKpiCard: {
       flex: 1,
-      backgroundColor: '#FFFFFF',
+      backgroundColor: theme.colors.card,
       borderRadius: 12,
       padding: 12,
       alignItems: 'center',
       borderWidth: 1,
-      borderColor: '#E2E8F0',
+      borderColor: theme.colors.border,
     },
     safetyKpiVal: {
       fontSize: 20,
       fontWeight: '700',
-      color: '#1E293B',
+      color: theme.colors.textStrong,
       marginTop: 4,
     },
     safetyKpiLbl: {
       fontSize: 11,
-      color: '#64748B',
+      color: theme.colors.textSecondary,
       marginTop: 2,
       textAlign: 'center',
     },
     safetyActionBanner: {
-      backgroundColor: '#EEF2FF',
-      borderRadius: 12,
-      padding: 14,
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      borderWidth: 1,
-      borderColor: '#C7D2FE',
+      flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 14, backgroundColor: theme.colors.card, borderWidth: 1, borderColor: theme.colors.border, borderRadius: 14, padding: 16,
     },
     safetyActionTitle: {
       fontSize: 13,
@@ -2544,7 +2320,7 @@ const getStyles = (theme: Theme) =>
     },
     safetyActionSub: {
       fontSize: 11,
-      color: '#4338CA',
+      color: theme.dark ? '#C7D2FE' : '#4338CA',
       marginTop: 2,
     },
     safetyReconcileBtn: {
@@ -2562,18 +2338,15 @@ const getStyles = (theme: Theme) =>
       fontWeight: '700',
     },
     safetyCard: {
-      backgroundColor: '#FFFFFF',
+      backgroundColor: theme.colors.card,
       borderRadius: 12,
       padding: 14,
       marginBottom: 10,
       borderWidth: 1,
-      borderColor: '#E2E8F0',
+      borderColor: theme.colors.border,
     },
     safetyCardHeader: {
-      flexDirection: 'row',
-      justifyContent: 'space-between',
-      alignItems: 'center',
-      marginBottom: 8,
+      flexDirection: 'row', flexWrap: 'wrap', gap: 8, justifyContent: 'space-between', alignItems: 'center', marginBottom: 8,
     },
     safetyTypeBadge: {
       flexDirection: 'row',
@@ -2593,7 +2366,7 @@ const getStyles = (theme: Theme) =>
       borderRadius: 6,
     },
     safetyStatusBadgeOpen: {
-      backgroundColor: '#FEF2F2',
+      backgroundColor: theme.dark ? '#371F2A' : '#FEF2F2',
     },
     safetyStatusBadgeAck: {
       backgroundColor: '#EFF6FF',
@@ -2607,7 +2380,7 @@ const getStyles = (theme: Theme) =>
       letterSpacing: 0.5,
     },
     safetyStatusTxtOpen: {
-      color: '#DC2626',
+      color: theme.dark ? '#FCA5A5' : '#DC2626',
     },
     safetyStatusTxtAck: {
       color: '#2563EB',
@@ -2620,7 +2393,7 @@ const getStyles = (theme: Theme) =>
     },
     safetyDetailMain: {
       fontSize: 13,
-      color: '#334155',
+      color: theme.colors.text,
       lineHeight: 18,
     },
     safetyMetaRow: {
@@ -2636,7 +2409,7 @@ const getStyles = (theme: Theme) =>
       marginTop: 10,
       paddingTop: 10,
       borderTopWidth: 1,
-      borderTopColor: '#F1F5F9',
+      borderTopColor: theme.colors.border,
     },
     safetyAckBtn: {
       flexDirection: 'row',
@@ -2645,7 +2418,7 @@ const getStyles = (theme: Theme) =>
       paddingHorizontal: 12,
       paddingVertical: 6,
       borderRadius: 6,
-      backgroundColor: '#EEF2FF',
+      backgroundColor: theme.dark ? '#252449' : '#EEF2FF',
     },
     safetyAckBtnTxt: {
       fontSize: 12,

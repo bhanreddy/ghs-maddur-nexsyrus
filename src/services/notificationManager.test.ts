@@ -89,25 +89,17 @@ test('complaint notifications keep their existing emergency sound', async () => 
   }));
 });
 
-test.each(['foreground', 'background'] as const)(
-  '%s general notifications migrate legacy default sounds to voice alerts',
-  async (source) => {
+test.each([
+  ['foreground', 'MESSAGE_RECEIVED', 'notification_default', 'notification_default'],
+  ['foreground', 'MESSAGE_RECEIVED', 'voice_alert', 'voice_alert'],
+  ['background', 'MESSAGE_RECEIVED', 'voice_alert', 'voice_alert'],
+  ['foreground', 'FINE_PAID', 'fee_reminder', 'voice_alert'],
+] as const)(
+  '%s %s uses the default sound when sent to the %s channel',
+  async (source, type, channel, sound) => {
     await manager.displayNotification({ data: {
-      type: 'MESSAGE_RECEIVED', channelId: 'notification_default_custom', sound: 'notification_default',
+      type, channelId: `${channel}_custom`, sound,
     } }, source);
-    expect(Notifications.scheduleNotificationAsync).toHaveBeenCalledWith(expect.objectContaining({
-      content: expect.objectContaining({ sound: 'voice_alert.wav' }),
-      trigger: { channelId: 'voice_alert_custom' },
-    }));
-  },
-);
-
-test.each(['NOTICE_ADMIN_STUDENT', 'POPUP_ANNOUNCEMENT'])(
-  '%s announcements retain the default sound even with an older voice-alert payload',
-  async (type) => {
-    await manager.displayNotification({ data: {
-      type, channelId: 'voice_alert_custom', sound: 'voice_alert',
-    } }, 'foreground');
     expect(Notifications.scheduleNotificationAsync).toHaveBeenCalledWith(expect.objectContaining({
       content: expect.objectContaining({ sound: 'notification_default.wav' }),
       trigger: { channelId: 'notification_default_custom' },
@@ -115,8 +107,20 @@ test.each(['NOTICE_ADMIN_STUDENT', 'POPUP_ANNOUNCEMENT'])(
   },
 );
 
+test.each(['NOTICE_ADMIN_STUDENT', 'POPUP_ANNOUNCEMENT'])(
+  '%s uses the voice alert sound even with an older default-sound payload',
+  async (type) => {
+    await manager.displayNotification({ data: {
+      type, channelId: 'notification_default_custom', sound: 'notification_default',
+    } }, 'foreground');
+    expect(Notifications.scheduleNotificationAsync).toHaveBeenCalledWith(expect.objectContaining({
+      content: expect.objectContaining({ sound: 'voice_alert.wav' }),
+      trigger: { channelId: 'voice_alert_custom' },
+    }));
+  },
+);
+
 test.each([
-  ['voice_alert', 'voice_alert.wav'],
   ['diary_alert', 'diary_alert.wav'],
   ['attendance_absent_alert', 'attendance_absent_alert.wav'],
   ['emergency', 'emergency.wav'],
@@ -133,12 +137,66 @@ test.each([
   }));
 });
 
-test('bare default announcement channel resolves without stripping part of its name', async () => {
+test('present attendance uses the default sound in the foreground', async () => {
   await manager.displayNotification({ data: {
-    type: 'NOTICE_ADMIN_STUDENT', channelId: 'notification_default', sound: 'notification_default.wav',
+    type: 'ATTENDANCE_PRESENT', channelId: 'notification_default', sound: 'notification_default.wav',
   } }, 'foreground');
   expect(Notifications.scheduleNotificationAsync).toHaveBeenCalledWith(expect.objectContaining({
     content: expect.objectContaining({ sound: 'notification_default.wav' }),
     trigger: { channelId: 'notification_default_custom' },
   }));
+});
+
+
+test.each(['foreground', 'background'] as const)(
+  '%s approaching alerts select the bus sound even with an older default payload',
+  async (source) => {
+    await manager.displayNotification({ data: {
+      type: 'TRANSPORT_BUS_APPROACHING', channelId: 'notification_default_custom',
+      sound: 'notification_default', title: 'Bus approaching Stop 3',
+    } }, source);
+    expect(Notifications.setNotificationChannelAsync).toHaveBeenCalledWith('bus_confirmation_custom',
+      expect.objectContaining({ sound: 'busconfirmation.wav' }));
+    expect(Notifications.scheduleNotificationAsync).toHaveBeenCalledWith(expect.objectContaining({
+      content: expect.objectContaining({ sound: 'busconfirmation.wav' }),
+      trigger: { channelId: 'bus_confirmation_custom' },
+    }));
+  },
+);
+
+test('approaching alerts without sound metadata repair a missing channel despite a saved version', async () => {
+  await AsyncStorage.setItem('notification_channel_version', '4');
+  await manager.displayNotification({ data: { type: 'TRANSPORT_BUS_APPROACHING' } }, 'background');
+  expect(Notifications.getNotificationChannelsAsync).toHaveBeenCalled();
+  expect(Notifications.setNotificationChannelAsync).toHaveBeenCalledWith('bus_confirmation_custom',
+    expect.objectContaining({ sound: 'busconfirmation.wav' }));
+  expect(Notifications.setNotificationChannelAsync).not.toHaveBeenCalledWith('voice_alert_custom', expect.anything());
+  expect(Notifications.deleteNotificationChannelAsync).not.toHaveBeenCalled();
+  expect(Notifications.scheduleNotificationAsync).toHaveBeenCalledWith(expect.objectContaining({
+    content: expect.objectContaining({ sound: 'busconfirmation.wav' }),
+    trigger: { channelId: 'bus_confirmation_custom' },
+  }));
+});
+
+test('background approaching alerts displayed by the OS do not ring a second time', async () => {
+  await manager.displayNotification({
+    notification: { title: 'Bus approaching', body: 'Be ready at Stop 3.' },
+    data: { type: 'TRANSPORT_BUS_APPROACHING', sound: 'busconfirmation', channelId: 'bus_confirmation_custom' },
+  }, 'background');
+  expect(Notifications.scheduleNotificationAsync).not.toHaveBeenCalled();
+});
+
+test('repeated approaching messages schedule only one audible notification', async () => {
+  const message = { data: { type: 'TRANSPORT_BUS_APPROACHING', messageId: 'same-stop-alert' } };
+  await Promise.all([manager.displayNotification(message, 'foreground'), manager.displayNotification(message, 'foreground')]);
+  expect(Notifications.scheduleNotificationAsync).toHaveBeenCalledTimes(1);
+});
+
+
+test('a failed local approaching alert can retry with the same message ID', async () => {
+  (Notifications.scheduleNotificationAsync as jest.Mock).mockRejectedValueOnce(new Error('OS scheduling failed'));
+  const message = { data: { type: 'TRANSPORT_BUS_APPROACHING', messageId: 'retry-stop-alert' } };
+  await expect(manager.displayNotification(message, 'foreground')).rejects.toThrow('OS scheduling failed');
+  await manager.displayNotification(message, 'foreground');
+  expect(Notifications.scheduleNotificationAsync).toHaveBeenCalledTimes(2);
 });

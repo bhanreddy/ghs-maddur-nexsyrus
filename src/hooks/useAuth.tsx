@@ -326,9 +326,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         const storedSession = await AuthService.getSession();
         if (disposed || signingOut.current) return;
         if (storedSession) {
-          // Give the SDK time to hydrate before mounting protected screens, but
-          // keep the remembered identity usable when offline token recovery
-          // stalls. The shared recovery continues in the background.
+          // Local identity is enough to show the cached dashboard. Live token
+          // recovery runs independently; apiClient waits for usable auth before
+          // refreshing protected data.
           sessionRef.current = storedSession;
           authSessionSnapshotRef.current = storedSession;
           setSession(storedSession);
@@ -340,23 +340,25 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
               await SessionPolicy.startSession(restoredRole as any);
             }
           })().catch(() => {});
-          const liveSession = await withStartupDeadline(
-            AuthService.restorePersistedSession().catch(() => null),
-            8000,
-            null,
-          );
-          if (disposed || signingOut.current ||
-              sessionRef.current?.validatedUser.userId !== storedSession.validatedUser.userId) return;
-          if (liveSession) {
-            sessionRef.current = liveSession;
-            authSessionSnapshotRef.current = liveSession;
-            setSession(liveSession);
-            backoffDelay.current = 1000;
-          } else {
-            // Offline or a temporarily unavailable auth server: keep the local
-            // identity and let the existing capped retry loop repair it later.
-            void handleRefresh(restoredRole || null);
-          }
+          void (async () => {
+            const liveSession = await withStartupDeadline(
+              AuthService.restorePersistedSession().catch(() => null),
+              8000,
+              null,
+            );
+            if (disposed || signingOut.current ||
+                sessionRef.current?.validatedUser.userId !== storedSession.validatedUser.userId) return;
+            if (liveSession) {
+              sessionRef.current = liveSession;
+              authSessionSnapshotRef.current = liveSession;
+              setSession(liveSession);
+              backoffDelay.current = 1000;
+            } else {
+              // Keep cached content visible while the capped retry loop repairs
+              // an offline/stalled session. Never re-enter the startup gate.
+              void handleRefresh(restoredRole || null);
+            }
+          })();
         } else {
           setSession(null);
         }

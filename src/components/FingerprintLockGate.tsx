@@ -2,6 +2,7 @@ import React, { useContext, useEffect } from 'react';
 import { setTourBlocked } from '../features/app-tour/registry';
 import { ActivityIndicator, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { useAuth } from '../hooks/useAuth';
 import { useTranslation } from 'react-i18next';
 import { ThemeContext } from '../context/ThemeContext';
 import { useAppFingerprintLock } from '../hooks/useAppFingerprintLock';
@@ -14,13 +15,13 @@ import AppStartupScreen from './AppStartupScreen';
  *
  * Rendered last in the layout tree (and above the auth loader's z-index) so it
  * paints over every screen, including anything the router restored. While the
- * lock decision is still being made it renders an opaque surface with a
- * native loader, so no protected content is visible on a cold start and a
- * pending session/keychain read never looks like an empty, frozen screen.
+ * lock decision is still being made it renders an opaque privacy surface.
+ * The native launch screen stays up until this decision is resolved.
  *
  * On web and Tauri desktop it renders nothing at all.
  */
-export default function FingerprintLockGate() {
+export default function FingerprintLockGate({ onReadyChange }: { onReadyChange?: (ready: boolean) => void }) {
+  const { authChecked } = useAuth();
   const { t } = useTranslation();
   const theme = useContext(ThemeContext)?.theme;
   const background = theme?.colors?.background ?? '#FFFFFF';
@@ -43,6 +44,10 @@ export default function FingerprintLockGate() {
     setTourBlocked('fingerprint', isFingerprintPlatformSupported() && (status !== 'unlocked' || privacyCovered));
     return () => setTourBlocked('fingerprint', false);
   }, [status, privacyCovered]);
+
+  useEffect(() => {
+    onReadyChange?.(authChecked && (!isFingerprintPlatformSupported() || status !== 'resolving'));
+  }, [authChecked, status, onReadyChange]);
 
   if (
     !isFingerprintPlatformSupported() ||

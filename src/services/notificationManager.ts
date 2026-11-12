@@ -158,10 +158,11 @@ class NotificationManager {
     const NOTIFICATION_CHANNEL_VERSION = '4';
     const savedVersion = await AsyncStorage.getItem('notification_channel_version');
 
-    if (savedVersion === NOTIFICATION_CHANNEL_VERSION) {
-      this.channelsReady = true;
-      return;
-    }
+    // Storage can be restored independently of Android's channel registry.
+    // Check the OS before trusting the saved version, and preserve user settings.
+    const existingChannels = savedVersion === NOTIFICATION_CHANNEL_VERSION
+      ? new Set((await Notifications.getNotificationChannelsAsync()).map(channel => channel.id))
+      : new Set<string>();
 
     if (__DEV__) console.log('[NotificationManager] Creating fresh notification channels (Version ' + NOTIFICATION_CHANNEL_VERSION + ')');
 
@@ -178,6 +179,7 @@ class NotificationManager {
     ];
 
     for (const cat of categories) {
+      if (existingChannels.has(`${cat.id}_custom`)) continue;
       await Notifications.setNotificationChannelAsync(`${cat.id}_custom`, {
         name: `${cat.name}`,
         importance: Notifications.AndroidImportance.MAX,
@@ -405,7 +407,7 @@ class NotificationManager {
     const type = remoteMessage.data?.type || '';
     const deepLink = remoteMessage.data?.deepLink || '';
     const presentation = presentationFor(type);
-    let channelId = remoteMessage.data?.channelId || 'voice_alert_custom';
+    let channelId = remoteMessage.data?.channelId || 'notification_default_custom';
 
     // 6. Ensure language is loaded for headless/background execution
     if (source === 'background') {
@@ -423,7 +425,7 @@ class NotificationManager {
       : channelId.replace(/_(custom|default)$/, '');
     channelId = knownCategories.includes(base)
       ? `${base}_custom`
-      : 'voice_alert_custom';
+      : 'notification_default_custom';
 
     // 7. Inline translation — synchronous using cachedLanguage
     if (this.cachedLanguage === 'te' && type) {
@@ -435,22 +437,27 @@ class NotificationManager {
     const payloadSound = remoteMessage.data?.sound;
     let finalSound = payloadSound
       ? (/\.(wav|mp3)$/i.test(payloadSound) ? payloadSound : `${payloadSound}.wav`)
-      : 'voice_alert.wav';
+      : 'notification_default.wav';
 
-    // Announcements retain the default tone. Older general-alert payloads
-    // must switch both sound and channel because Android uses channel audio.
+    // Handle older payloads as well as current assignments. Android uses
+    // the channel's sound, so change the channel and filename together.
     if (type === 'NOTICE_ADMIN_STUDENT' || type === 'POPUP_ANNOUNCEMENT') {
-      finalSound = 'notification_default.wav';
-      channelId = 'notification_default_custom';
-    } else if (base === 'notification_default' || finalSound === 'notification_default.wav') {
       finalSound = 'voice_alert.wav';
       channelId = 'voice_alert_custom';
+    } else if (base === 'voice_alert' || finalSound === 'voice_alert.wav') {
+      finalSound = 'notification_default.wav';
+      channelId = 'notification_default_custom';
     }
 
-    // Preserve dedicated voice alerts.
+    // Preserve dedicated alert sounds.
     if (type === 'ATTENDANCE_ABSENT') {
       finalSound = 'attendance_absent_alert.wav';
       channelId = 'attendance_absent_alert_custom';
+    }
+
+    if (type === 'TRANSPORT_BUS_APPROACHING') {
+      finalSound = 'busconfirmation.wav';
+      channelId = 'bus_confirmation_custom';
     }
 
     if (type === 'DIARY_UPDATED') {
@@ -461,22 +468,28 @@ class NotificationManager {
     // 8. ONE display call — the only scheduleNotificationAsync in this method
     // In background, if remoteMessage.notification exists, the OS automatically handles the display!
     if (source === 'foreground' || !remoteMessage.notification) {
-      if (type === 'DIARY_UPDATED' && Platform.OS === 'android') {
-        await this.createChannels();
+      try {
+        if (Platform.OS === 'android') {
+          await this.createChannels();
+        }
+        await Notifications.scheduleNotificationAsync({
+          content: {
+            title: title || 'Notification',
+            subtitle: presentation.subtitle,
+            body: body || '',
+            data: { ...remoteMessage.data, deepLink, type },
+            sound: finalSound,
+            color: presentation.color,
+            priority: Notifications.AndroidNotificationPriority.HIGH,
+            categoryIdentifier: presentation.categoryIdentifier,
+          },
+          trigger: { channelId } as Notifications.ChannelAwareTriggerInput,
+        });
+      } catch (error) {
+        // A failed local display must remain retryable with the same message ID.
+        if (messageId) this.seenIds?.delete(messageId);
+        throw error;
       }
-      await Notifications.scheduleNotificationAsync({
-        content: {
-          title: title || 'Notification',
-          subtitle: presentation.subtitle,
-          body: body || '',
-          data: { ...remoteMessage.data, deepLink, type },
-          sound: finalSound,
-          color: presentation.color,
-          priority: Notifications.AndroidNotificationPriority.HIGH,
-          categoryIdentifier: presentation.categoryIdentifier,
-        },
-        trigger: { channelId } as Notifications.ChannelAwareTriggerInput,
-      });
     }
 
     // 9. Persist ID — fire and forget

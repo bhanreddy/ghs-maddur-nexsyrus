@@ -9,6 +9,7 @@ import LiveBusMap, { LiveStop } from '../../src/components/LiveBusMap';
 import LogoLoader from '../../src/components/LogoLoader';
 import { api } from '../../src/services/apiClient';
 import { useTheme } from '../../src/hooks/useTheme';
+import { isBusAtStop, hasBusDeparted } from '../../src/services/transportStopState';
 import { fixAgeSeconds, hasMapCoordinate } from '../../src/services/transportMapModel';
 
 type FleetRoute = { route_id: string; route_name: string; status: string | null; driver_name?: string | null };
@@ -16,7 +17,7 @@ type Location = { latitude: number; longitude: number; speed: number | null; hea
 type LiveRoute = {
   route: string;
   trip: { id: string; ui_status?: string; status?: string; driver_name?: string | null; trip_direction?: string } | null;
-  stops: (LiveStop & { arrival_time?: string | null; departure_time?: string | null })[];
+  stops: (LiveStop & { arrival_time?: string | null; departure_time?: string | null; coordinate_source?: string })[];
   location: Location | null;
   tracking_health?: { automatic_stops_enabled: boolean; pending_notifications: number; failed_notifications: number; oldest_pending_seconds: number | null; heartbeat_age_seconds?: number | null } | null;
 };
@@ -82,7 +83,7 @@ export default function AdminLiveBusTracking() {
   const heartbeatAge = health?.heartbeat_age_seconds == null ? null : health.heartbeat_age_seconds + Math.max(0, (now - receivedAt) / 1000);
   const stops = data?.stops || [];
   const finished = stops.filter(stop => served(stop.status)).length;
-  const next = stops.find(stop => stop.status === 'arrived') || stops.find(stop => !served(stop.status));
+  const next = stops.find(isBusAtStop) || stops.find(stop => !served(stop.status));
   const liveCount = fleet.filter(item => active(item.status)).length;
   const visibleRoutes = fleet.filter(item => (filter === 'all' || active(item.status)) && `${item.route_name} ${item.driver_name || ''}`.toLowerCase().includes(query.trim().toLowerCase()));
   const surface = { backgroundColor: theme.colors.surface, borderColor: theme.colors.borderLight };
@@ -129,17 +130,17 @@ export default function AdminLiveBusTracking() {
             <View style={[s.progressCard, surface]}>
               <View style={s.sectionHeading}><View><Text style={[s.eyebrow, muted]}>JOURNEY PROGRESS</Text><Text style={[s.sectionTitle, ink]}>{finished} of {stops.length} stops resolved</Text></View><Text style={[s.progressPercent, { color: primary }]}>{stops.length ? Math.round(finished / stops.length * 100) : 0}%</Text></View>
               <View style={[s.progressTrack, { backgroundColor: theme.colors.background }]}><View style={[s.progressFill, { width: `${stops.length ? finished / stops.length * 100 : 0}%`, backgroundColor: primary }]} /></View>
-              <View style={s.nextRow}><Ionicons name="navigate-circle" size={30} color={primary} /><View style={{ flex: 1 }}><Text style={[s.eyebrow, muted]}>{!isLive ? data.trip?.status === 'completed' ? 'JOURNEY ENDED' : 'FIRST STOP' : next?.status === 'arrived' ? 'AT STOP' : 'UP NEXT'}</Text><Text style={[s.routeName, ink]}>{next?.name || (stops.length ? 'All stops resolved' : 'Stops not configured')}</Text></View><Text style={[s.small, muted]}>{fresh && location?.speed != null ? `${Math.round(location.speed)} km/h` : 'Speed unavailable'}</Text></View>
+              <View style={s.nextRow}><Ionicons name="navigate-circle" size={30} color={primary} /><View style={{ flex: 1 }}><Text style={[s.eyebrow, muted]}>{!isLive ? data.trip?.status === 'completed' ? 'JOURNEY ENDED' : 'FIRST STOP' : isBusAtStop(next) ? 'AT STOP' : 'UP NEXT'}</Text><Text style={[s.routeName, ink]}>{next?.name || (stops.length ? 'All stops resolved' : 'Stops not configured')}</Text></View><Text style={[s.small, muted]}>{fresh && location?.speed != null ? `${Math.round(location.speed)} km/h` : 'Speed unavailable'}</Text></View>
             </View>
             <View style={[s.lowerRow, wide && { flexDirection: 'row', alignItems: 'flex-start' }]}>
               <View style={[s.stopCard, surface, { flex: 1 }]}><View style={s.sectionHeading}><Text style={[s.sectionTitle, ink]}>Stop timeline</Text>{selectedStop && <TouchableOpacity accessibilityRole="button" onPress={() => setSelectedStop(null)}><Text style={{ color: primary, fontSize: 12, fontWeight: '700' }}>Show route</Text></TouchableOpacity>}</View>
-                {stops.map((stop, index) => { const done = served(stop.status); const current = isLive && next?.id === stop.id; const located = hasMapCoordinate(stop); return <TouchableOpacity key={stop.id} accessibilityRole="button" accessibilityLabel={`${stop.name}, ${stop.status}${located ? ', show on map' : ', coordinates unavailable'}`} disabled={!located} onPress={() => setSelectedStop(stop.id === selectedStop ? null : stop.id)} style={[s.stopRow, { borderColor: theme.colors.borderLight }, current && { backgroundColor: `${primary}0A` }]}><View style={[s.stopNumber, { backgroundColor: done ? theme.colors.background : current ? primary : theme.colors.surface, borderColor: current ? primary : theme.colors.borderLight }]}>{stop.status === 'completed' ? <Ionicons name="checkmark" size={14} color="#059669" /> : <Text style={{ fontSize: 11, fontWeight: '800', color: current ? '#FFF' : theme.colors.textSecondary }}>{index + 1}</Text>}</View><View style={{ flex: 1 }}><Text style={[s.routeName, ink]}>{stop.name}</Text><Text style={[s.small, muted]}>{stop.status === 'skipped' ? 'Skipped' : stop.status === 'completed' ? 'Departed' : stop.status === 'arrived' ? 'At stop' : 'Upcoming'}{!located ? ' · No coordinates' : ''}</Text></View><Text style={[s.small, muted]}>{timeLabel(stop.departure_time || stop.arrival_time) || (located ? '↗' : '—')}</Text></TouchableOpacity>; })}
+                {stops.map((stop, index) => { const done = served(stop.status); const current = isLive && next?.id === stop.id; const located = hasMapCoordinate(stop); return <TouchableOpacity key={stop.id} accessibilityRole="button" accessibilityLabel={`${stop.name}, ${stop.status}${located ? ', show on map' : ', coordinates unavailable'}`} disabled={!located} onPress={() => setSelectedStop(stop.id === selectedStop ? null : stop.id)} style={[s.stopRow, { borderColor: theme.colors.borderLight }, current && { backgroundColor: `${primary}0A` }]}><View style={[s.stopNumber, { backgroundColor: done ? theme.colors.background : current ? primary : theme.colors.surface, borderColor: current ? primary : theme.colors.borderLight }]}>{stop.status === 'completed' ? <Ionicons name="checkmark" size={14} color="#059669" /> : <Text style={{ fontSize: 11, fontWeight: '800', color: current ? '#FFF' : theme.colors.textSecondary }}>{index + 1}</Text>}</View><View style={{ flex: 1 }}><Text style={[s.routeName, ink]}>{stop.name}</Text><Text style={[s.small, muted]}>{stop.status === 'skipped' ? 'Skipped' : isBusAtStop(stop) ? 'At stop' : hasBusDeparted(stop) ? 'Departed' : stop.status === 'completed' ? 'Reached' : 'Upcoming'}{!located ? ' · No coordinates' : ''}</Text></View><Text style={[s.small, muted]}>{timeLabel(stop.departure_time || stop.arrival_time) || (located ? '↗' : '—')}</Text></TouchableOpacity>; })}
                 {!stops.length && <Text style={[s.emptyText, muted]}>Add route stops to see the journey timeline.</Text>}
               </View>
               <View style={[s.healthCard, surface, wide && { width: 260 }]}><Text style={[s.sectionTitle, ink]}>Tracking health</Text>
                 <HealthRow icon="radio-outline" label="GPS signal" value={fresh ? 'Receiving location' : location ? 'Last known location' : 'No location yet'} color={fresh ? '#059669' : '#D97706'} />
                 <HealthRow icon="phone-portrait-outline" label="Driver connection" value={heartbeatAge == null ? 'Not available' : heartbeatAge <= 120 ? 'Recently connected' : 'Connection delayed'} color={heartbeatAge != null && heartbeatAge <= 120 ? '#059669' : '#64748B'} />
-                <HealthRow icon="git-branch-outline" label="Stop updates" value={!isLive ? 'Available during a trip' : health?.automatic_stops_enabled ? 'Automatic GPS updates' : 'Driver confirmations'} color={primary} />
+                <HealthRow icon="git-branch-outline" label="Stop updates" value={!isLive ? 'Available during a trip' : health?.automatic_stops_enabled ? 'Automatic GPS updates' : stops.some(stop => hasMapCoordinate(stop) && ['surveyed', 'override'].includes(stop.coordinate_source || '')) ? 'GPS at saved stops' : 'Driver confirmations'} color={primary} />
                 <HealthRow icon="notifications-outline" label="Parent notifications" value={health ? `${health.pending_notifications} pending · ${health.failed_notifications} failed` : 'No active delivery data'} color={health && (health.failed_notifications > 0 || (health.oldest_pending_seconds || 0) > 120) ? '#D97706' : '#64748B'} />
                 <Text style={[s.healthNote, muted]}>{!isLive ? 'Live tracking starts when the driver begins a trip.' : fresh ? 'Tracking refreshes every 3 seconds.' : 'Check the driver’s connection if updates remain delayed.'}</Text>
               </View>

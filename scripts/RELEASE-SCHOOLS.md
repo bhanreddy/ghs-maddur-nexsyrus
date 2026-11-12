@@ -65,6 +65,36 @@ before releasing. SSD overlays take precedence over source assets during this ch
 
 ## Run
 
+Two separate entry files select the workflow:
+
+- `scripts/github-push.cjs`: school overlays, commit and GitHub push only.
+- `scripts/github-eas-release.cjs`: school overlays, dependency install, typecheck,
+  GitHub push, clean Android prebuild and EAS production AAB submission.
+
+Both use the existing shared/account configuration files. Examples from the frontend:
+
+```bash
+# GitHub only
+node scripts/github-push.cjs --account nexsyrus --execute
+
+# GitHub + EAS
+node scripts/github-eas-release.cjs --account nexsyrus --execute
+```
+
+Use `--account nexsyrus1` or `--account bhan_reddy` for another account, and
+`--schools ghs,slate` to narrow a batch. Omit `--execute` to preview. Both files
+support `--config` and `--resume`. Resume through the same workflow file:
+
+```bash
+node scripts/github-push.cjs --resume "/absolute/path/to/git-only-run" --execute
+node scripts/github-eas-release.cjs --resume "/absolute/path/to/build-run" --execute
+```
+
+Each file rejects resuming the other workflow. The full release file also rejects
+`--git-only`. The older `release-schools.cjs` remains the shared engine for existing
+commands. All `push:*` npm shortcuts use `github-push.cjs`; all `release:*` shortcuts
+use `github-eas-release.cjs`.
+
 For a Git-only batch under `bhan_reddy`:
 
 ```bash

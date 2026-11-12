@@ -64,3 +64,34 @@ it('keeps the map prominent on phones with an expandable route selector', async 
   await act(async () => { picker.props.onPress(); });
   expect(byText('South route')).toBeDefined();
 });
+
+
+it('shows a GPS-completed checkpoint as at stop until departure is recorded', async () => {
+  const route: any = detail();
+  route.stops[0] = { ...route.stops[0], status: 'completed', arrival_time: '2026-11-03T02:59:55Z', departure_time: null };
+  jest.mocked(api.get).mockImplementation(async (path: string) => path === '/transport/live-today' ? fleet : route as any);
+  await render();
+  expect(texts()).toContain('AT STOP');
+  expect(texts()).toContain('At stop');
+  expect(texts()).not.toContain('Departed');
+});
+
+it('shows departed after a completed checkpoint receives a departure time', async () => {
+  const route: any = detail();
+  route.stops[0] = { ...route.stops[0], status: 'completed', arrival_time: '2026-11-03T02:59:40Z', departure_time: '2026-11-03T02:59:55Z' };
+  jest.mocked(api.get).mockImplementation(async (path: string) => path === '/transport/live-today' ? fleet : route as any);
+  await render();
+  expect(texts()).toContain('Departed');
+  expect(texts()).not.toContain('AT STOP');
+});
+
+
+it('shows GPS support at surveyed stops before learned route calibration is ready', async () => {
+  const route: any = detail();
+  route.tracking_health.automatic_stops_enabled = false;
+  route.stops = route.stops.map((stop: any) => ({ ...stop, coordinate_source: 'surveyed' }));
+  jest.mocked(api.get).mockImplementation(async (path: string) => path === '/transport/live-today' ? fleet : route);
+  await render();
+  expect(texts()).toContain('GPS at saved stops');
+  expect(texts()).not.toContain('Driver confirmations');
+});
