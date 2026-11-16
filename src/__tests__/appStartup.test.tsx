@@ -50,7 +50,11 @@ import * as SplashScreen from 'expo-splash-screen';
 import { useFonts } from 'expo-font';
 import Layout, { ErrorBoundary } from '../../app/_layout';
 import { AuthProvider, useAuth } from '../hooks/useAuth';
-import { Redirect, useSegments } from 'expo-router';
+import { Redirect, Stack, useSegments } from 'expo-router';
+import { StyleSheet } from 'react-native';
+import { usePlayStoreUpdate } from '../hooks/usePlayStoreUpdate';
+import AppUpdateBanner from '../components/AppUpdateBanner';
+import { AuthGate } from '../components/AuthGate';
 import StartupSplashHandoff from '../components/StartupSplashHandoff';
 import StartupRoute from '../../app/index';
 import AppStartupScreen from '../components/AppStartupScreen';
@@ -62,6 +66,7 @@ let root: any;
 beforeEach(() => {
   jest.useFakeTimers(); jest.clearAllMocks();
   (useFonts as jest.Mock).mockReturnValue([false, null]);
+  (usePlayStoreUpdate as jest.Mock).mockReturnValue({ showBanner: true, refreshReminder: jest.fn(async () => {}) });
   (useAuth as jest.Mock).mockReturnValue({ user: null, authChecked: true, loading: false });
   (useSegments as jest.Mock).mockReturnValue(['staff', 'dashboard']);
 });
@@ -124,4 +129,41 @@ it('does not redirect to welcome on a timer while local storage is still locked'
 
 it('exports the Expo Router error-prop fallback from the root layout', () => {
   expect(ErrorBoundary).toBe(RouteErrorBoundary);
+});
+
+
+it.each([
+  ['parent', '(tabs)'], ['student', '(tabs)'], ['students', '(tabs)'],
+  ['admin', 'admin'], ['principal', 'admin'], ['staff', 'staff'], ['teacher', 'staff'],
+  ['accountant', 'accounts'], ['accounts', 'accounts'], ['driver', 'driver'],
+  ['librarian', 'library'], ['gate_keeper', 'gatekeeper'], ['gatekeeper', 'gatekeeper'],
+  ['applicant', 'admission'],
+])('keeps the update reminder above the navigator for %s logins', async (role, portal) => {
+  (useAuth as jest.Mock).mockReturnValue({ user: { userId: 'user-1', role: { code: role } }, role, authChecked: true, loading: false });
+  (useSegments as jest.Mock).mockReturnValue([portal, 'dashboard']);
+  await act(async () => { root = renderer.create(<Layout />); });
+  const banner = root.root.findByType(AppUpdateBanner);
+  expect(banner.props.update.showBanner).toBe(true);
+  expect(banner.props.update.refreshReminder).toHaveBeenCalledTimes(1);
+  const host = banner.parent;
+  expect(StyleSheet.flatten(host.props.style)).toMatchObject({ flexShrink: 0, zIndex: 1 });
+  const navigation = root.root.findByType(AuthGate);
+  expect(navigation.findAllByType(AppUpdateBanner)).toHaveLength(0);
+  expect(navigation.findAllByType(Stack)).toHaveLength(1);
+});
+
+it('refreshes the reminder when switching accounts or roles without restarting', async () => {
+  const session = (userId: string, role: string) => ({ user: { userId, role: { code: role } }, role, authChecked: true, loading: false });
+  (useAuth as jest.Mock).mockReturnValue(session('parent-1', 'parent'));
+  await act(async () => { root = renderer.create(<Layout />); });
+  const { refreshReminder } = (usePlayStoreUpdate as jest.Mock).mock.results[0].value;
+  expect(refreshReminder).toHaveBeenCalledTimes(1);
+  (useAuth as jest.Mock).mockReturnValue(session('staff-1', 'staff'));
+  await act(async () => { root.update(<Layout />); });
+  expect(refreshReminder).toHaveBeenCalledTimes(2);
+  (useAuth as jest.Mock).mockReturnValue(session('staff-1', 'principal'));
+  await act(async () => { root.update(<Layout />); });
+  expect(refreshReminder).toHaveBeenCalledTimes(3);
+  await act(async () => { root.update(<Layout />); });
+  expect(refreshReminder).toHaveBeenCalledTimes(3);
 });

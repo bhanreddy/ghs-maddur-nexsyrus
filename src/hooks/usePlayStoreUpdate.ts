@@ -151,6 +151,13 @@ export function usePlayStoreUpdate(updateRequired: boolean) {
     }
   }, [readInfo]);
 
+  // A reminder dismissed by one login must not suppress another account/role.
+  const refreshReminder = useCallback(async () => {
+    if (!mounted.current) return;
+    setDismissedVersion(null);
+    await refresh();
+  }, [refresh]);
+
   const downloaded = info?.installStatus === 'downloaded';
   const downloading = info?.installStatus === 'pending' || info?.installStatus === 'downloading';
   const installing = info?.installStatus === 'installing';
@@ -162,7 +169,7 @@ export function usePlayStoreUpdate(updateRequired: boolean) {
 
   return {
     showBanner, busy, error, downloaded, downloading, installing, progress,
-    startUpdate, completeUpdate, openStore: visitStore,
+    startUpdate, completeUpdate, openStore: visitStore, refreshReminder,
     dismiss: () => setDismissedVersion(info?.availableVersionCode ?? null),
   };
 }

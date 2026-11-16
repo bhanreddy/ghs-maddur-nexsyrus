@@ -77,9 +77,10 @@ export const AttendanceService = {
      */
     updateAttendance: async (
         id: string,
-        status: AttendanceStatus
+        status: AttendanceStatus,
+        reason?: string
     ): Promise<DailyAttendance> => {
-        return api.put<DailyAttendance>(`/attendance/${id}`, { status });
+        return api.put<DailyAttendance>(`/attendance/${id}`, { status, reason });
     },
 
     /**

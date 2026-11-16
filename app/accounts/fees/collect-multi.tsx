@@ -1,3 +1,4 @@
+import FeeCollectionAccessGate from '../../../src/components/accounts/FeeCollectionAccessGate';
 import React, { useState, useMemo, useEffect } from 'react';
 import {
     View, Text, StyleSheet, TouchableOpacity,
@@ -41,6 +42,10 @@ interface RawSelectedItem {
 }
 
 export default function CollectMultiFeesScreen() {
+  return <FeeCollectionAccessGate><CollectMultiFeesScreenContent /></FeeCollectionAccessGate>;
+}
+
+function CollectMultiFeesScreenContent() {
     const router = useRouter();
     const params = useLocalSearchParams();
     const { theme, isDark } = useTheme();

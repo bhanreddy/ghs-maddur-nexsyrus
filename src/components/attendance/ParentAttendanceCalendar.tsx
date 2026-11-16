@@ -1,176 +1,85 @@
 import React, { memo, useMemo } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { LinearGradient } from 'expo-linear-gradient';
 import { useTranslation } from 'react-i18next';
 import { useTheme } from '../../hooks/useTheme';
 import type { AttendanceRecord } from '../../types/models';
+import type { AttendanceDay, DisplayStatus } from '../../features/attendance-calendar/types';
+import { getAttendancePalette } from '../../features/attendance-calendar/palette';
+import { attendanceCopy } from '../../features/attendance-calendar/copy';
+import { activityKind, formatDay } from '../../features/attendance-calendar/model';
 
-export const attendanceDateKey = (date: Date) =>
-  `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
-
-export const attendanceStatusColors: Record<string, string> = {
-  present: '#55F294',
-  absent: '#FF5268',
-  leave: '#7DD3FC',
-  late: '#FFB64D',
-  half_day: '#FFD35D',
-  holiday: '#BC9BFF',
+export const attendanceDateKey = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+export const getAttendanceStatusColors = (dark: boolean): Record<string, string> => {
+  const p = getAttendancePalette(dark);
+  return { present: p.present.ink, absent: p.absent.ink, late: p.late.ink, half_day: p.half_day.ink, holiday: p.HOLIDAY.ink,
+    leave: p.NOT_MARKED.ink, not_marked: p.NOT_MARKED.ink };
 };
-
-const lightStatusColors: Record<string, string> = {
-  present: '#14815B', absent: '#CE4058', leave: '#147CA8',
-  late: '#A16814', half_day: '#A7790D', holiday: '#7951B0',
-};
-
-export const getAttendanceStatusColors = (dark: boolean) => dark ? attendanceStatusColors : lightStatusColors;
-
-const getCalendarPalette = (dark: boolean) => ({
-  dark,
-  surface: dark ? ['#39385F', '#252D55', '#1C2549', '#343059'] as const : ['#FFFFFF', '#F8F7FD', '#F0EFF9', '#F8F6FC'] as const,
-  sheen: dark ? ['#CCB5DD35', '#9B91D910', '#6587FF00'] as const : ['#E4DCF530', '#FFFFFF10', '#FFFFFF00'] as const,
-  arrows: dark ? ['#536CBA', '#253C79', '#1B2B58'] as const : ['#FFFFFF', '#F0ECFA', '#E7E0F5'] as const,
-  day: dark ? ['#3B456680', '#26345199', '#1B294780'] as const : ['#FFFFFF', '#F2F0F8', '#ECEAF5'] as const,
-  presentDay: dark ? ['#314C64', '#233D53', '#1B2C47'] as const : ['#EFFAF4', '#E4F4EC', '#DCEFE5'] as const,
-  absentDay: dark ? ['#BA4268', '#D62D51', '#70244E'] as const : ['#FFF2F4', '#FCE5EA', '#F8D8E1'] as const,
-  text: dark ? '#F5F1FF' : '#30284C',
-  secondary: dark ? '#CFD3EE' : '#625B7B',
-  muted: dark ? '#9B9FC1' : '#817B95',
-  border: dark ? '#BBC3FF55' : '#DDD8EC',
-  dayBorder: dark ? '#C5D5FF15' : '#E5E0EF',
-  arrowBorder: dark ? '#A6BAFF55' : '#DDD6ED',
-  icon: dark ? '#E2D4FF' : '#7960AC',
-  today: dark ? '#B9B4EF' : '#9A82CA',
-  absentBorder: dark ? '#F86A8E80' : '#EAB1BF',
-});
-
-const statusFallbacks: Record<string, string> = {
-  present: 'Present', absent: 'Absent', leave: 'On Leave',
-  late: 'Late', half_day: 'Half Day', holiday: 'Holiday',
-};
+export const attendanceStatusColors = getAttendanceStatusColors(true);
 
 interface Props {
-  month: Date;
-  selectedDate: string;
-  records: readonly AttendanceRecord[];
-  dateLocale: string;
-  loading?: boolean;
-  onMonthChange: (month: Date) => void;
-  onSelectDate: (date: string) => void;
+  month: Date; selectedDate: string | null; records?: readonly AttendanceRecord[]; days?: AttendanceDay[];
+  dateLocale: string; loading?: boolean; today?: string; onMonthChange: (month: Date) => void;
+  onSelectDate: (date: string) => void; onChooseMonth?: () => void;
 }
-
-function ParentAttendanceCalendar({ month, selectedDate, records, dateLocale, loading, onMonthChange, onSelectDate }: Props) {
-  const { t } = useTranslation();
+function ParentAttendanceCalendar({ month, selectedDate, records = [], days, dateLocale, loading, today = attendanceDateKey(new Date()), onMonthChange, onSelectDate, onChooseMonth }: Props) {
   const { theme } = useTheme();
-  const palette = useMemo(() => getCalendarPalette(theme.dark), [theme.dark]);
-  const styles = useMemo(() => getStyles(palette), [palette]);
-  const statusColors = getAttendanceStatusColors(theme.dark);
-  const year = month.getFullYear();
-  const monthIndex = month.getMonth();
-  const monthLabel = month.toLocaleDateString(dateLocale, { month: 'long', year: 'numeric' });
-  const recordsByDate = useMemo(() => new Map(records.map(record => [record.attendance_date.slice(0, 10), record])), [records]);
-  const days = useMemo(() => {
-    const offset = new Date(year, monthIndex, 1).getDay();
-    const count = Math.ceil((offset + new Date(year, monthIndex + 1, 0).getDate()) / 7) * 7;
-    return Array.from({ length: count }, (_, index) => new Date(year, monthIndex, index - offset + 1));
-  }, [year, monthIndex]);
-  const legendStatuses = ['present', 'absent', ...['leave', 'late', 'half_day', 'holiday'].filter(status => records.some(record => record.status === status))];
-
-  return (
-    <View style={styles.shadow}>
-      <LinearGradient colors={palette.surface} locations={[0, 0.35, 0.7, 1]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.card}>
-        <LinearGradient pointerEvents="none" colors={palette.sheen} start={{ x: 0, y: 0 }} end={{ x: 0.7, y: 1 }} style={StyleSheet.absoluteFill} />
-        <View style={styles.header}>
-          <View style={styles.heading}>
-            <View style={styles.calendarIcon}><Ionicons name="calendar" size={19} color={palette.icon} /></View>
-            <Text accessibilityRole="header" accessibilityLiveRegion="polite" style={styles.month}>{monthLabel}</Text>
-          </View>
-          <View style={styles.navigation}>
-            {([-1, 1] as const).map(direction => (
-              <Pressable key={direction} accessibilityRole="button" accessibilityLabel={direction < 0 ? t('attendance_screen.previous_month', 'Previous month') : t('attendance_screen.next_month', 'Next month')} onPress={() => onMonthChange(new Date(year, monthIndex + direction, 1))} style={({ pressed }) => [styles.arrowTarget, pressed && styles.pressed]}>
-                <LinearGradient colors={palette.arrows} style={styles.arrow}>
-                  <Ionicons name={direction < 0 ? 'chevron-back' : 'chevron-forward'} size={19} color={palette.text} />
-                </LinearGradient>
-              </Pressable>
-            ))}
-          </View>
-        </View>
-        <View style={styles.weekdays}>
-          {Array.from({ length: 7 }, (_, day) => (
-            <Text key={day} style={styles.weekday}>{new Date(2026, 10, 1 + day).toLocaleDateString(dateLocale, { weekday: 'short' })}</Text>
-          ))}
-        </View>
-        <View style={styles.grid} accessibilityLabel={monthLabel} accessibilityState={{ busy: !!loading }}>
-          {days.map(date => {
-            const dateKey = attendanceDateKey(date);
-            const inMonth = date.getMonth() === monthIndex;
-            const status = inMonth ? recordsByDate.get(dateKey)?.status.toLowerCase() : undefined;
-            const selected = inMonth && dateKey === selectedDate;
-            const color = status ? getAttendanceStatusColors(theme.dark || selected)[status] : undefined;
-            const absent = status === 'absent';
-            const today = dateKey === attendanceDateKey(new Date());
-            const colors: readonly [string, string, string] = selected ? ['#3D9AFF', '#1263FF', '#172BBE']
-              : absent ? palette.absentDay
-              : status === 'present' ? palette.presentDay
-              : palette.day;
-            const statusLabel = status ? t(`attendance_screen.${status}`, statusFallbacks[status] ?? status) : t('attendance_screen.not_recorded', 'No attendance recorded');
-            return (
-              <View key={dateKey} style={styles.daySlot}>
-                <Pressable disabled={!inMonth || loading} accessibilityRole="button" accessibilityState={{ selected, disabled: !inMonth || !!loading }} accessibilityLabel={`${date.toLocaleDateString(dateLocale, { day: 'numeric', month: 'long', year: 'numeric' })}, ${statusLabel}`} onPress={() => onSelectDate(dateKey)} style={({ pressed }) => [styles.dayPressable, !inMonth && styles.outsideMonth, selected && styles.selectedGlow, absent && !selected && styles.absentGlow, pressed && styles.pressed]}>
-                  <LinearGradient colors={colors} style={[styles.day, selected && styles.selectedDay, absent && !selected && styles.absentDay, today && !selected && styles.todayDay]}>
-                    <Text style={[styles.dayNumber, !inMonth && styles.mutedNumber, selected && styles.selectedNumber]}>{date.getDate()}</Text>
-                    <View style={styles.dotSlot}>{color && <View style={[styles.dot, { backgroundColor: color, shadowColor: color }]} />}</View>
-                  </LinearGradient>
-                </Pressable>
-              </View>
-            );
-          })}
-        </View>
-        <View style={styles.legend}>
-          {legendStatuses.map(status => (
-            <View key={status} style={styles.legendItem}>
-              <View style={[styles.legendDot, { backgroundColor: statusColors[status] }]} />
-              <Text style={styles.legendLabel}>{t(`attendance_screen.${status}`, statusFallbacks[status])}</Text>
-            </View>
-          ))}
-        </View>
-      </LinearGradient>
+  const { width } = useWindowDimensions();
+  const { i18n } = useTranslation();
+  const c = attendanceCopy(i18n.language);
+  const p = getAttendancePalette(theme.dark);
+  const year = month.getFullYear(); const index = month.getMonth();
+  const dayMap = useMemo(() => new Map(days?.map(d => [d.date, d])), [days]);
+  const recordsByDate = useMemo(() => new Map(records.map(r => [r.attendance_date.slice(0, 10), r])), [records]);
+  const count = Math.ceil((new Date(Date.UTC(year, index, 1)).getUTCDay() + new Date(Date.UTC(year, index + 1, 0)).getUTCDate()) / 7) * 7;
+  const offset = new Date(Date.UTC(year, index, 1)).getUTCDay();
+  const monthKey = `${year}-${String(index + 1).padStart(2, '0')}`;
+  const legend: DisplayStatus[] = ['present', 'absent', 'half_day', ...(days ? ['NOT_MARKED' as const, 'HOLIDAY' as const] : records.some(r => r.status === 'late') ? ['late' as const] : [])];
+  return <View style={[styles.card, { backgroundColor: p.surface, borderColor: p.border, padding: width < 400 ? 0 : 10 }]}>
+    <View style={[styles.header, width < 400 && { paddingHorizontal: 6 }]}>
+      <Pressable accessibilityRole={onChooseMonth ? 'button' : 'header'} accessibilityLabel={onChooseMonth ? c.selectMonth : undefined} onPress={onChooseMonth} disabled={!onChooseMonth} style={styles.monthTarget}>
+        <Text style={[styles.month, { color: p.text }]} accessibilityLiveRegion="polite">{formatDay(`${monthKey}-01`, dateLocale, { month: 'long', year: 'numeric' })}</Text>
+        {onChooseMonth && <Ionicons name="chevron-down" size={16} color={p.action} />}
+      </Pressable>
+      <View style={styles.navigation}>{([-1, 1] as const).map(direction => <Pressable key={direction} accessibilityRole="button" accessibilityLabel={direction < 0 ? c.previous : c.next}
+        onPress={() => onMonthChange(new Date(year, index + direction, 1))} style={({ pressed }) => [styles.arrow, { backgroundColor: p.actionBg, opacity: pressed ? 0.7 : 1 }]}>
+        <Ionicons name={direction < 0 ? 'chevron-back' : 'chevron-forward'} size={20} color={p.action} />
+      </Pressable>)}</View>
     </View>
-  );
+    <View style={styles.weekdays}>{Array.from({ length: 7 }, (_, i) => <Text key={i} style={[styles.weekday, { color: p.secondary }]}>{formatDay(`2026-11-0${i + 1}`, dateLocale, { weekday: 'short' })}</Text>)}</View>
+    <View style={styles.grid} accessibilityState={{ busy: !!loading }}>
+      {Array.from({ length: count }, (_, i) => {
+        const date = new Date(Date.UTC(year, index, i - offset + 1)); const key = date.toISOString().slice(0, 10);
+        const inMonth = key.startsWith(monthKey); const day = dayMap.get(key); const future = key > today;
+        const raw = recordsByDate.get(key)?.status;
+        const status: DisplayStatus = day?.attendance_display_status || (future ? 'UPCOMING' : raw === 'holiday' ? 'HOLIDAY' : raw || 'UNAVAILABLE');
+        const selected = inMonth && key === selectedDate;
+        const disabled = !inMonth || !!loading || future || day?.day_type === 'OUTSIDE_ENROLLMENT';
+        const statusPalette = p[status];
+        const events = day?.events || []; const kind = events[0] ? activityKind(events[0]) : null;
+        const label = status === 'UNAVAILABLE' && !days ? c.noAttendance : c[status];
+        return <View key={key} style={[styles.slot, width < 400 && { padding: 0 }]}><Pressable disabled={disabled} accessibilityRole="button"
+          accessibilityState={{ selected, disabled }} accessibilityLabel={`${formatDay(key, dateLocale, { day: 'numeric', month: 'long', year: 'numeric' })}, ${label}${events.length ? `, ${events.length} ${c.activities}` : ''}`}
+          onPress={() => onSelectDate(key)} style={({ pressed }) => [styles.day, { backgroundColor: inMonth ? statusPalette.bg : p.base,
+            borderColor: selected ? p.action : 'transparent', opacity: !inMonth ? 0.45 : pressed ? 0.7 : 1 }]}>
+          <Text style={[styles.number, { color: future || !inMonth ? p.UPCOMING.ink : p.text }, key === today && { textDecorationLine: 'underline', fontWeight: '800' }]}>{date.getUTCDate()}</Text>
+          <View style={styles.markers}><Text accessibilityElementsHidden importantForAccessibility="no" style={[styles.symbol, { color: statusPalette.ink }]}>{inMonth ? statusPalette.symbol : ' '}</Text>
+            {kind && <Text accessibilityElementsHidden importantForAccessibility="no" style={[styles.eventSymbol, { color: p[kind].ink }]}>{events.length > 1 ? `+${events.length}` : p[kind].symbol}</Text>}</View>
+        </Pressable></View>;
+      })}
+    </View>
+    <View style={styles.legend}>{legend.map(status => <View key={status} style={styles.legendItem}><Text style={{ color: p[status].ink, fontWeight: '700' }}>{p[status].symbol}</Text><Text style={[styles.legendText, { color: p.secondary }]}>{c[status]}</Text></View>)}</View>
+    {days && <View style={styles.legend}>{(['EXAM', 'SCHOOL_EVENT'] as const).map(kind => <View key={kind} style={styles.legendItem}><Text style={{ color: p[kind].ink }}>{p[kind].symbol}</Text><Text style={[styles.legendText, { color: p.secondary }]}>{c[kind]}</Text></View>)}</View>}
+  </View>;
 }
-
 export default memo(ParentAttendanceCalendar);
-
-const getStyles = (palette: ReturnType<typeof getCalendarPalette>) => StyleSheet.create({
-  shadow: { borderRadius: 25, shadowColor: '#6656BD', shadowOffset: { width: 0, height: 9 }, shadowOpacity: palette.dark ? 0.2 : 0.08, shadowRadius: 16, elevation: 5 },
-  card: { borderRadius: 25, borderWidth: 1, borderColor: palette.border, padding: 12, overflow: 'hidden' },
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 },
-  heading: { flexDirection: 'row', alignItems: 'center', flex: 1, gap: 8 },
-  calendarIcon: { width: 27, height: 29, alignItems: 'center', justifyContent: 'center', shadowColor: palette.icon, shadowOpacity: palette.dark ? 0.9 : 0.1, shadowRadius: 8, shadowOffset: { width: 0, height: 0 } },
-  month: { color: palette.text, fontWeight: '700', fontSize: 18, flexShrink: 1 },
-  navigation: { flexDirection: 'row', gap: 2 },
-  arrowTarget: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
-  arrow: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center', borderTopWidth: 1, borderColor: palette.arrowBorder },
-  pressed: { opacity: 0.7 },
-  weekdays: { flexDirection: 'row', marginBottom: 7 },
-  weekday: { width: '14.285714%', textAlign: 'center', fontSize: 11, color: palette.secondary, fontWeight: '500' },
-  grid: { flexDirection: 'row', flexWrap: 'wrap' },
-  daySlot: { width: '14.285714%', paddingHorizontal: 3, paddingVertical: 2 },
-  dayPressable: { borderRadius: 11, minHeight: 40 },
-  day: { minHeight: 40, borderRadius: 11, alignItems: 'center', justifyContent: 'center', paddingTop: 2, borderTopWidth: 1, borderColor: palette.dayBorder },
-  dayNumber: { fontSize: 14, lineHeight: 19, fontWeight: '600', color: palette.text },
-  mutedNumber: { color: palette.muted },
-  outsideMonth: { opacity: palette.dark ? 0.48 : 0.7 },
-  dotSlot: { height: 8, justifyContent: 'center' },
-  dot: { width: 6, height: 6, borderRadius: 3, shadowOffset: { width: 0, height: 0 }, shadowOpacity: palette.dark ? 1 : 0, shadowRadius: 5, elevation: palette.dark ? 2 : 0 },
-  selectedGlow: { shadowColor: '#246BFF', shadowOffset: { width: 0, height: 0 }, shadowOpacity: palette.dark ? 1 : 0.25, shadowRadius: palette.dark ? 10 : 5, elevation: 4 },
-  todayDay: { borderWidth: 1, borderColor: palette.today },
-  selectedDay: { borderWidth: 1, borderColor: '#64C5FF' },
-  selectedNumber: { color: '#FFFFFF', fontWeight: '700' },
-  absentGlow: { shadowColor: '#FF3D66', shadowOffset: { width: 0, height: 0 }, shadowOpacity: palette.dark ? 0.65 : 0, shadowRadius: 7, elevation: palette.dark ? 3 : 0 },
-  absentDay: { borderWidth: 1, borderColor: palette.absentBorder },
-  legend: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', columnGap: 15, rowGap: 8, marginTop: 13, paddingBottom: 5 },
-  legendItem: { flexDirection: 'row', alignItems: 'center', gap: 5 },
-  legendDot: { width: 6, height: 6, borderRadius: 3 },
-  legendLabel: { fontSize: 11, color: palette.secondary, fontWeight: '500' },
+const styles = StyleSheet.create({
+  card: { borderWidth: 1, borderRadius: 22, padding: 10 }, header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 8 },
+  monthTarget: { minHeight: 48, flex: 1, flexDirection: 'row', alignItems: 'center', gap: 5 }, month: { fontSize: 18, fontWeight: '700', flexShrink: 1 },
+  navigation: { flexDirection: 'row', gap: 4 }, arrow: { minWidth: 44, minHeight: 48, borderRadius: 14, justifyContent: 'center', alignItems: 'center' },
+  weekdays: { flexDirection: 'row', paddingBottom: 7 }, weekday: { width: '14.285714%', textAlign: 'center', fontSize: 11, fontWeight: '600' },
+  grid: { flexDirection: 'row', flexWrap: 'wrap' }, slot: { width: '14.285714%', padding: 1 },
+  day: { minHeight: 48, paddingVertical: 3, borderRadius: 10, borderWidth: 2, alignItems: 'center', justifyContent: 'center' }, number: { fontSize: 14, lineHeight: 19, fontWeight: '600' },
+  markers: { minHeight: 17, flexDirection: 'row', gap: 2, alignItems: 'center', justifyContent: 'center' }, symbol: { fontSize: 13, fontWeight: '700' }, eventSymbol: { fontSize: 10, fontWeight: '700' },
+  legend: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, justifyContent: 'center', marginTop: 10 }, legendItem: { flexDirection: 'row', gap: 4, alignItems: 'center' }, legendText: { fontSize: 12, flexShrink: 1 },
 });

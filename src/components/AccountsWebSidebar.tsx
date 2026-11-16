@@ -345,7 +345,7 @@ export default function AccountsWebSidebar({
       ].includes(i.route),
     );
     const people = items.filter((i) =>
-      ['/accounts/manage-users', '/accounts/pending-enrollments', '/accounts/student-login-qr', '/accounts/role-login-qr'].includes(i.route),
+      ['/accounts/manage-users', '/accounts/pending-enrollments', '/accounts/student-login-qr', '/accounts/role-login-qr', '/accounts/leaves'].includes(i.route),
     );
     const system = items.filter((i) => i.route === '/accounts/settings');
     return [

@@ -48,6 +48,7 @@ it('uses the staff drawer without fetching teacher configuration or leaking teac
   expect(mockNavigate).toHaveBeenCalledWith('role-login-qr');
   expect(mockNavigate).toHaveBeenCalledWith('student-login-qr');
   expect(mockNavigate).toHaveBeenCalledWith('complaints');
+  expect(mockNavigate).toHaveBeenCalledWith('leaves');
   expect(useStaffPortalConfig).not.toHaveBeenCalled();
 });
 it('keeps the staff floating footer and hides it on secondary library screens', () => {

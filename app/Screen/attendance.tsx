@@ -17,6 +17,8 @@ import type { AttendanceResponse, Student } from '../../src/types/models';
 import type { Theme } from '../../src/theme/themes';
 import { isTelugu } from '../../src/utils/lang';
 import { isStudentRole } from '../../src/utils/roleHelpers';
+import AttendanceCalendarScreen from '../../src/features/attendance-calendar/AttendanceCalendarScreen';
+import type { CalendarCapabilities } from '../../src/features/attendance-calendar/types';
 
 const STATUS_FALLBACKS: Record<string, string> = {
   present: 'Present', absent: 'Absent', leave: 'On Leave',
@@ -143,10 +145,16 @@ function AttendanceScreenInner() {
 }
 
 export default function AttendanceScreen() {
+  const { user, role } = useAuth();
+  const caps = useStudentQuery<CalendarCapabilities>('/students/me/attendance/capabilities',
+    `attendance-calendar:capabilities:${user?.schoolId}:${user?.userId}:${user?.portalContexts?.activeContextId}`, 60000, user?.userId,
+    { enabled: !!user && isStudentRole(role), persist: true, revalidateOnMount: true });
   return (
     <TourTarget id="screen.screen-attendance.overview" style={{ flex: 1 }}>
       <TourTarget id="screen.screen-attendance.workspace" style={{ flex: 1 }}>
-        <ErrorBoundary><AttendanceScreenInner /></ErrorBoundary>
+        <ErrorBoundary>{caps.data?.enabled
+          ? <AttendanceCalendarScreen key={`${user?.schoolId}:${user?.userId}:${role}:${user?.portalContexts?.activeContextId}`} capabilities={caps.data} />
+          : <AttendanceScreenInner />}</ErrorBoundary>
       </TourTarget>
     </TourTarget>
   );

@@ -167,6 +167,15 @@ function ThemeSyncWrapper({ playUpdate }: { playUpdate: PlayStoreUpdateControlle
   const { theme, isDark } = useContext(ThemeContext);
   const [privacyReady, setPrivacyReady] = useState(false);
   const onPrivacyReady = useCallback((ready: boolean) => setPrivacyReady(ready), []);
+  const { user, role, authChecked, loading } = useAuth();
+  const userId = user?.userId ?? user?.id;
+  const { refreshReminder } = playUpdate;
+
+  // Run for every login role, including account and portal switches.
+  useEffect(() => {
+    if (authChecked && !loading && userId) void refreshReminder();
+  }, [authChecked, loading, userId, role, refreshReminder]);
+
   const getSchoolHeader = useSchoolHeader();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
@@ -214,7 +223,10 @@ function ThemeSyncWrapper({ playUpdate }: { playUpdate: PlayStoreUpdateControlle
               { backgroundColor: theme.colors.background },
             ]}
           >
-            <AppUpdateBanner update={playUpdate} />
+            {/* Keep the shared update reminder above every role's navigator. */}
+            <View style={styles.updateBannerHost}>
+              <AppUpdateBanner update={playUpdate} />
+            </View>
             <AuthGate>
               <Stack
                 screenOptions={{
@@ -262,7 +274,8 @@ const styles = StyleSheet.create({
     flex: 1,
     position: 'relative',
   },
-  stackShell: { flex: 1 },
+  stackShell: { flex: 1, minHeight: 0 },
+  updateBannerHost: { flexShrink: 0, zIndex: 1, elevation: 1 },
 });
 
 /**

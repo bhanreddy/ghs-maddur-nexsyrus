@@ -28,6 +28,7 @@ export default function LibraryLayout() {
     <MaterialTopTabs.Screen name="role-login-qr" options={{ title: 'Role Login QR' }} />
     <MaterialTopTabs.Screen name="student-login-qr" options={{ title: 'Student Login QR' }} />
     <MaterialTopTabs.Screen name="settings" options={{ title: 'Lending policy' }} />
+    <MaterialTopTabs.Screen name="leaves" options={{ title: 'Apply Leave' }} />
     <MaterialTopTabs.Screen name="account-settings" options={{ title: 'Settings' }} />
     <MaterialTopTabs.Screen name="index" options={{ title: 'Library' }} />
   </MaterialTopTabs></LibraryAppearanceProvider>;

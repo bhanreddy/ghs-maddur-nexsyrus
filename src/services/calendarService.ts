@@ -73,6 +73,8 @@ export interface CalendarEventReminder {
 }
 
 export interface CalendarEvent {
+  override_event_ids?: string[];
+  override_reason?: string | null;
   id: string;
   school_id: number;
   academic_year_id?: number | null;

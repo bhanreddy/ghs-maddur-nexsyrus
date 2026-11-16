@@ -1,3 +1,4 @@
+import FeeCollectionAccessGate from '../../../src/components/accounts/FeeCollectionAccessGate';
 import { TourTarget } from '@/src/features/app-tour';
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import AppTextInput from '@/src/components/AppTextInput';
@@ -1257,6 +1258,10 @@ const filterPanelStyles = StyleSheet.create({
 
 // ─── Main Screen ──────────────────────────────────────────────────────────────
 export default function AccountsFees() {
+  return <FeeCollectionAccessGate><AccountsFeesContent /></FeeCollectionAccessGate>;
+}
+
+function AccountsFeesContent() {
   const { user } = useAuth();
   const { isEnabled: isFeatureEnabled } = useFeatures();
   const recoveryEnabled = isFeatureEnabled('nav.fees');

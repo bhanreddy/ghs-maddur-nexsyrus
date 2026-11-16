@@ -104,8 +104,8 @@ export default function AccessRequestsScreen() {
         if (next) {
             // Security-relevant: confirm before granting a permanent bypass.
             alertCompat(
-                'Always allow access?',
-                `${item.display_name} will be able to sign in at any time — including after 5 PM and on weekends — until you turn this off.`,
+                'Always allow fee collection?',
+                `${item.display_name} will be able to collect fees outside school hours and on weekends — until you turn this off.`,
                 [
                     { text: 'Cancel', style: 'cancel' },
                     { text: 'Enable', style: 'destructive', onPress: () => applyStandingAccess(item, true) },
@@ -248,13 +248,13 @@ export default function AccessRequestsScreen() {
                         <View style={styles.grantInfoBox}>
                             <Ionicons name="shield-checkmark" size={16} color="#059669" />
                             <Text style={styles.grantInfoText}>
-                                Always allowed{item.granted_by_name ? ` · by ${item.granted_by_name}` : ''}{grantedDate ? ` · ${grantedDate}` : ''}
+                                Fee collection always allowed{item.granted_by_name ? ` · by ${item.granted_by_name}` : ''}{grantedDate ? ` · ${grantedDate}` : ''}
                             </Text>
                         </View>
                     ) : (
                         <View style={styles.grantInfoBoxMuted}>
                             <Ionicons name="time-outline" size={16} color={ADMIN_THEME.colors.text.muted} />
-                            <Text style={styles.grantInfoTextMuted}>Restricted to school hours (default)</Text>
+                            <Text style={styles.grantInfoTextMuted}>Fee collection restricted to school hours (default)</Text>
                         </View>
                     )}
                 </View>
@@ -312,9 +312,9 @@ export default function AccessRequestsScreen() {
                     contentContainerStyle={styles.listContent}
                     ListHeaderComponent={
                         <View style={styles.standingIntro}>
-                            <Text style={styles.standingIntroTitle}>Standing after-hours access</Text>
+                            <Text style={styles.standingIntroTitle}>Standing after-hours fee collection</Text>
                             <Text style={styles.standingIntroText}>
-                                When ON, this accountant can sign in at any time — including after 5 PM and on weekends — until you turn it off. This is separate from one-time access grants.
+                                When ON, this accountant can collect fees outside school hours and on weekends — until you turn it off. This is separate from one-time access grants.
                             </Text>
                         </View>
                     }

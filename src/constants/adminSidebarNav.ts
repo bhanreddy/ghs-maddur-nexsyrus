@@ -10,6 +10,7 @@ import type { AdminNavAction } from './adminNav.types';
  */
 export function buildAdminSidebarNavActions(t: TFunction): AdminNavAction[] {
   return [
+    { title: 'Library', icon: 'library-outline', route: '/library/dashboard', tier: 'PRIMARY', gradient: ['#0F766E', '#14B8A6'], category: 'Academic', permission: 'library.view' },
     { title: 'Website Gallery', icon: 'images-outline', route: '/admin/website-gallery', tier: 'OPS', gradient: ['#0F766E', '#2563EB'], category: 'Website', permission: 'admin.manage' },
     { title: 'Daily Content', icon: 'newspaper-outline', route: '/admin/content', tier: 'OPS', gradient: ['#1E3A8A', '#3B82F6'], category: 'Comms', permission: 'content.view' },
     { title: 'Slide Manager', icon: 'albums-outline', route: '/admin/hero-slides', tier: 'OPS', gradient: ['#1E3A8A', '#2563EB'], category: 'Comms', permission: 'admin.manage' },

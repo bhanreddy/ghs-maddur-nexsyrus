@@ -24,6 +24,7 @@ import {
 } from '../../services/calendarService';
 import { PRIORITY_CONFIG, getEventTypeConfig, todayYmd } from './CalendarTheme';
 import { alertCompat } from '../../utils/crossPlatformAlert';
+import { ClassService, type ClassInfo, type ClassSection } from '../../services/classService';
 
 interface Props {
   visible: boolean;
@@ -93,6 +94,30 @@ export const CreateEventModal: React.FC<Props> = ({
   const [timetableOverride, setTimetableOverride] = useState<string>('');
   const [targetType, setTargetType] = useState<CalendarTargetType>('ENTIRE_SCHOOL');
   const [location, setLocation] = useState('');
+  const [classes, setClasses] = useState<ClassInfo[]>([]);
+  const [sections, setSections] = useState<ClassSection[]>([]);
+  const [targetIds, setTargetIds] = useState<string[]>([]);
+  const [targetsChanged, setTargetsChanged] = useState(false);
+  const [overrideIds, setOverrideIds] = useState<string[]>([]);
+  const [overrideReason, setOverrideReason] = useState('');
+  const [holidayOptions, setHolidayOptions] = useState<CalendarEvent[]>([]);
+
+  useEffect(() => {
+    if (!visible) return;
+    let active = true;
+    void Promise.all([ClassService.getClasses(), ClassService.getClassSections()]).then(([c, s]) => {
+      if (active) { setClasses(c); setSections(s); }
+    }).catch(() => undefined);
+    return () => { active = false; };
+  }, [visible]);
+  useEffect(() => {
+    if (!visible || eventType !== 'SPECIAL_WORKING_DAY' || !startDate || !endDate) return;
+    let active = true;
+    void calendarService.getEvents({ startDate, endDate }).then(events => {
+      if (active) setHolidayOptions(events.filter(e => e.status === 'PUBLISHED' && (e.is_holiday || ['HOLIDAY', 'VACATION'].includes(e.event_type))));
+    }).catch(() => undefined);
+    return () => { active = false; };
+  }, [visible, eventType, startDate, endDate]);
 
   const [templates, setTemplates] = useState<any[]>([]);
   const [loadingTemplates, setLoadingTemplates] = useState(false);
@@ -101,6 +126,7 @@ export const CreateEventModal: React.FC<Props> = ({
 
   useEffect(() => {
     if (visible) {
+      setTargetsChanged(false);
       loadTemplates();
       if (editEvent) {
         setTitle(editEvent.title || '');
@@ -119,6 +145,9 @@ export const CreateEventModal: React.FC<Props> = ({
         setTimetableOverride(editEvent.timetable_day_override || '');
         setTargetType(editEvent.target_type || 'ENTIRE_SCHOOL');
         setLocation(editEvent.location || '');
+        setTargetIds(editEvent.target_ids || editEvent.targets?.map(t => String(t.target_id)).filter(id => id !== 'ALL') || []);
+        setOverrideIds(editEvent.override_event_ids || []);
+        setOverrideReason(editEvent.override_reason || '');
       } else {
         resetForm();
         setStartDate(defaultDate);
@@ -143,6 +172,7 @@ export const CreateEventModal: React.FC<Props> = ({
     setTargetType('ENTIRE_SCHOOL');
     setLocation('');
     setConflictWarning(null);
+    setTargetIds([]); setOverrideIds([]); setOverrideReason(''); setHolidayOptions([]);
   };
 
   const loadTemplates = async () => {
@@ -204,6 +234,12 @@ export const CreateEventModal: React.FC<Props> = ({
       alertCompat('Validation Error', 'Start date is required');
       return;
     }
+    if (['CLASS', 'SECTION'].includes(targetType) && !targetIds.length) {
+      alertCompat('Choose applicability', 'Select at least one class or section.'); return;
+    }
+    if (overrideIds.length && !overrideReason.trim()) {
+      alertCompat('Override reason required', 'Explain why the selected holiday becomes a working day.'); return;
+    }
 
     try {
       setSaving(true);
@@ -225,7 +261,11 @@ export const CreateEventModal: React.FC<Props> = ({
         affects_attendance: isHoliday,
         affects_timetable: isHoliday || !!timetableOverride,
         timetable_day_override: timetableOverride || null,
-        target_type: targetType,
+        target_type: editEvent && !targetsChanged ? undefined : targetType,
+        targets: editEvent && !targetsChanged ? editEvent.targets : undefined,
+        target_ids: editEvent && !targetsChanged ? undefined : ['CLASS', 'SECTION'].includes(targetType) ? targetIds : undefined,
+        override_event_ids: eventType === 'SPECIAL_WORKING_DAY' ? overrideIds : [],
+        override_reason: eventType === 'SPECIAL_WORKING_DAY' ? overrideReason.trim() || null : null,
         location: location.trim() || null,
         status: publishImmediately ? 'PUBLISHED' : 'DRAFT',
       };
@@ -329,7 +369,7 @@ export const CreateEventModal: React.FC<Props> = ({
                       ]}
                       onPress={() => {
                         setEventType(type);
-                        if (type === 'HOLIDAY') setIsHoliday(true);
+                        setIsHoliday(type === 'HOLIDAY' || type === 'VACATION');
                       }}
                       activeOpacity={0.7}
                     >
@@ -488,6 +528,31 @@ export const CreateEventModal: React.FC<Props> = ({
                 </View>
               </View>
             </View>
+
+            <View style={styles.field}>
+              <Text style={styles.fieldLabel}>Applies to</Text>
+              <View style={styles.pillsWrap}>{(['ENTIRE_SCHOOL', 'CLASS', 'SECTION'] as const).map(type => <TouchableOpacity key={type}
+                accessibilityRole="button" accessibilityState={{ selected: targetType === type }}
+                style={[styles.selectPill, { minHeight: 48 }, targetType === type && { backgroundColor: '#4F46E5' }]}
+                onPress={() => { setTargetType(type); setTargetIds([]); setTargetsChanged(true); }}>
+                <Text style={[styles.selectPillText, targetType === type && { color: '#FFFFFF' }]}>{type === 'ENTIRE_SCHOOL' ? 'Entire school' : type === 'CLASS' ? 'Classes' : 'Sections'}</Text>
+              </TouchableOpacity>)}</View>
+              <View style={styles.pillsWrap}>{(targetType === 'CLASS' ? classes.map(c => ({ id: c.id, label: c.name })) : targetType === 'SECTION' ? sections.map(s => ({ id: s.id, label: `${s.class_name} / ${s.section_name} · ${s.academic_year}` })) : []).map(option => <TouchableOpacity
+                key={option.id} accessibilityRole="button" accessibilityState={{ selected: targetIds.includes(option.id) }}
+                style={[styles.selectPill, { minHeight: 48 }, targetIds.includes(option.id) && { backgroundColor: '#4F46E5' }]}
+                onPress={() => { setTargetsChanged(true); setTargetIds(ids => ids.includes(option.id) ? ids.filter(id => id !== option.id) : [...ids, option.id]); }}>
+                <Text style={[styles.selectPillText, targetIds.includes(option.id) && { color: '#FFFFFF' }]}>{option.label}</Text>
+              </TouchableOpacity>)}</View>
+            </View>
+            {eventType === 'SPECIAL_WORKING_DAY' && <View style={styles.field}>
+              <Text style={styles.fieldLabel}>Explicit holiday overrides</Text>
+              <Text style={styles.switchSub}>Select each holiday being replaced and record a reason. Cancel emergency closures before creating a working day.</Text>
+              {holidayOptions.map(holiday => <View key={holiday.id} style={styles.switchRow}><Text style={[styles.switchLabel, { flex: 1 }]}>{holiday.title} · {holiday.start_date}</Text>
+                <Switch accessibilityLabel={`Override ${holiday.title}`} value={overrideIds.includes(holiday.id)}
+                  onValueChange={value => setOverrideIds(ids => value ? [...ids, holiday.id] : ids.filter(id => id !== holiday.id))} />
+              </View>)}
+              <TextInput accessibilityLabel="Holiday override reason" style={styles.textInput} placeholder="Reason for holiday override" value={overrideReason} onChangeText={setOverrideReason} />
+            </View>}
 
             {/* Location & Description */}
             <View style={styles.field}>

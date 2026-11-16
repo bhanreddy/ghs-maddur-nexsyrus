@@ -22,6 +22,7 @@ export const LIBRARY_DESTINATIONS: readonly LibraryDestination[] = [
   { key: 'student-login-qr', title: 'Student Login QR', subtitle: 'Generate and print student cards', route: '/library/student-login-qr', icon: 'qr-code-outline', group: 'School operations', tile: 'navy', category: 'STUDENT LOGIN' },
   { key: 'role-login-qr', title: 'Role Login QR', subtitle: 'Manage authorized role login cards', route: '/library/role-login-qr', icon: 'qr-code-outline', group: 'School operations', tile: 'teal', category: 'ROLE LOGIN' },
   { key: 'settings', title: 'Lending policy', subtitle: 'Loan limits, renewals and fines', route: '/library/settings', icon: 'options-outline', group: 'Account & access', tile: 'copper', category: 'POLICY' },
+  { key: 'leaves', title: 'Apply Leave', subtitle: 'Request time off and track your applications', route: '/library/leaves', icon: 'document-text-outline', group: 'Account & access', tile: 'forest', category: 'TIME OFF' },
   { key: 'account-settings', title: 'Settings', subtitle: 'Profile, accounts and preferences', route: '/library/account-settings', icon: 'settings-outline', group: 'Account & access', tile: 'indigo', category: 'MY ACCOUNT' },
 ];
 

@@ -31,6 +31,7 @@ import { EventDetailModal } from '../../src/components/calendar/EventDetailModal
 import { CreateEventModal } from '../../src/components/calendar/CreateEventModal';
 import { alertCompat } from '../../src/utils/crossPlatformAlert';
 import { todayYmd } from '../../src/components/calendar/CalendarTheme';
+import { Link, type Href } from 'expo-router';
 
 type CalendarViewMode = 'MONTH' | 'AGENDA' | 'ANALYTICS';
 
@@ -183,6 +184,10 @@ export default function AdminCalendarScreen() {
           onPress: handleExportIcs,
         }}
       /></TourTarget>
+
+      <Link href={'/admin/attendance-calendar-settings' as Href} accessibilityRole="button" style={{ color: theme.colors.primary, padding: 14, minHeight: 48, fontWeight: '600' }}>
+        Attendance policies & reports
+      </Link>
 
       <TourTarget id="screen.admin-calendar.workspace" native><View style={styles.toolbar}>
         <View style={styles.viewTabs}>

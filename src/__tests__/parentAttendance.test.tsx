@@ -70,6 +70,7 @@ it('changes the requested date range across a year boundary and clears old month
 });
 
 it('keeps adjacent-month cells disabled and distinguishes late and half-day statuses', async () => {
+  jest.setSystemTime(new Date(2026, 9, 23, 12));
   await render();
   expect(button('27 September 2026, No attendance recorded').props.disabled).toBe(true);
   expect(button('21 October 2026, Half Day')).toBeDefined();
@@ -81,7 +82,7 @@ it('includes leap day in the calendar and the requested date range', async () =>
   jest.setSystemTime(new Date(2032, 1, 20, 12));
   await render();
   expect(useStudentQuery).toHaveBeenLastCalledWith('/students/child-1/attendance', 'attendance:child-1:2032-02-01', 90000, 'parent-1', { enabled: true, query: { from_date: '2032-02-01', to_date: '2032-02-29' } });
-  expect(button('29 February 2032, No attendance recorded')).toBeDefined();
+  expect(button('29 February 2032, Upcoming').props.disabled).toBe(true);
   expect(new Set(tree.root.findAll((node: any) => node.props.accessibilityRole === 'button').map((node: any) => node.props.accessibilityLabel)).size).toBe(38);
 });
 
@@ -97,7 +98,7 @@ it('shows a retry action when attendance cannot load', async () => {
 it('renders a sixth week when the end of the month needs it', async () => {
   jest.setSystemTime(new Date(2026, 7, 1, 12));
   await render();
-  expect(button('31 August 2026, No attendance recorded')).toBeDefined();
+  expect(button('31 August 2026, Upcoming').props.disabled).toBe(true);
   expect(new Set(tree.root.findAll((node: any) => node.props.accessibilityRole === 'button').map((node: any) => node.props.accessibilityLabel)).size).toBe(45);
 });
 

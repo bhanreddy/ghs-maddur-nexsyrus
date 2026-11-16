@@ -275,3 +275,21 @@ it('retains the initial availability check when Strict Mode replays effects', as
   await act(async () => { pending.resolve({ ...available }); });
   expect(controller.showBanner).toBe(true);
 });
+
+
+it('restores a dismissed reminder and checks Google Play for the next login', async () => {
+  await mount();
+  await act(async () => { controller.dismiss(); });
+  expect(controller.showBanner).toBe(false);
+  await act(async () => { await controller.refreshReminder(); });
+  expect(controller.showBanner).toBe(true);
+  expect(PlayStoreUpdates.getUpdateInfo).toHaveBeenCalledTimes(2);
+});
+
+it('retries an unsuccessful startup check when a login becomes ready', async () => {
+  (PlayStoreUpdates.getUpdateInfo as jest.Mock).mockRejectedValueOnce(new Error('temporarily unavailable'));
+  await mount();
+  expect(controller.showBanner).toBe(false);
+  await act(async () => { await controller.refreshReminder(); });
+  expect(controller.showBanner).toBe(true);
+});

@@ -1,6 +1,10 @@
 import type { TFunction } from 'i18next';
 import type { AdminNavAction } from './adminNav.types';
 
+// Keep older consumers compatible while shared runtime actions stay outside
+// this school-overridden catalogue.
+export { ADMIN_CORE_QUICK_ACTIONS } from '../config/adminCoreQuickActions';
+
 /**
  * Dashboard Quick Action cards.
  *
@@ -10,6 +14,7 @@ import type { AdminNavAction } from './adminNav.types';
  */
 export function buildAdminQuickActions(t: TFunction): AdminNavAction[] {
   return [
+    { title: 'Library', icon: 'library-outline', route: '/library/dashboard', tier: 'PRIMARY', gradient: ['#0F766E', '#14B8A6'], category: 'Academic', permission: 'library.view' },
     { title: t('admin_dashboard_v2.manage_staff', 'Manage Staff'), icon: 'people-outline', route: '/admin/manage-staff', tier: 'OPS', gradient: ['#7C3AED', '#EC4899'], category: 'HR' },
     { title: 'School Stories', icon: 'ellipse-outline', route: '/admin/school-stories', tier: 'OPS', gradient: ['#92400E', '#F59E0B'], category: 'Comms' },
     { title: 'Class Diary', icon: 'book-outline', route: '/admin/diary/viewer', tier: 'PRIMARY', gradient: ['#0F3A5F', '#0284C7'], category: 'Academic' },
@@ -42,6 +47,3 @@ export function buildAdminQuickActions(t: TFunction): AdminNavAction[] {
     { title: 'Visitor Management', icon: 'shield-checkmark-outline', route: '/admin/visitors', tier: 'OPS', gradient: ['#047857', '#10B981'], category: 'Security', permission: 'visitors.view' },
   ];
 }
-
-// Shared runtime actions are supplied by the current SchoolIMS frontend.
-export { ADMIN_CORE_QUICK_ACTIONS } from '../config/adminCoreQuickActions';

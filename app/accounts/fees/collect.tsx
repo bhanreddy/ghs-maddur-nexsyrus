@@ -1,3 +1,4 @@
+import FeeCollectionAccessGate from '../../../src/components/accounts/FeeCollectionAccessGate';
 import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
 import AppTextInput from '@/src/components/AppTextInput';
 import { styles as ds } from '@/src/theme/styles';
@@ -139,6 +140,10 @@ const modeStyles = StyleSheet.create({
 
 // ─── Main Screen ─────────────────────────────────────────────────────────────
 export default function CollectFeesScreen() {
+  return <FeeCollectionAccessGate><CollectFeesScreenContent /></FeeCollectionAccessGate>;
+}
+
+function CollectFeesScreenContent() {
     const router = useRouter();
     const params = useLocalSearchParams();
     const { theme, isDark } = useTheme();

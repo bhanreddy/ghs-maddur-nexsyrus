@@ -9,7 +9,7 @@ let root: ReturnType<typeof create>;
 const update = (overrides: Partial<PlayStoreUpdateController> = {}): PlayStoreUpdateController => ({
   showBanner: true, busy: false, error: null, downloaded: false, downloading: false,
   installing: false, progress: null, startUpdate: jest.fn(async () => {}),
-  completeUpdate: jest.fn(async () => {}), openStore: jest.fn(async () => {}), dismiss: jest.fn(),
+  completeUpdate: jest.fn(async () => {}), openStore: jest.fn(async () => {}), refreshReminder: jest.fn(async () => {}), dismiss: jest.fn(),
   ...overrides,
 });
 afterEach(async () => { await act(async () => { root?.unmount(); }); });
