@@ -1,3 +1,4 @@
+import { canAccessSelfAttendance } from '../utils/selfAttendanceEligibility';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Href, useRouter } from 'expo-router';
@@ -194,10 +195,13 @@ const MenuOverlay: React.FC<Props> = ({ visible, onClose, userType = 'student', 
         { key: 'profile', label: t('driver_ui.driver_profile'), icon: 'person-outline', link: '/driver/profile', accent: '#10B981' },
     ];
 
-    const { isEnabled } = useFeatures();
-    const baseItems = menuItems ?? (userType === 'driver' ? driverMenuItems : userType === 'staff' ? staffMenuItems : studentMenuItems);
+    const { isEnabled, isRouteEnabled } = useFeatures();
+    const portalItems = menuItems ?? (userType === 'driver' ? driverMenuItems : userType === 'staff' ? staffMenuItems : studentMenuItems);
+    const baseItems: MenuItem[] = canAccessSelfAttendance(user)
+      ? [{ key: 'self_attendance', label: 'My Attendance', icon: 'location-outline', link: '/my-attendance', hint: 'Check in, check out & history' }, ...portalItems.filter(item => item.link !== '/my-attendance')]
+      : portalItems;
     const normalizedQuery = query.trim().toLowerCase();
-    const itemsToRender = baseItems.filter((it) => (!it.feature || isEnabled(it.feature))
+    const itemsToRender = baseItems.filter((it) => isRouteEnabled(it.link) && (!it.feature || isEnabled(it.feature))
         && (!normalizedQuery || `${it.label} ${it.hint || ''} ${it.group || ''}`.toLowerCase().includes(normalizedQuery)));
     const sections = useMemo(() => {
         const grouped: { title: string; items: MenuItem[] }[] = [];

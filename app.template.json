@@ -29,7 +29,10 @@
       },
       "entitlements": {
         "aps-environment": "development"
-      }
+      },
+      "associatedDomains": [
+        "applinks:learn.nexsyrus.com"
+      ]
     },
     "android": {
       "package": "com.nexsyrus.schoolims.{{SCHOOL_CODE_LOWER}}",
@@ -51,6 +54,23 @@
         "POST_NOTIFICATIONS",
         "WAKE_LOCK",
         "RECEIVE_BOOT_COMPLETED"
+      ],
+      "intentFilters": [
+        {
+          "action": "VIEW",
+          "autoVerify": true,
+          "data": [
+            {
+              "scheme": "https",
+              "host": "learn.nexsyrus.com",
+              "pathPrefix": "/q/"
+            }
+          ],
+          "category": [
+            "BROWSABLE",
+            "DEFAULT"
+          ]
+        }
       ]
     },
     "web": {
@@ -62,6 +82,7 @@
     },
     "plugins": [
       "expo-router",
+      "./plugins/withMaxxFluency.js",
       [
         "expo-splash-screen",
         {

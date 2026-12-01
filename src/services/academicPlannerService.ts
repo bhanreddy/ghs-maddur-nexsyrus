@@ -203,4 +203,16 @@ export const AcademicPlannerService = {
   updateSettings(data: Record<string, unknown>) {
     return api.put('/academics/settings', data);
   },
+  getStaffContext() {
+    return api.get<any>('/academics/context', undefined, { silent: true });
+  },
+  getStaffOverview(params: { staffId?: string; classId?: string; sectionId?: string; subjectId?: string; date?: string } = {}) {
+    return api.get<any>('/academics/staff/overview', params, { silent: true });
+  },
+  getEffectiveCurriculum(params: { curriculumId?: string; curriculumVersionId?: string; classId?: string; sectionId?: string; subjectId?: string } = {}) {
+    return api.get<any>('/academics/curriculum/effective', params, { silent: true });
+  },
+  getPlanRecovery(planId: string) {
+    return api.get<any>(`/academics/plans/${planId}/recovery`, undefined, { silent: true });
+  },
 };

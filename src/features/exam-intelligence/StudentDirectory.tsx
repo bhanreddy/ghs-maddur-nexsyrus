@@ -1,10 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { ExamIntelligenceService as api, Filters, StudentPage } from '../../services/examIntelligenceService';
 import { useTheme } from '../../hooks/useTheme';
 import { intelligenceTheme } from './palette';
-import { Action, IntelligenceInput } from './IntelligencePrimitives';
+import { Action, fmt, IntelligenceInput } from './IntelligencePrimitives';
 import { useWorkspaceLayout } from './ResponsiveLayout';
 export function useStudentDirectory(filters: Filters, options: {
   page: number;
@@ -148,6 +148,94 @@ export function StudentDirectoryLoading({
       fontSize: 11
     }}>Results are matched by name or admission number.</Text></View>;
 }
+
+export const subjectStudentFilters = {
+  'Pass rate': { state: 'support', title: 'Students below the pass mark', empty: 'No students with assessed marks are below the pass mark.' },
+  Participation: { state: 'nonparticipating', title: 'Students without an assessed result', empty: 'All eligible students have an assessed result.' },
+  'Marks entry': { state: 'incomplete_entry', title: 'Students with incomplete marks entry', empty: 'No marks entries need completion.' }
+} as const;
+
+type SubjectStudentListProps = {
+  filters: Filters;
+  resultFilter: typeof subjectStudentFilters[keyof typeof subjectStudentFilters];
+  sections: ReadonlyMap<string, string>;
+  refresh: number;
+  onStudent: (id: string) => void;
+};
+
+const subjectPageSize = 10;
+const resultLabels: Record<string, string> = {
+  absent: 'Absent',
+  medical_absence: 'Medical absence',
+  pending: 'Marks pending',
+  withheld: 'Withheld',
+  invalid: 'Marks need correction',
+  unsubmitted: 'Marks missing'
+};
+
+export function SubjectStudents({ filters, resultFilter, sections, refresh, onStudent }: SubjectStudentListProps) {
+  const { isDark } = useTheme();
+  const t = intelligenceTheme(isDark);
+  const [page, setPage] = useState(1);
+  const { data, error, loading, retry } = useStudentDirectory(filters, {
+    page,
+    limit: subjectPageSize,
+    search: '',
+    state: resultFilter.state,
+    refresh
+  });
+  useEffect(() => {
+    if (!data) return;
+    const lastPage = Math.max(1, Math.ceil(data.total / subjectPageSize));
+    if (page > lastPage) setPage(lastPage);
+  }, [data, page]);
+
+  return <View style={subjectStudentsStyles.list}>
+    <View style={subjectStudentsStyles.header}>
+      <Text accessibilityRole="header" style={[subjectStudentsStyles.title, { color: t.text }]}>{resultFilter.title}</Text>
+      {data && <Text accessibilityLiveRegion="polite" style={[subjectStudentsStyles.detail, { color: t.muted }]}>
+        {`${data.total} ${data.total === 1 ? 'student' : 'students'}`}
+      </Text>}
+    </View>
+    {loading && <ActivityIndicator accessibilityLabel="Loading matching students" color={t.accent} />}
+    {!!error && <View style={subjectStudentsStyles.list}>
+      <Text accessibilityRole="alert" style={{ color: t.text }}>{error}</Text>
+      <View style={subjectStudentsStyles.header}><Action label="Retry loading matching students" onPress={retry} /></View>
+    </View>}
+    {data?.total === 0 && <Text style={[subjectStudentsStyles.detail, { color: t.muted }]}>{resultFilter.empty}</Text>}
+    {data?.students.map(student => {
+      const details = student.subjects.filter(subject => subject.matches_filter).map(subject => {
+        const label = resultFilter.state === 'support' ? `${fmt(subject.score)} / ${fmt(subject.max_marks)}` : resultLabels[subject.state] ?? subject.state;
+        const section = sections.size > 1 ? sections.get(subject.class_section_id) : undefined;
+        return section ? `${section} · ${label}` : label;
+      }).join('  |  ');
+      return <Pressable key={student.student_id} accessibilityRole="button" onPress={() => onStudent(student.student_id)}
+        accessibilityLabel={`Open student ${student.display_name}, admission ${student.admission_no}${details ? `, ${details}` : ''}`}
+        style={({ pressed }) => [
+          subjectStudentsStyles.student,
+          { borderColor: t.border, backgroundColor: t.surface, opacity: pressed ? .75 : 1 }
+        ]}>
+        <View style={subjectStudentsStyles.identity}>
+          <Text style={[subjectStudentsStyles.name, { color: t.text }]}>{student.display_name}</Text>
+          <Text style={[subjectStudentsStyles.detail, { color: t.muted }]}>Admission {student.admission_no}</Text>
+        </View>
+        {!!details && <Text style={[subjectStudentsStyles.detail, { color: t.text }]}>{details}</Text>}
+        <Ionicons name="chevron-forward" size={16} color={t.accent} />
+      </Pressable>;
+    })}
+    {data && data.total > subjectPageSize && <StudentPageBar page={page} limit={subjectPageSize} total={data.total} loading={false} onPage={setPage} />}
+  </View>;
+}
+
+const subjectStudentsStyles = StyleSheet.create({
+  list: { gap: 8 },
+  header: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  title: { fontSize: 15, lineHeight: 21, fontWeight: '800' },
+  detail: { fontSize: 12, lineHeight: 17, flexShrink: 1 },
+  name: { fontSize: 13, lineHeight: 18, fontWeight: '700' },
+  student: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', minHeight: 52, gap: 8, padding: 10, borderWidth: 1, borderRadius: 10 },
+  identity: { flexGrow: 1, flexShrink: 1, minWidth: 120, gap: 2 }
+});
 
 /** Direct lookup in Student 360; searches the entire scoped cohort, not only the visible page. */
 export function StudentFinder({

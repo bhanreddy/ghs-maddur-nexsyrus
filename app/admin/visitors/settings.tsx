@@ -1,13 +1,13 @@
+import { useSettingsPageStyles } from '@/src/components/SettingsPage';
+import { SettingsAction, SettingsToggle } from '@/src/components/SettingsSection';
+import { SettingsDesign as D } from '@/src/theme/themes';
 import { TourTarget, TourScrollView } from '@/src/features/app-tour';
 import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
   StyleSheet,
-  ScrollView,
   TextInput,
-  TouchableOpacity,
-  Switch,
   ActivityIndicator,
   Alert,
 } from 'react-native';
@@ -22,6 +22,7 @@ import { visitorService } from '@/src/services/visitorService';
 export default function AdminVisitorSettingsScreen() {
   const router = useRouter();
   const { isDark } = useTheme();
+  const presentation = useSettingsPageStyles();
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -101,17 +102,17 @@ export default function AdminVisitorSettingsScreen() {
     }
   };
 
-  const bgColor = isDark ? '#0B0F17' : '#F8FAFC';
-  const cardBg = isDark ? '#161E2E' : '#FFFFFF';
-  const textColor = isDark ? '#F1F5F9' : '#0F172A';
-  const subColor = isDark ? '#94A3B8' : '#64748B';
-  const borderColor = isDark ? '#26334A' : '#E2E8F0';
+  const bgColor = isDark ? D.surfaces.bgDark : D.surfaces.bgLight;
+  const cardBg = isDark ? D.surfaces.cardDark : D.surfaces.cardLight;
+  const textColor = isDark ? D.text.primaryDark : D.text.primaryLight;
+  const subColor = isDark ? D.text.secondaryDark : D.text.secondaryLight;
+  const borderColor = isDark ? D.surfaces.borderDark : D.surfaces.borderLight;
 
   if (loading) {
     return (
       <SafeAreaView style={[styles.root, { backgroundColor: bgColor }]}>
         <View style={styles.centerContainer}>
-          <ActivityIndicator size="large" color="#10B981" />
+          <ActivityIndicator size="large" color={D.brand.primary} />
         </View>
       </SafeAreaView>
     );
@@ -121,16 +122,16 @@ export default function AdminVisitorSettingsScreen() {
     <SafeAreaView style={[styles.root, { backgroundColor: bgColor }]}>
       {/* Header */}
       <TourTarget id="screen.admin-visitors-settings.overview" native><View style={[styles.header, { borderBottomColor: borderColor }]}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
+        <SettingsAction accessibilityLabel="Go back" onPress={() => router.back()} style={styles.backBtn}>
           <Ionicons name="arrow-back" size={24} color={textColor} />
-        </TouchableOpacity>
+        </SettingsAction>
         <View style={styles.titleCol}>
           <Text style={[styles.title, { color: textColor }]}>Visitor Policies & Rules</Text>
           <Text style={[styles.subTitle, { color: subColor }]}>Perimeter Timing, Buffers & Workflows</Text>
         </View>
       </View></TourTarget>
 
-      <TourTarget id="screen.admin-visitors-settings.workspace" native><TourScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+      <TourTarget id="screen.admin-visitors-settings.workspace" native><TourScrollView contentContainerStyle={[presentation.scroll, styles.scrollContent]} showsVerticalScrollIndicator={false}>
         {/* Timing Buffers Card */}
         <View style={[styles.card, { backgroundColor: cardBg, borderColor }]}>
           <Text style={[styles.cardTitle, { color: textColor }]}>Time Buffers & Tolerances</Text>
@@ -139,8 +140,9 @@ export default function AdminVisitorSettingsScreen() {
             <View style={styles.inputCol}>
               <Text style={[styles.label, { color: subColor }]}>EARLY ENTRY (MINS)</Text>
               <TextInput
-                style={[styles.numInput, { color: textColor, borderColor }]}
+                style={[presentation.field, styles.numInput, { color: textColor, borderColor }]}
                 keyboardType="numeric"
+                accessibilityLabel="Early entry (minutes)"
                 value={earlyMinutes}
                 onChangeText={setEarlyMinutes}
               />
@@ -148,8 +150,9 @@ export default function AdminVisitorSettingsScreen() {
             <View style={styles.inputCol}>
               <Text style={[styles.label, { color: subColor }]}>LATE ENTRY (MINS)</Text>
               <TextInput
-                style={[styles.numInput, { color: textColor, borderColor }]}
+                style={[presentation.field, styles.numInput, { color: textColor, borderColor }]}
                 keyboardType="numeric"
+                accessibilityLabel="Late entry (minutes)"
                 value={lateMinutes}
                 onChangeText={setLateMinutes}
               />
@@ -160,8 +163,9 @@ export default function AdminVisitorSettingsScreen() {
             <View style={styles.inputCol}>
               <Text style={[styles.label, { color: subColor }]}>DEFAULT DURATION (MINS)</Text>
               <TextInput
-                style={[styles.numInput, { color: textColor, borderColor }]}
+                style={[presentation.field, styles.numInput, { color: textColor, borderColor }]}
                 keyboardType="numeric"
+                accessibilityLabel="Default duration (minutes)"
                 value={durationMinutes}
                 onChangeText={setDurationMinutes}
               />
@@ -169,8 +173,9 @@ export default function AdminVisitorSettingsScreen() {
             <View style={styles.inputCol}>
               <Text style={[styles.label, { color: subColor }]}>OVERSTAY GRACE (MINS)</Text>
               <TextInput
-                style={[styles.numInput, { color: textColor, borderColor }]}
+                style={[presentation.field, styles.numInput, { color: textColor, borderColor }]}
                 keyboardType="numeric"
+                accessibilityLabel="Overstay grace period (minutes)"
                 value={graceMinutes}
                 onChangeText={setGraceMinutes}
               />
@@ -180,9 +185,10 @@ export default function AdminVisitorSettingsScreen() {
           <View style={{ marginTop: 10 }}>
             <Text style={[styles.label, { color: subColor }]}>MAX ACTIVE VISITORS ON SITE</Text>
             <TextInput
-              style={[styles.numInput, { color: textColor, borderColor }]}
+              style={[presentation.field, styles.numInput, { color: textColor, borderColor }]}
               keyboardType="numeric"
-              value={maxActiveVisitors}
+              accessibilityLabel="Maximum active visitors"
+                value={maxActiveVisitors}
               onChangeText={setMaxActiveVisitors}
             />
           </View>
@@ -199,10 +205,11 @@ export default function AdminVisitorSettingsScreen() {
                 Pre-visits must be signed off by teacher/host
               </Text>
             </View>
-            <Switch
+            <SettingsToggle
+              accessibilityLabel="Host Approval Required"
               value={requireHostApproval}
               onValueChange={setRequireHostApproval}
-              trackColor={{ true: '#10B981' }}
+              trackColor={{ false: borderColor, true: D.brand.primary }}
             />
           </View>
 
@@ -213,10 +220,11 @@ export default function AdminVisitorSettingsScreen() {
                 Gatekeepers can admit unscheduled spot visitors
               </Text>
             </View>
-            <Switch
+            <SettingsToggle
+              accessibilityLabel="Allow Walk-in Registration"
               value={allowWalkins}
               onValueChange={setAllowWalkins}
-              trackColor={{ true: '#10B981' }}
+              trackColor={{ false: borderColor, true: D.brand.primary }}
             />
           </View>
 
@@ -227,10 +235,11 @@ export default function AdminVisitorSettingsScreen() {
                 Camera snapshot mandatory before entry clearance
               </Text>
             </View>
-            <Switch
+            <SettingsToggle
+              accessibilityLabel="Require Visitor Photo Capture"
               value={requirePhoto}
               onValueChange={setRequirePhoto}
-              trackColor={{ true: '#10B981' }}
+              trackColor={{ false: borderColor, true: D.brand.primary }}
             />
           </View>
 
@@ -241,10 +250,11 @@ export default function AdminVisitorSettingsScreen() {
                 Instantly issue QR pass during standard visiting hours
               </Text>
             </View>
-            <Switch
+            <SettingsToggle
+              accessibilityLabel="Auto-Approve Enrolled Parents"
               value={autoApproveParents}
               onValueChange={setAutoApproveParents}
-              trackColor={{ true: '#10B981' }}
+              trackColor={{ false: borderColor, true: D.brand.primary }}
             />
           </View>
 
@@ -255,22 +265,23 @@ export default function AdminVisitorSettingsScreen() {
                 Send instant notification to host when visitor crosses gate
               </Text>
             </View>
-            <Switch
+            <SettingsToggle
+              accessibilityLabel="Auto-Notify Host upon Check-In"
               value={notifyHostOnCheckin}
               onValueChange={setNotifyHostOnCheckin}
-              trackColor={{ true: '#10B981' }}
+              trackColor={{ false: borderColor, true: D.brand.primary }}
             />
           </View>
         </View>
 
         {/* Save Button */}
-        <TouchableOpacity
+        <SettingsAction
           style={styles.saveBtn}
           onPress={handleSaveSettings}
           disabled={saving}
         >
           <LinearGradient
-            colors={['#059669', '#10B981']}
+            colors={[D.brand.primary, D.brand.primary]}
             style={styles.saveGradient}
           >
             {saving ? (
@@ -282,7 +293,7 @@ export default function AdminVisitorSettingsScreen() {
               </>
             )}
           </LinearGradient>
-        </TouchableOpacity>
+        </SettingsAction>
       </TourScrollView></TourTarget>
     </SafeAreaView>
   );
@@ -297,29 +308,30 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  backBtn: { padding: 6 },
+  backBtn: { minHeight: 44, minWidth: 44, alignItems: 'center', justifyContent: 'center', borderRadius: D.radii.sm },
   titleCol: { flex: 1, marginLeft: 10 },
-  title: { fontSize: 18, fontWeight: '800' },
-  subTitle: { fontSize: 12 },
+  title: { ...D.typography.subheading, fontSize: 20 },
+  subTitle: { ...D.typography.caption },
   centerContainer: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  scrollContent: { padding: 16, paddingBottom: 40 },
+  scrollContent: { maxWidth: 960, paddingBottom: 64 },
   card: {
-    borderRadius: 16,
-    padding: 16,
-    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: D.radii.md,
+    padding: D.spacing.md,
+    borderWidth: 1,
+    ...D.shadow,
     marginBottom: 16,
   },
-  cardTitle: { fontSize: 15, fontWeight: '800', marginBottom: 14 },
+  cardTitle: { ...D.typography.title, marginBottom: D.spacing.md },
   inputGridRow: { flexDirection: 'row', gap: 12, marginBottom: 12 },
-  inputCol: { flex: 1 },
-  label: { fontSize: 10, fontWeight: '800', letterSpacing: 0.5, marginBottom: 4 },
+  inputCol: { flex: 1, minWidth: 0 },
+  label: { fontSize: 11, fontWeight: '600', lineHeight: 16, marginBottom: 6 },
   numInput: {
     height: 44,
     borderRadius: 10,
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 12,
     fontSize: 14,
-    fontWeight: '700',
+    fontWeight: '600',
   },
   switchRow: {
     flexDirection: 'row',
@@ -330,8 +342,8 @@ const styles = StyleSheet.create({
     borderBottomColor: 'rgba(150,150,150,0.15)',
   },
   switchTextCol: { flex: 1, paddingRight: 12 },
-  switchTitle: { fontSize: 14, fontWeight: '700' },
-  switchSub: { fontSize: 11, marginTop: 2 },
+  switchTitle: { fontSize: 14, fontWeight: '600' },
+  switchSub: { ...D.typography.caption, fontSize: 12, marginTop: D.spacing.xxs },
   saveBtn: { marginTop: 10, borderRadius: 14, overflow: 'hidden' },
   saveGradient: {
     flexDirection: 'row',
@@ -340,5 +352,5 @@ const styles = StyleSheet.create({
     paddingVertical: 15,
     gap: 8,
   },
-  saveBtnText: { color: '#FFFFFF', fontSize: 15, fontWeight: '900', letterSpacing: 0.5 },
+  saveBtnText: { color: '#FFFFFF', fontSize: 15, fontWeight: '600', letterSpacing: 0.5 },
 });

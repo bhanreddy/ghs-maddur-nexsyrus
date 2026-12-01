@@ -1,5 +1,9 @@
+import { useSettingsPageStyles, SettingsPageHeading } from '../../components/SettingsPage';
+import { SettingsAction, SettingsToggle } from '../../components/SettingsSection';
+import { SettingsDesign as D } from '../../theme/themes';
+import { useTheme } from '../../hooks/useTheme';
 import React, { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, ScrollView, Switch, TextInput, View } from 'react-native';
+import { ActivityIndicator, ScrollView, Text, TextInput, View } from 'react-native';
 import { Link } from 'expo-router';
 import AdminHeader from '../../components/AdminHeader';
 import ScreenLayout from '../../components/ScreenLayout';
@@ -10,7 +14,20 @@ import { ClassService, type AcademicYear } from '../../services/classService';
 import { StudentService } from '../../services/studentService';
 import type { Student } from '../../types/models';
 import type { AttendanceCalendarData, AttendancePolicy, CalendarCapabilities } from './types';
-import { Action, Body, Card, Heading, Summary, ui, useAttendanceUI } from './ui';
+import { Body, Heading, Summary, ui, useAttendanceUI } from './ui';
+
+function Card({ children }: { children: React.ReactNode }) {
+  const styles = useSettingsPageStyles();
+  return <View style={styles.formCard}>{children}</View>;
+}
+function Action({ children, onPress, disabled, selected, label }: { children: React.ReactNode; onPress: () => void; disabled?: boolean; selected?: boolean; label?: string }) {
+  const { isDark } = useTheme();
+  const styles = useSettingsPageStyles();
+  return <SettingsAction onPress={onPress} disabled={disabled} accessibilityLabel={label} accessibilityState={{ selected, disabled }}
+    style={[styles.primaryButton, !selected && { backgroundColor: isDark ? D.surfaces.cardElevatedDark : D.brand.primaryLight, borderWidth: 1, borderColor: isDark ? D.surfaces.borderDark : D.brand.primaryBorder }]}>
+    <Text style={[styles.primaryButtonText, !selected && { color: isDark ? D.brand.onDark : D.brand.primary }]}>{children}</Text>
+  </SettingsAction>;
+}
 
 interface PolicyResponse extends CalendarCapabilities { policies: AttendancePolicy[]; defaults: AttendancePolicy }
 export default function AttendanceCalendarAdmin() {
@@ -18,6 +35,7 @@ export default function AttendanceCalendarAdmin() {
   return <AttendanceCalendarAdminInner key={`${user?.schoolId}:${user?.userId}`} />;
 }
 function AttendanceCalendarAdminInner() {
+  const presentation = useSettingsPageStyles();
   const { p, c, language } = useAttendanceUI(); const { user } = useAuth();
   const te = language.startsWith('te'); const text = (en: string, telugu: string) => te ? telugu : en;
   const [loaded, setLoaded] = useState<PolicyResponse | null>(null); const [policy, setPolicy] = useState<AttendancePolicy | null>(null);
@@ -54,9 +72,9 @@ function AttendanceCalendarAdminInner() {
     }, 300);
     return () => clearTimeout(timer);
   }, [search, allowed, c.error]);
-  const fieldStyle = { borderWidth: 1, borderColor: p.border, borderRadius: 12, color: p.text, backgroundColor: p.surface, minHeight: 48, padding: 12 };
+  const fieldStyle = presentation.field;
   const field = (label: string, value: string, change: (v: string) => void, numeric = false) => <View style={ui.stack}><Body>{label}</Body><TextInput accessibilityLabel={label} value={value} onChangeText={change} keyboardType={numeric ? 'decimal-pad' : 'default'} style={fieldStyle} /></View>;
-  const toggle = (label: string, value: boolean, change: (v: boolean) => void) => <View style={ui.between}><View style={{ flex: 1 }}><Body>{label}</Body></View><Switch accessibilityLabel={label} value={value} onValueChange={change} /></View>;
+  const toggle = (label: string, value: boolean, change: (v: boolean) => void) => <View style={ui.between}><View style={{ flex: 1 }}><Body>{label}</Body></View><SettingsToggle trackColor={{ false: p.border, true: D.brand.primary }} accessibilityLabel={label} value={value} onValueChange={change} /></View>;
   const run = async (action: () => Promise<void>) => {
     if (operation.current) return; operation.current = true; setBusy(true); setMessage('');
     try { await action(); } catch (e) { if (live.current) setMessage(e instanceof Error ? e.message : c.error); }
@@ -64,8 +82,9 @@ function AttendanceCalendarAdminInner() {
   };
   if (!allowed) return <ScreenLayout><AdminHeader title={c.title} showBackButton /><Body>{text('Attendance management permission is required.', 'హాజరు నిర్వహణ అనుమతి అవసరం.')}</Body></ScreenLayout>;
   const year = years.find(y => y.id === yearId);
-  return <ScreenLayout style={{ backgroundColor: p.base }}><AdminHeader title={text('Attendance policies & reports', 'హాజరు విధానాలు & నివేదికలు')} showBackButton />
-    <ScrollView contentContainerStyle={{ width: '100%', maxWidth: 700, alignSelf: 'center', padding: 16, gap: 16, paddingBottom: 60 }}>
+  return <ScreenLayout style={presentation.container}><AdminHeader title={text('Attendance policies & reports', 'హాజరు విధానాలు & నివేదికలు')} showBackButton />
+    <ScrollView contentContainerStyle={[presentation.scroll, { maxWidth: 960 }]}>
+      <SettingsPageHeading title={text('Attendance policies & reports', 'హాజరు విధానాలు & నివేదికలు')} />
       {loading && <ActivityIndicator color={p.action} />}{!!message && <Card><Body live>{message}</Body>{!loaded && <Action onPress={load}>{c.retry}</Action>}</Card>}
       {policy && <Card><Heading>{text('School attendance policy', 'పాఠశాల హాజరు విధానం')}</Heading>
         {toggle(text('Enable enhanced parent calendar for this school', 'ఈ పాఠశాలలో మెరుగైన క్యాలెండర్‌ను ప్రారంభించండి'), enabled, setEnabled)}

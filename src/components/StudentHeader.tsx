@@ -19,6 +19,7 @@ import { useAuth } from '../hooks/useAuth';
 import { notificationInboxService } from '../services/notificationInboxService';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { SCHOOL_CONFIG, schoolColorWithAlpha } from '../constants/schoolConfig';
+import { getHomeRouteForRole } from '../utils/portalRoutes';
 
 /** Brand violet used to tint every clay puck's shadow across the app. */
 const CLAY_ACCENT = '#7C6BB8';
@@ -52,7 +53,7 @@ const StudentHeader: React.FC<StudentHeaderProps & { showBackButton?: boolean, t
     const [isTeluguLang, setIsTeluguLang] = useState(isTeluguCheck(i18n.language));
     const [menuVisible, setMenuVisible] = useState(false);
     const insets = useSafeAreaInsets();
-    const { user } = useAuth();
+    const { user, role } = useAuth();
     const { width } = useWindowDimensions();
     const isCompact = width < 420;
 
@@ -86,7 +87,7 @@ const StudentHeader: React.FC<StudentHeaderProps & { showBackButton?: boolean, t
         if (router.canGoBack()) {
             router.back();
         } else {
-            router.replace('/(tabs)/home');
+            router.replace(getHomeRouteForRole(role));
         }
     };
 

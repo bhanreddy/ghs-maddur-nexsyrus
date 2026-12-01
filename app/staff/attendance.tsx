@@ -32,7 +32,7 @@ import Animated, {
 import { LinearGradient } from 'expo-linear-gradient';
 import Svg, { Circle } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
-import { useRouter, useLocalSearchParams } from 'expo-router';
+import { useRouter, useLocalSearchParams, Redirect } from 'expo-router';
 import StaffTodayAttendanceCard from '../../src/components/StaffTodayAttendanceCard';
 import { useTheme } from '../../src/hooks/useTheme';
 import StaffHeader from '../../src/components/StaffHeader';
@@ -475,7 +475,13 @@ function AttendanceSkeleton({ isDark, cardBg, cardBorder }: { isDark: boolean; c
 }
 
 // ─── Main screen ────────────────────────────────────────────────────────────
-export default function StaffMyAttendanceScreen() {
+export default function StaffMyAttendanceRoute() {
+    const { isViewingAsAdmin } = useEffectiveStaffId();
+    if (!isViewingAsAdmin) return <Redirect href={'/my-attendance' as import('expo-router').Href} />;
+    return <StaffMyAttendanceScreen />;
+}
+
+function StaffMyAttendanceScreen() {
     const { isDark } = useTheme();
     const router = useRouter();
     const params = useLocalSearchParams<{ autoAction?: 'check_in' | 'check_out' }>();

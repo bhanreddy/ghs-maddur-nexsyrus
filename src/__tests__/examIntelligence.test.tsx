@@ -4,7 +4,7 @@ import { Text } from 'react-native';
 import { OverviewPanel, HeatmapPanel, RecordsPanel, PlansPanel, ReportsPanel, StudentPanel, PanelProps } from '../features/exam-intelligence/WorkspacePanels';
 import { StudentFinder } from '../features/exam-intelligence/StudentDirectory';
 import { StudentBenchmarkChart, SelectedStudentBenchmark, studentBenchmarkPoints } from '../features/exam-intelligence/StudentBenchmarkChart';
-import { SubjectPerformance, HistoryChart } from '../features/exam-intelligence/IntelligenceCharts';
+import { HistoryChart } from '../features/exam-intelligence/IntelligenceCharts';
 import { WorkspaceTabs } from '../features/exam-intelligence/WorkspaceChrome';
 import { WorkspaceLayoutContext, workspaceLayout } from '../features/exam-intelligence/ResponsiveLayout';
 import { analyticsCell } from '../features/exam-intelligence/palette';
@@ -114,7 +114,7 @@ const provenance = {
   },
   publication: 'published',
   cohort_definition: 'Dated enrollments',
-  achievement_definition: 'Published valid assessed',
+  achievement_definition: 'Valid assessed marks',
   participation_definition: 'Assessed / scheduled',
   quartiles: 'R7',
   standard_deviation: 'Population',
@@ -293,7 +293,7 @@ beforeEach(() => {
         percentage: 0,
         grade: 'Support',
         passed: false,
-        published: true
+        published: false
       }]
     }]
   });
@@ -304,15 +304,29 @@ beforeEach(() => {
 afterEach(() => {
   act(() => tree?.unmount());
 });
-it('renders backend values and evidence without inventing overall totals', async () => {
+it('shows assessed class results when the complete-results mean is unavailable', async () => {
   const p = props();
   await act(async () => {
     tree = create(<OverviewPanel {...p} />);
   });
   expect(visible()).toContain('Low sample; descriptive only');
-  expect(visible()).toMatch(/Mean percentage\s+—/);
+  expect(visible()).toMatch(/Complete-results mean\s+—/);
+  expect(visible()).toMatch(/Overall class percentage\s+50%/);
+  expect(visible()).toMatch(/Overall class average\s+50 \/ 100/);
+  const math = p.report.subjects[0];
   await act(async () => {
-    button('Support opportunities: 1. Learners below a published paper pass mark').props.onPress();
+    tree.update(<OverviewPanel {...p} report={{ ...p.report, subjects: [{ ...math, statistics: { ...stat, mean: 0 } }] }} />);
+  });
+  expect(visible()).toMatch(/Overall class percentage\s+0%/);
+  expect(visible()).toMatch(/Overall class average\s+0 \/ 100/);
+  await act(async () => {
+    tree.update(<OverviewPanel {...p} report={{ ...p.report, subjects: [{ ...math, statistics: { ...stat, n: 0, mean: null } }] }} />);
+  });
+  expect(visible()).toMatch(/Overall class percentage\s+—/);
+  expect(visible()).toMatch(/Overall class average\s+—/);
+  expect(visible()).toContain('No assessed marks available.');
+  await act(async () => {
+    button('Support opportunities: 1. Learners below a configured paper pass mark').props.onPress();
   });
   expect(p.onStudents).toHaveBeenCalledWith('support');
 });
@@ -331,7 +345,7 @@ it('heatmap cell drills down with the exact class/subject and accessible value',
   });
   expect(visible()).toContain('0%');
 });
-it('class records preserve a legitimate zero and open Student 360', async () => {
+it('unpublished class records preserve a legitimate zero and open Student 360', async () => {
   const p = props();
   await act(async () => {
     tree = create(<RecordsPanel {...p} state="" setState={jest.fn()} />);
@@ -576,7 +590,7 @@ it('KPI drilldowns carry the result filter into the destination URL and records 
   await act(async () => {
     tree = create(<ExamIntelligenceScreen />);
   });
-  await act(async () => button('Support opportunities: 1. Learners below a published paper pass mark').props.onPress());
+  await act(async () => button('Support opportunities: 1. Learners below a configured paper pass mark').props.onPress());
   const destination = mockPush.mock.calls.at(-1)?.[0];
   expect(destination.params).toEqual(expect.objectContaining({
     workspace: 'Class analysis',
@@ -602,21 +616,124 @@ it('does not display an old snapshot under newly selected filters while a reques
  expect(visible()).not.toContain('Custom school exam');expect(visible()).toContain('Refreshing the evidence');
 });
 
-it('subject graphs preserve zero, distinguish unavailable values and retain evidence drilldowns', async () => {
+it('the unpublished exam home shows every scheduled subject, preserves zero and opens subject evidence', async () => {
   const p = props();
-  p.report = {...report, subjects: [
-    {...report.subjects[0], statistics: {...stat, mean: 0}},
-    {...report.subjects[0], key: 'missing', subject_id: 'missing', subject_name: 'Science', statistics: {...stat, n: 0, mean: null}}
+  const math = report.subjects[0];
+  p.filters = { exam_id: 'exam' };
+  p.report = {...report, exam: {...report.exam, results_published: false}, subjects: [
+    {...math, statistics: {...stat, n: 2, mean: 0}},
+    {...math, key: 'other-section:math', class_section_id: 'other-section', section_name: 'B', statistics: {...stat, n: 8, mean: 75}, pass: {numerator: 7, denominator: 8, percentage: 87.5}},
+    {...math, key: 'missing', subject_id: 'missing', subject_name: 'Science', statistics: {...stat, n: 0, mean: null}},
+    ...['Art', 'English', 'Music', 'Reading', 'Telugu', 'Writing'].map((name, index) => ({
+      ...math, key: name, subject_id: name, subject_name: name, statistics: {...stat, n: 1, mean: index * 20}
+    }))
   ]};
-  await act(async () => { tree = create(<SubjectPerformance {...p} />); });
-  const description = tree.root.findAll((node: any) => typeof node.props.accessibilityLabel === 'string' && node.props.accessibilityLabel.startsWith('Mean score by subject'))[0].props.accessibilityLabel;
-  expect(description).toContain('Mathematics: 0%');
-  expect(description).toContain('Science: —');
-  await act(async () => button('Select 5-A Mathematics chart').props.onPress());
+  await act(async () => { tree = create(<OverviewPanel {...p} />); });
+  expect(visible().indexOf('Subject performance')).toBeLessThan(visible().indexOf('Learners in focus'));
+  expect(visible()).toMatch(/Overall exam percentage\s+56\.3%/);
+  expect(visible()).toMatch(/Overall exam average\s+51\.4 \/ 100/);
+  expect(visible()).toMatch(/8\s+subjects/);
+  expect(button('Mathematics, 2 sections. Mean score 60%. 10 assessed')).toBeDefined();
+  expect(button('Science, 5-A. Mean score unavailable. 0 assessed')).toBeDefined();
+  expect(button('Art, 5-A. Mean score 0%. 1 assessed')).toBeDefined();
+  await act(async () => button('Writing, 5-A. Mean score 100%. 1 assessed').props.onPress());
   await act(async () => button('Open subject evidence').props.onPress());
-  expect(p.onStudents).toHaveBeenCalledWith('', {class_section_id: 'section', subject_id: 'math'});
+  expect(p.onStudents).toHaveBeenCalledWith('', {class_section_id: 'section', subject_id: 'Writing'});
+  await act(async () => button('Mathematics, 2 sections. Mean score 60%. 10 assessed').props.onPress());
+  await act(async () => button('Open subject evidence').props.onPress());
+  expect(p.onStudents).toHaveBeenLastCalledWith('', {class_section_id: undefined, subject_id: 'math'});
   await act(async () => button('Pass rate').props.onPress());
-  expect(tree.root.findAll((node: any) => typeof node.props.accessibilityLabel === 'string' && node.props.accessibilityLabel.startsWith('Pass rate by subject')).length).toBeGreaterThan(0);
+  expect(button('Mathematics, 2 sections. Pass rate 80%. 8 of 10 entries')).toBeDefined();
+  await act(async () => button('Marks entry').props.onPress());
+  expect(button('Mathematics, 2 sections. Marks entry 66.7%. 4 of 6 entries')).toBeDefined();
+});
+it('keeps the class percentage and average across all subjects under a subject filter', async () => {
+  const p = props();
+  const math = p.report.subjects[0];
+  const science = {
+    ...math, key: 'section:science', subject_id: 'science', subject_name: 'Science', max_marks: 50,
+    statistics: { ...stat, n: 1, mean: 100 }
+  };
+  jest.mocked(api.summary).mockResolvedValueOnce({ ...p.report, subjects: [math, science] });
+  p.filters = { ...p.filters, subject_id: 'math', baseline_exam_id: 'earlier' };
+  await act(async () => { tree = create(<OverviewPanel {...p} />); });
+  const [request] = jest.mocked(api.summary).mock.lastCall!;
+  expect(request).toMatchObject({ exam_id: 'exam', class_section_id: 'section' });
+  expect(request.subject_id).toBeUndefined();
+  expect(request.baseline_exam_id).toBeUndefined();
+  expect(visible()).toMatch(/Overall class percentage\s+60%/);
+  expect(visible()).toMatch(/Overall class average\s+75 \/ 100/);
+  expect(visible().indexOf('Overall class average')).toBeLessThan(visible().indexOf('Mathematics'));
+  expect(button('Science, 5-A. Mean score 100%. 1 assessed')).toBeUndefined();
+});
+it('shows the selected subject’s remaining students below the chart and keeps the evidence filter', async () => {
+  const p = props();
+  const page = await api.students(p.filters, { page: 1, limit: 10 });
+  const learner = page.students[0];
+  const failed = {
+    ...learner,
+    subjects: learner.subjects.map(subject => ({ ...subject, matches_filter: true }))
+  };
+  const absent = {
+    ...learner,
+    student_id: 'absent-id',
+    display_name: 'Tara',
+    subjects: learner.subjects.map(subject => ({ ...subject, state: 'medical_absence', score: null, matches_filter: true }))
+  };
+  const missing = {
+    ...learner,
+    student_id: 'missing-id',
+    display_name: 'Riya',
+    subjects: learner.subjects.map(subject => ({ ...subject, state: 'unsubmitted', score: null, matches_filter: true }))
+  };
+  jest.mocked(api.students).mockImplementation(async (filters, options) => {
+    const results = options.state === 'support' ? [failed]
+      : options.state === 'nonparticipating' && filters.subject_id === 'math' ? [absent, missing]
+      : options.state === 'incomplete_entry' ? [missing] : [];
+    return { ...page, students: results, total: results.length };
+  });
+  const math = p.report.subjects[0];
+  p.report = { ...p.report, subjects: [
+    math,
+    { ...math, key: 'section:science', subject_id: 'science', subject_name: 'Science', participation: { numerator: 3, denominator: 3, percentage: 100 } }
+  ] };
+  p.filters = { ...p.filters, baseline_exam_id: 'earlier' };
+  await act(async () => { tree = create(<OverviewPanel {...p} />); });
+  expect(visible()).toMatch(/Overall class percentage\s+50%/);
+  expect(visible()).not.toContain('Students below the pass mark');
+
+  await act(async () => button('Pass rate').props.onPress());
+  expect(visible()).toMatch(/Overall class percentage\s+50%/);
+  expect(visible()).toMatch(/Overall class average\s+50 \/ 100/);
+  expect(visible()).toContain('Students below the pass mark');
+  expect(visible()).toContain('Asha');
+  expect(visible()).toContain('0 / 100');
+  expect(api.students).toHaveBeenLastCalledWith(
+    expect.objectContaining({ exam_id: 'exam', class_section_id: 'section', subject_id: 'math', baseline_exam_id: undefined }),
+    expect.objectContaining({ page: 1, state: 'support' })
+  );
+  await act(async () => button('Open student Asha, admission 001, 0 / 100').props.onPress());
+  expect(p.onStudent).toHaveBeenCalledWith(learner.student_id, 'math');
+  await act(async () => button('Open subject evidence').props.onPress());
+  expect(p.onStudents).toHaveBeenCalledWith('support', { class_section_id: 'section', subject_id: 'math' });
+
+  await act(async () => button('Participation').props.onPress());
+  expect(visible()).toContain('Students without an assessed result');
+  expect(visible()).toContain('Tara');
+  expect(visible()).toContain('Medical absence');
+  expect(visible()).toContain('Riya');
+  expect(visible()).not.toContain('Asha');
+  expect(api.students).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ state: 'nonparticipating' }));
+
+  await act(async () => button('Science, 5-A. Participation 100%. 3 of 3 entries').props.onPress());
+  expect(visible()).toContain('All eligible students have an assessed result.');
+  expect(visible()).not.toContain('Tara');
+  expect(api.students).toHaveBeenLastCalledWith(expect.objectContaining({ subject_id: 'science' }), expect.objectContaining({ page: 1 }));
+
+  await act(async () => button('Marks entry').props.onPress());
+  expect(visible()).toContain('Students with incomplete marks entry');
+  expect(visible()).toContain('Riya');
+  expect(visible()).toContain('Marks missing');
 });
 it('history graphs describe gaps as unavailable rather than zero scores', async () => {
   await act(async () => { tree = create(<HistoryChart points={[{label:'First',value:0},{label:'Pending',value:null},{label:'Latest',value:80}]} />); });
@@ -774,6 +891,6 @@ it('subject focus displays unavailable student marks as gaps while keeping real 
   await act(async()=>{tree=create(<StudentBenchmarkChart profile={profile} />);});
   await act(async()=>button('Inspect Science benchmark').props.onPress());
   expect(visible()).toContain('pending');
-  expect(visible()).toContain('Missing or unpublished marks are not plotted as zero.');
+  expect(visible()).toContain('Missing marks appear as gaps.');
   expect(tree.root.findAll((node:any)=>typeof node.props.accessibilityLabel==='string'&&node.props.accessibilityLabel.includes('Science: student —, class average 50, minimum 0, maximum 100')).length).toBeGreaterThan(0);
 });

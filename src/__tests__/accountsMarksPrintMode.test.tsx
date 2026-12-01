@@ -68,6 +68,7 @@ it('uses dropdown filters for print and Excel and clears dependent filters when 
       { id: 'fa1', name: 'FA-1', exam_type: 'fa_results', academic_year_id: 'year', academic_year: '2026–27', class_ids: ['class-1', 'class-10', 'class-2'] },
       { id: 'fa2', name: 'FA-2', exam_type: 'fa_results', academic_year_id: 'year', academic_year: '2026–27', class_ids: ['class-10'] },
       { id: 'weekend', name: 'W-4', exam_type: 'weekend', academic_year_id: 'year', academic_year: '2026–27', class_ids: ['class-1'] },
+      { id: 'special', name: 'Scholarship Test', exam_type: 'special', academic_year_id: 'year', academic_year: '2026–27', class_ids: ['class-2'] },
     ],
     class_sections: ['1', '10', '2'].map(name => ({ id: `cs-${name}`, academic_year_id: 'year', class_id: `class-${name}`, class_name: name, section_id: name === '10' ? 'section-b' : 'section-a', section_name: name === '10' ? 'B' : 'A' })),
     ranking_method: 'competition',
@@ -98,4 +99,11 @@ it('uses dropdown filters for print and Excel and clears dependent filters when 
   expect(button('Preview & print marks list')).toBeUndefined();
   expect(tree.root.findAllByType(TouchableOpacity).some((node: any) => node.props.accessibilityLabel?.startsWith('Printed marks: '))).toBe(false);
   expect(button('Download all classes & sections')).toBeDefined();
+  await selectOption('Exam', 'Scholarship Test · 2026–27');
+  expect(textOf(tree.root)).toContain('CGPA averages the subject GPAs once results are complete.');
+  await act(async () => { button('Download all classes & sections').props.onPress(); });
+  expect(AccountsMarksService.exportSchoolMarks).toHaveBeenLastCalledWith(
+    expect.objectContaining({ id: 'special', exam_type: 'special' }),
+    { classId: undefined, sectionId: undefined, resultStatus: 'all' },
+  );
 });

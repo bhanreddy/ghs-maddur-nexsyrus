@@ -1,0 +1,5 @@
+android/vendor/
+android/build/
+ios/vendor/
+android/vendor.previous/
+android/.fluency-vendor-*/

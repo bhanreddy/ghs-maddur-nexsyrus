@@ -1,3 +1,4 @@
+import { useFeatures } from '../../src/hooks/useFeatures';
 import { AppTourQuickAction, TourTarget, TourScrollView } from '@/src/features/app-tour';
 import React, { useState, useEffect, useCallback } from 'react';
 import {
@@ -319,7 +320,8 @@ export default function StaffDashboard() {
     return () => sub.remove();
   }, [isViewingAsAdmin]));
 
-  const menuItems = STAFF_QUICK_ACTIONS;
+  const { isRouteEnabled } = useFeatures();
+  const menuItems = STAFF_QUICK_ACTIONS.filter(item => isRouteEnabled(item.route));
 
   const navigateToStaffRoute = useCallback((route: string, context?: Record<string, string>) => {
     // Route name = last path segment (e.g. '/staff/manage-students' -> 'manage-students'),
@@ -411,14 +413,14 @@ export default function StaffDashboard() {
             />
           </View>
           <SectionLabel label="TODAY’S WORK" />
-          <AttendanceHero
+          {isRouteEnabled('/staff/manage-students') && <AttendanceHero
             data={data}
             onPress={handleManageStudentsPress}
             loading={metricsLoading}
             error={metricsError}
             refreshing={metricsRefreshing}
             onRetry={() => void refetch()}
-          />
+          />}
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, marginTop: 16, marginBottom: 12 }}>
             <SectionLabel label="EVERYDAY TOOLS" />
             <Pressable accessibilityRole="button" accessibilityLabel="Open all staff tools" onPress={() => setToolsOpen(true)} style={{ minHeight: 48, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
@@ -426,7 +428,7 @@ export default function StaffDashboard() {
               <Text style={{ color: theme.colors.textStrong, fontSize: 14, fontWeight: '600' }}>All tools</Text>
             </Pressable>
           </View>
-          {(['Teaching', 'Communication', 'My employment'] as const).map(group => (
+          {(['Teaching', 'Communication', 'My employment'] as const).filter(group => menuItems.some(item => item.group === group)).map(group => (
             <View key={group} style={{ gap: theme.spacing.sm, marginBottom: theme.spacing.lg }}>
               <Text style={{ color: theme.colors.textSecondary, fontSize: theme.typography.fontSizeMD, fontWeight: '600' }}>{group}</Text>
               <View style={styles.menuGrid}>
@@ -442,13 +444,13 @@ export default function StaffDashboard() {
           <Text style={{ color: theme.colors.textSecondary, fontSize: 13, lineHeight: 20, marginTop: 12, marginBottom: 24 }}>
             Find assessments, admissions, school operations and employment tools in the menu.
           </Text>
-          {!isViewingAsAdmin && <StaffAttendanceQuickCard isDark={isDark} />}
-          <AcademicTodayCard
+          {!isViewingAsAdmin && isRouteEnabled('/staff/attendance') && <StaffAttendanceQuickCard isDark={isDark} />}
+          {isRouteEnabled('/staff/academics') && <AcademicTodayCard
             isDark={isDark}
-            onPress={() => navigateToStaffRoute('/staff/academic-today')}
-          />
-          <UpcomingEventsWidget role="staff" />
-          <DailySparkWidget />
+            onPress={() => navigateToStaffRoute('/staff/academics')}
+          />}
+          {isRouteEnabled('/staff/events') && <UpcomingEventsWidget role="staff" />}
+          {isRouteEnabled('/admin/content') && <DailySparkWidget />}
           <View style={{ height: 90 }} />
         </View>
       </TourScrollView></TourTarget>

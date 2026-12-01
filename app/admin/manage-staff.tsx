@@ -225,7 +225,7 @@ function StatsBar({ staffList, isDark }: { staffList: StaffMember[]; isDark: boo
 
 // ─── Main Screen ──────────────────────────────────────────────────────────────
 export default function ManageStaff() {
-  const { isDark } = useTheme();
+  const { isDark, theme } = useTheme();
   const { width: windowWidth } = useWindowDimensions();
   const [listWidth, setListWidth] = useState(windowWidth);
   const contentWidth = Math.min(listWidth, 1440);
@@ -393,6 +393,7 @@ export default function ManageStaff() {
       {/* Header — AdminHeader uses its own theme context internally */}
       <TourTarget id="screen.admin-manage-staff.overview"><AdminHeader title="Manage Staff" showBackButton /></TourTarget>
 
+      {user?.role.code === 'admin' && hasPermission('staff.create') && <TouchableOpacity accessibilityRole="button" accessibilityLabel="Complete existing account staff profiles" onPress={() => router.push('/admin/attendance-profiles' as any)} style={{ minHeight: 48, justifyContent: 'center', paddingHorizontal: 20 }}><Text style={{ color: theme.colors.primary }}>Complete existing account staff profiles</Text></TouchableOpacity>}
       {canManageStaff && (
         <Animated.View entering={FadeInDown.duration(350)} style={styles.addRow}>
           <TouchableOpacity

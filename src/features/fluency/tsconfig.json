@@ -1,0 +1,5 @@
+{
+  "extends": "../../../tsconfig.json",
+  "compilerOptions": { "noEmit": true, "types": ["jest", "node"] },
+  "include": ["core/**/*.ts", "platform/**/*.ts", "application/**/*.ts", "tests/**/*.ts", "FluencyScreen.tsx"]
+}

@@ -1,34 +1,21 @@
 import { TourTarget } from '@/src/features/app-tour';
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  View,
-  Text,
-  StyleSheet,
-  TouchableOpacity,
-  RefreshControl,
-  Modal,
-  Pressable,
-  Platform,
-  Image,
-  TextInput,
-  useWindowDimensions,
+  View, Text, StyleSheet, TouchableOpacity, RefreshControl, Modal,
+  Pressable, ScrollView, FlatList, Image, TextInput, useWindowDimensions,
 } from 'react-native';
-import { alertCompat } from '../../src/utils/crossPlatformAlert';
 import { Ionicons } from '@expo/vector-icons';
-import { LinearGradient } from 'expo-linear-gradient';
 import * as Crypto from 'expo-crypto';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
+import { alertCompat } from '../../src/utils/crossPlatformAlert';
 import { useTheme } from '../../src/hooks/useTheme';
-import AdminHeader from '../../src/components/AdminHeader';
-import LogoLoader from '../../src/components/LogoLoader';
-import Animated, {
-  FadeIn,
-  useSharedValue,
-  useAnimatedScrollHandler,
-} from 'react-native-reanimated';
-import { api, APIError } from '../../src/services/apiClient';
 import { useAuth } from '../../src/hooks/useAuth';
+import { darkTheme, lightTheme, Radii, Spacing, Typography } from '../../src/theme/themes';
+import { ADMIN_THEME } from '../../src/constants/adminTheme';
+import AdminHeader from '../../src/components/AdminHeader';
+import PremiumButton from '../../src/components/PremiumButton';
+import { api, APIError } from '../../src/services/apiClient';
 import type { ValidatedUser } from '../../src/types/auth';
 import AppDatePicker, { toYMD } from '../../src/components/AppDatePicker';
 import StaffAttendanceCorrectionModal from '../../src/components/admin/StaffAttendanceCorrectionModal';
@@ -36,176 +23,43 @@ import StaffDeviceManagementModal from '../../src/components/admin/StaffDeviceMa
 import CampusGeofenceModal from '../../src/components/admin/CampusGeofenceModal';
 import StaffAttendanceExceptionsModal from '../../src/components/admin/StaffAttendanceExceptionsModal';
 
-// ─── Claymorphism shadow helpers ──────────────────────────────────────────────
-function clay(isDark: boolean, raised: 'sm' | 'md' | 'lg' = 'md') {
-  const spread = raised === 'lg' ? 22 : raised === 'sm' ? 10 : 16;
-  const dy = raised === 'lg' ? 12 : raised === 'sm' ? 5 : 8;
-  if (Platform.OS === 'web') {
-    const drop = isDark ? 'rgba(0,0,0,0.50)' : 'rgba(148,163,184,0.40)';
-    const light = isDark ? 'rgba(255,255,255,0.05)' : 'rgba(255,255,255,0.95)';
-    const innerHi = isDark ? 'rgba(255,255,255,0.06)' : 'rgba(255,255,255,0.70)';
-    const innerLo = isDark ? 'rgba(0,0,0,0.30)' : 'rgba(148,163,184,0.20)';
-    return {
-      boxShadow:
-        `${dy}px ${dy}px ${spread}px ${drop}, ` +
-        `-${dy}px -${dy}px ${spread}px ${light}, ` +
-        `inset 1.5px 1.5px 2px ${innerHi}, ` +
-        `inset -1.5px -1.5px 2px ${innerLo}`,
-    } as any;
-  }
-  return {
-    shadowColor: isDark ? '#000000' : '#94A3B8',
-    shadowOffset: { width: 0, height: dy },
-    shadowOpacity: isDark ? 0.45 : 0.28,
-    shadowRadius: spread,
-    elevation: raised === 'lg' ? 10 : raised === 'sm' ? 4 : 7,
-  } as any;
-}
-
-function clayGlow(color: string, raised: 'sm' | 'md' = 'md') {
-  const dy = raised === 'sm' ? 4 : 7;
-  const spread = raised === 'sm' ? 10 : 16;
-  if (Platform.OS === 'web') {
-    return {
-      boxShadow:
-        `${dy}px ${dy}px ${spread}px ${color}55, ` +
-        `inset 1.5px 1.5px 2px rgba(255,255,255,0.35), ` +
-        `inset -1.5px -1.5px 2px rgba(0,0,0,0.15)`,
-    } as any;
-  }
-  return {
-    shadowColor: color,
-    shadowOffset: { width: 0, height: dy },
-    shadowOpacity: 0.4,
-    shadowRadius: spread,
-    elevation: raised === 'sm' ? 5 : 8,
-  } as any;
-}
-
-const STATUS_META: Record<string, {
-  label: string;
-  short: string;
-  darkColors: [string, string];
-  lightColors: [string, string];
-  dot: string;
-  darkText: string;
-  lightText: string;
-  darkBg: string;
-  lightBg: string;
-  icon: string;
-}> = {
-  present: {
-    label: 'Present',
-    short: 'P',
-    darkColors: ['#00C48C', '#009E72'],
-    lightColors: ['#00C48C', '#009E72'],
-    dot: '#00C48C',
-    darkText: '#00C48C',
-    lightText: '#007A58',
-    darkBg: 'rgba(0,196,140,0.15)',
-    lightBg: 'rgba(0,122,88,0.10)',
-    icon: 'checkmark-circle',
-  },
-  absent: {
-    label: 'Absent',
-    short: 'A',
-    darkColors: ['#FF4D6A', '#C0203B'],
-    lightColors: ['#FF4D6A', '#C0203B'],
-    dot: '#FF4D6A',
-    darkText: '#FF4D6A',
-    lightText: '#B0102E',
-    darkBg: 'rgba(255,77,106,0.15)',
-    lightBg: 'rgba(176,16,46,0.10)',
-    icon: 'close-circle',
-  },
-  half_day: {
-    label: 'Half-Day',
-    short: 'H',
-    darkColors: ['#FFB800', '#E67E00'],
-    lightColors: ['#FFB800', '#E67E00'],
-    dot: '#FFB800',
-    darkText: '#FFB800',
-    lightText: '#A05500',
-    darkBg: 'rgba(255,184,0,0.15)',
-    lightBg: 'rgba(160,85,0,0.10)',
-    icon: 'time',
-  },
-};
-
+const ACCENT = ADMIN_THEME.colors.primary;
+const STATUS_META = {
+  present: { label: 'Present', icon: 'checkmark-circle', lightText: '#047857', darkText: '#6EE7B7', lightBg: '#ECFDF5', darkBg: '#12372F' },
+  absent: { label: 'Absent', icon: 'close-circle', lightText: '#BE123C', darkText: '#FDA4AF', lightBg: '#FFF1F2', darkBg: '#3B202D' },
+  half_day: { label: 'Half-Day', icon: 'time', lightText: '#92400E', darkText: '#FCD34D', lightBg: '#FFFBEB', darkBg: '#392F1D' },
+} as const;
 const STATUS_KEYS = ['present', 'absent', 'half_day'] as const;
-
-const STATUS_CYCLE: Record<string, string> = {
-  absent: 'present',
-  present: 'half_day',
-  half_day: 'absent',
+const staffKey = (item: any) => String(item.staff_id);
+const SOURCE_LABELS: Record<string, string> = {
+  admin_manual: 'Manual entry', admin_correction: 'Admin correction', mobile_v2: 'Verified on mobile',
 };
 
 function sameId(a: unknown, b: unknown) {
-  if (a == null || b == null) return false;
-  return String(a).toLowerCase() === String(b).toLowerCase();
+  return a != null && b != null && String(a).toLowerCase() === String(b).toLowerCase();
 }
-
 function isOwnStaffRecord(staff: { staff_id?: string; person_id?: string } | null | undefined, user: ValidatedUser | null) {
   if (!staff || !user) return false;
-  const staffId = user.staffId || user.staff_id;
-  const personId = user.personId || user.person_id;
-  return sameId(staff.staff_id, staffId) || sameId(staff.person_id, personId);
+  return sameId(staff.staff_id, user.staffId || user.staff_id) || sameId(staff.person_id, user.personId || user.person_id);
 }
 
-// ─── Compact status segment (explicit tap targets) ────────────────────────────
-function StatusSegment({
-  status, isDark, onSelect, stretch,
-}: {
-  status: string; isDark: boolean; onSelect: (s: string) => void; stretch?: boolean;
+function StatusSegment({ status, isDark, onSelect, disabled = false }: {
+  status: string; isDark: boolean; onSelect: (s: string) => void; disabled?: boolean;
 }) {
-  const trackBg = isDark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.05)';
-  const trackBorder = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)';
-
+  const colors = (isDark ? darkTheme : lightTheme).colors;
   return (
-    <View style={[
-      styles.segmentTrack,
-      { backgroundColor: trackBg, borderColor: trackBorder },
-      stretch && styles.segmentTrackStretch,
-    ]}>
+    <View style={[styles.segmentTrack, { backgroundColor: colors.background, borderColor: colors.border }]}>
       {STATUS_KEYS.map((key) => {
         const meta = STATUS_META[key];
         const active = status === key;
-        const textClr = isDark ? meta.darkText : meta.lightText;
+        const color = active ? (isDark ? meta.darkText : meta.lightText) : colors.textSecondary;
         return (
-          <TouchableOpacity
-            key={key}
-            accessibilityRole="button"
-            accessibilityLabel={`Mark ${meta.label}`}
-            accessibilityState={{ selected: active }}
-            activeOpacity={0.75}
-            onPress={(e) => {
-              // Keep segment taps from also cycling the whole card (esp. on web).
-              e?.stopPropagation?.();
-              onSelect(key);
-            }}
-            hitSlop={{ top: 6, bottom: 6, left: 2, right: 2 }}
-            style={[
-              styles.segmentBtn,
-              stretch && styles.segmentBtnStretch,
-              active && {
-                backgroundColor: isDark ? meta.darkBg : meta.lightBg,
-                borderColor: `${meta.dot}55`,
-              },
-            ]}
-          >
-            <Ionicons
-              name={meta.icon as any}
-              size={13}
-              color={active ? textClr : (isDark ? 'rgba(255,255,255,0.35)' : 'rgba(0,0,0,0.32)')}
-            />
-            <Text
-              style={[
-                styles.segmentLabel,
-                { color: active ? textClr : (isDark ? 'rgba(255,255,255,0.38)' : 'rgba(0,0,0,0.38)') },
-              ]}
-            >
-              {stretch ? meta.label : meta.short}
-            </Text>
+          <TouchableOpacity key={key} accessibilityRole="button" accessibilityLabel={`Mark ${meta.label}`}
+            accessibilityState={{ selected: active, disabled }} disabled={disabled} activeOpacity={0.65}
+            onPress={() => onSelect(key)}
+            style={[styles.segmentBtn, active && { backgroundColor: isDark ? meta.darkBg : meta.lightBg, borderColor: color }]}>
+            <Ionicons name={meta.icon} size={15} color={color} />
+            <Text style={[styles.segmentLabel, { color }]}>{meta.label}</Text>
           </TouchableOpacity>
         );
       })}
@@ -213,249 +67,107 @@ function StatusSegment({
   );
 }
 
-// ─── Mini stat pill (tappable filter) ─────────────────────────────────────────
-function MiniStat({
-  value, label, color, icon, isDark, active, onPress,
-}: {
-  value: number; label: string; color: string; icon: string;
-  isDark: boolean; active: boolean; onPress: () => void;
+const StaffCard = memo(function StaffCard({ staff, isDark, compact, onSelectStatus, onOpenCorrection, isSelf = false, disabled = false }: {
+  staff: any; isDark: boolean; compact: boolean; isSelf?: boolean; disabled?: boolean;
+  onSelectStatus: (staffId: string, status: string) => void; onOpenCorrection: (staff: any) => void;
 }) {
-  return (
-    <TouchableOpacity
-      activeOpacity={0.8}
-      onPress={onPress}
-      accessibilityRole="button"
-      accessibilityLabel={`Filter ${label}`}
-      accessibilityState={{ selected: active }}
-      style={[
-        styles.miniStat,
-        {
-          backgroundColor: active ? `${color}20` : (isDark ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.04)'),
-          borderColor: active ? `${color}66` : (isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)'),
-        },
-      ]}
-    >
-      <Ionicons name={icon as any} size={12} color={color} />
-      <Text style={[styles.miniStatValue, { color }]}>{value}</Text>
-      <Text style={[styles.miniStatLabel, { color: isDark ? 'rgba(255,255,255,0.45)' : 'rgba(0,0,0,0.45)' }]}>
-        {label}
-      </Text>
-    </TouchableOpacity>
-  );
-}
-
-// ─── Staff Card ───────────────────────────────────────────────────────────────
-function StaffCard({
-  staff, index, isDark, cardBg, cardBorder, onSelectStatus, compact, onOpenCorrection, isSelf,
-}: {
-  staff: any; index: number; isDark: boolean;
-  cardBg: string; cardBorder: string; onSelectStatus: (status: string) => void;
-  compact: boolean; onOpenCorrection?: (staff: any) => void; isSelf?: boolean;
-}) {
+  const colors = (isDark ? darkTheme : lightTheme).colors;
   const status = staff.status || 'absent';
-  const meta = STATUS_META[status] ?? STATUS_META.absent;
-  const nextStatus = STATUS_CYCLE[status] ?? 'present';
-  const nextLabel = STATUS_META[nextStatus]?.label ?? 'Present';
-
-  const initials = (staff.staff_name || '?')
-    .split(' ')
-    .map((w: string) => w[0])
-    .slice(0, 2)
-    .join('')
-    .toUpperCase();
-
-  const cycleStatus = () => {
-    onSelectStatus(STATUS_CYCLE[status] ?? 'present');
-  };
-
-  const shellProps = {
-    activeOpacity: 0.82,
-    onPress: cycleStatus,
-    accessibilityRole: 'button' as const,
-    accessibilityLabel: `${staff.staff_name || 'Staff'}${isSelf ? ' (you)' : ''}, ${meta.label}. Tap to mark ${nextLabel}`,
-  };
-
-  return (
-    <Animated.View
-      entering={FadeIn.delay(Math.min(index, 8) * 28).duration(220)}
-    >
-      <TouchableOpacity
-        {...shellProps}
-        style={[
-          styles.card,
-          {
-            backgroundColor: cardBg,
-            borderColor: cardBorder,
-            borderLeftWidth: 3,
-            borderLeftColor: isSelf ? '#7C6FFF' : meta.dot,
-          },
-          clay(isDark, 'sm'),
-        ]}
-      >
-        <View style={[styles.cardRow, compact && styles.cardRowStacked]}>
-          <View style={styles.cardIdentity}>
-            <LinearGradient
-              colors={isDark ? meta.darkColors : meta.lightColors}
-              style={[styles.avatar, clayGlow(meta.dot, 'sm')]}
-              start={{ x: 0, y: 0 }}
-              end={{ x: 1, y: 1 }}
-            >
-              {staff.photo_url ? (
-                <Image source={{ uri: staff.photo_url }} style={styles.avatarImg} resizeMode="cover" />
-              ) : (
-                <Text style={styles.avatarText}>{initials}</Text>
-              )}
-            </LinearGradient>
-
-            <View style={styles.cardInfo}>
-              <View style={styles.nameRow}>
-                <Text
-                  style={[styles.staffName, { color: isDark ? '#FFFFFF' : '#111827', flexShrink: 1, marginBottom: 0 }]}
-                  numberOfLines={1}
-                >
-                  {staff.staff_name || 'Unknown'}
-                </Text>
-                {isSelf ? (
-                  <View style={[styles.youBadge, { backgroundColor: isDark ? 'rgba(124,111,255,0.18)' : 'rgba(124,111,255,0.12)' }]}>
-                    <Text style={styles.youBadgeText}>You</Text>
-                  </View>
-                ) : null}
-              </View>
-              <Text
-                style={[styles.staffRole, { color: isDark ? 'rgba(255,255,255,0.42)' : 'rgba(0,0,0,0.44)' }]}
-                numberOfLines={1}
-              >
-                {staff.designation || 'Staff'}
-                {staff.verification_source ? (' • ' + (staff.verification_source === 'mobile_v2' ? 'Mobile V2' : staff.verification_source)) : ''}
-              </Text>
-              {!!(staff.check_in_time || staff.check_out_time) && (
-                <Text style={{ fontSize: 10, color: '#10B981', fontWeight: '600', marginTop: 2 }}>
-                  {staff.check_in_time ? ('IN: ' + staff.check_in_time.slice(11, 16)) : ''} {staff.check_out_time ? ('OUT: ' + staff.check_out_time.slice(11, 16)) : ''}
-                </Text>
-              )}
-            </View>
-          </View>
-
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-            <StatusSegment
-              status={status}
-              isDark={isDark}
-              onSelect={onSelectStatus}
-              stretch={compact}
-            />
-            {onOpenCorrection && (
-              <TouchableOpacity
-                onPress={(e) => {
-                  e?.stopPropagation?.();
-                  onOpenCorrection(staff);
-                }}
-                hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-                style={{
-                  padding: 6,
-                  borderRadius: 8,
-                  backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)',
-                }}
-                accessibilityLabel="Correct staff attendance"
-              >
-                <Ionicons name="create-outline" size={15} color={isDark ? '#C7D2FE' : '#6366F1'} />
-              </TouchableOpacity>
-            )}
-          </View>
-        </View>
-      </TouchableOpacity>
-    </Animated.View>
-  );
-}
-
-// ─── Filter dropdown chip ─────────────────────────────────────────────────────
-function FilterChip({
-  label, active, isDark, filterBg, filterBorder, filterText, onPress, icon,
-}: {
-  label: string; active: boolean; isDark: boolean;
-  filterBg: string; filterBorder: string; filterText: string;
-  onPress: () => void; icon?: string;
-}) {
-  const activeText = '#7C6FFF';
-  return (
-    <TouchableOpacity
-      activeOpacity={0.75}
-      onPress={onPress}
-      style={[
-        styles.filterChip,
-        {
-          backgroundColor: active ? (isDark ? 'rgba(124,111,255,0.18)' : 'rgba(124,111,255,0.10)') : filterBg,
-          borderColor: active ? 'rgba(124,111,255,0.55)' : filterBorder,
-        },
-        active ? clayGlow('#7C6FFF', 'sm') : clay(isDark, 'sm'),
-      ]}
-    >
-      {icon ? (
-        <Ionicons name={icon as any} size={13} color={active ? activeText : filterText} style={{ marginRight: 5 }} />
-      ) : null}
-      <Text style={[styles.filterChipText, { color: active ? activeText : filterText }]} numberOfLines={1}>
-        {label}
-      </Text>
-      <Ionicons name="chevron-down" size={13} color={active ? activeText : filterText} style={{ marginLeft: 4 }} />
+  const meta = STATUS_META[status as keyof typeof STATUS_META] || STATUS_META.absent;
+  const initials = (staff.staff_name || '?').trim().split(/\s+/).slice(0, 2).map((w: string) => w[0]).join('').toUpperCase();
+  const selectStatus = useCallback((value: string) => onSelectStatus(staff.staff_id, value), [onSelectStatus, staff.staff_id]);
+  const edit = (
+    <TouchableOpacity accessibilityRole="button" accessibilityLabel={`Correct attendance for ${staff.staff_name || 'staff'}`}
+      disabled={disabled} accessibilityState={{ disabled }} onPress={() => onOpenCorrection(staff)} activeOpacity={0.65}
+      style={[styles.editButton, { backgroundColor: colors.background }]}>
+      <Ionicons name="create-outline" size={20} color={colors.primary} />
     </TouchableOpacity>
   );
-}
-
-// ─── Filter option menu ───────────────────────────────────────────────────────
-function FilterMenu({
-  visible, title, options, selected, isDark, onSelect, onClose,
-}: {
-  visible: boolean; title: string;
-  options: { label: string; value: string | null }[];
-  selected: string | null; isDark: boolean;
-  onSelect: (v: string | null) => void; onClose: () => void;
-}) {
-  const menuBg = isDark ? '#1A1B2A' : '#FFFFFF';
-  const menuBorder = isDark ? 'rgba(255,255,255,0.09)' : 'rgba(0,0,0,0.08)';
-  const titleColor = isDark ? 'rgba(255,255,255,0.42)' : 'rgba(0,0,0,0.42)';
-  const rowText = isDark ? '#FFFFFF' : '#111827';
-
   return (
-    <Modal transparent visible={visible} animationType="fade" onRequestClose={onClose}>
-      <Pressable style={styles.menuBackdrop} onPress={onClose}>
-        <Pressable style={[styles.menuCard, { backgroundColor: menuBg, borderColor: menuBorder }, clay(isDark, 'lg')]}>
-          <Text style={[styles.menuTitle, { color: titleColor }]}>{title}</Text>
-          {options.map((opt) => {
-            const isSel = selected === opt.value;
-            return (
-              <TouchableOpacity
-                key={opt.label}
-                activeOpacity={0.7}
-                style={[
-                  styles.menuRow,
-                  isSel && { backgroundColor: isDark ? 'rgba(124,111,255,0.16)' : 'rgba(124,111,255,0.09)' },
-                ]}
-                onPress={() => { onSelect(opt.value); onClose(); }}
-              >
-                <Text style={[styles.menuRowText, { color: isSel ? '#7C6FFF' : rowText }]}>{opt.label}</Text>
-                {isSel && <Ionicons name="checkmark" size={17} color="#7C6FFF" />}
-              </TouchableOpacity>
-            );
-          })}
-        </Pressable>
-      </Pressable>
-    </Modal>
+    <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }, compact && styles.cardStacked, disabled && styles.muted]}>
+      <View style={styles.cardIdentity}>
+        <View style={[styles.avatar, { backgroundColor: isDark ? colors.navPill : colors.background, borderColor: colors.border }]}>
+          {staff.photo_url ? <Image source={{ uri: staff.photo_url }} style={styles.avatarImg} resizeMode="cover" />
+            : <Text style={[styles.avatarText, { color: colors.primary }]}>{initials}</Text>}
+        </View>
+        <View style={styles.cardInfo}>
+          <View style={styles.nameRow}>
+            <Text style={[styles.staffName, { color: colors.textStrong }]} numberOfLines={compact ? 2 : 1}>{staff.staff_name || 'Unknown staff'}</Text>
+            {isSelf && <View style={[styles.youBadge, { backgroundColor: colors.navPill }]}><Text style={[styles.youText, { color: colors.primary }]}>You</Text></View>}
+          </View>
+          <Text style={[styles.staffRole, { color: colors.textSecondary }]} numberOfLines={compact ? 2 : 1}>
+            {staff.designation || 'Staff'}{staff.verification_source ? ` · ${SOURCE_LABELS[staff.verification_source] || staff.verification_source.replace(/_/g, ' ')}` : ''}
+          </Text>
+          {!!(staff.check_in_time || staff.check_out_time) && <Text style={[styles.punchTime, { color: colors.textSecondary }]}>
+            {staff.check_in_time ? 'IN: ' + staff.check_in_time.slice(11, 16) : ''}{staff.check_in_time && staff.check_out_time ? '  ·  ' : ''}{staff.check_out_time ? 'OUT: ' + staff.check_out_time.slice(11, 16) : ''}
+          </Text>}
+        </View>
+        {compact && edit}
+      </View>
+      <View style={[styles.cardControls, compact && styles.cardControlsFull]}>
+        <StatusSegment status={status} isDark={isDark} onSelect={selectStatus} disabled={disabled} />
+        {!compact && edit}
+      </View>
+      <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[styles.statusEdge, { backgroundColor: isDark ? meta.darkText : meta.lightText }]} />
+    </View>
   );
+});
+
+function FilterChip({ label, active, isDark, onPress, icon, disabled = false }: {
+  label: string; active: boolean; isDark: boolean; onPress: () => void;
+  icon: keyof typeof Ionicons.glyphMap; disabled?: boolean;
+}) {
+  const colors = (isDark ? darkTheme : lightTheme).colors;
+  return <TouchableOpacity onPress={onPress} disabled={disabled} activeOpacity={0.65}
+    accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ expanded: false, disabled }}
+    style={[styles.filterChip, { backgroundColor: active ? colors.navPill : colors.card, borderColor: active ? colors.primary : colors.border }]}>
+    <Ionicons name={icon} size={18} color={colors.primary} />
+    <Text style={[styles.filterChipText, { color: colors.text }]} numberOfLines={1}>{label}</Text>
+    <Ionicons name="chevron-down" size={14} color={colors.textSecondary} />
+  </TouchableOpacity>;
 }
 
-// ─── Main Screen ──────────────────────────────────────────────────────────────
+function FilterMenu({ visible, title, options, selected, isDark, onSelect, onClose }: {
+  visible: boolean; title: string; options: { label: string; value: string | null }[];
+  selected: string | null; isDark: boolean; onSelect: (v: string | null) => void; onClose: () => void;
+}) {
+  const colors = (isDark ? darkTheme : lightTheme).colors;
+  return <Modal transparent visible={visible} animationType="fade" onRequestClose={onClose}>
+    <Pressable style={styles.menuBackdrop} onPress={onClose}>
+      <Pressable accessibilityViewIsModal style={[styles.menuCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+        <View style={styles.menuHeading}>
+          <Text accessibilityRole="header" style={[styles.menuTitle, { color: colors.textStrong }]}>{title}</Text>
+          <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close filters" onPress={onClose} style={styles.editButton}><Ionicons name="close" size={22} color={colors.textSecondary} /></TouchableOpacity>
+        </View>
+        <ScrollView style={styles.menuOptions} keyboardShouldPersistTaps="handled">
+          {options.map((opt) => <TouchableOpacity key={opt.label} accessibilityRole="button" accessibilityState={{ selected: selected === opt.value }}
+            activeOpacity={0.65} style={[styles.menuRow, selected === opt.value && { backgroundColor: colors.navPill }]}
+            onPress={() => { onSelect(opt.value); onClose(); }}>
+            <Text style={[styles.menuRowText, { color: selected === opt.value ? colors.primary : colors.text }]}>{opt.label}</Text>
+            {selected === opt.value && <Ionicons name="checkmark" size={18} color={colors.primary} />}
+          </TouchableOpacity>)}
+        </ScrollView>
+      </Pressable>
+    </Pressable>
+  </Modal>;
+}
+
 export default function AdminAttendanceScreen() {
   const router = useRouter();
   const { isDark } = useTheme();
   const { user } = useAuth();
   const insets = useSafeAreaInsets();
-  const { width: windowWidth } = useWindowDimensions();
-  const headerHeight = insets.top + 60;
-  const isCompact = windowWidth < 420;
+  const { width: windowWidth, fontScale } = useWindowDimensions();
+  // Measure the available pane: desktop navigation can consume part of the window.
+  const [paneWidth, setPaneWidth] = useState(windowWidth);
+  const isCompact = paneWidth < 680 || fontScale > 1.3;
+  const isNarrow = paneWidth < 440;
+  const colors = (isDark ? darkTheme : lightTheme).colors;
 
   const [refreshing, setRefreshing] = useState(false);
   const [loading, setLoading] = useState(true);
   const [staffList, setStaffList] = useState<any[]>([]);
-  const originalStaffRef = React.useRef<any[]>([]);
+  const [originalStaff, setOriginalStaff] = useState<any[]>([]);
   const bulkSaveRequestKeyRef = React.useRef<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -470,50 +182,62 @@ export default function AdminAttendanceScreen() {
   const [geofenceModalVisible, setGeofenceModalVisible] = useState(false);
   const [exceptionsModalVisible, setExceptionsModalVisible] = useState(false);
 
-  const scrollY = useSharedValue(0);
-  const onScroll = useAnimatedScrollHandler({
-    onScroll: (e) => { scrollY.value = e.contentOffset.y; },
-  });
-
-  const pageBg = isDark ? '#0E0F1A' : '#F2F3F8';
-  const cardBg = isDark ? 'rgba(255,255,255,0.048)' : '#FFFFFF';
-  const cardBorder = isDark ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.07)';
-  const summaryBg = isDark ? 'rgba(255,255,255,0.04)' : '#FFFFFF';
-  const summaryBorder = isDark ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.07)';
-  const titleColor = isDark ? '#FFFFFF' : '#111827';
-  const subColor = isDark ? 'rgba(255,255,255,0.40)' : 'rgba(0,0,0,0.42)';
-  const sectionColor = isDark ? 'rgba(255,255,255,0.36)' : 'rgba(0,0,0,0.36)';
-  const filterBg = isDark ? 'rgba(255,255,255,0.06)' : '#FFFFFF';
-  const filterBorder = isDark ? 'rgba(255,255,255,0.09)' : 'rgba(0,0,0,0.09)';
-  const filterText = isDark ? 'rgba(255,255,255,0.70)' : 'rgba(0,0,0,0.65)';
-  const searchBg = isDark ? 'rgba(255,255,255,0.06)' : '#FFFFFF';
-  const orb1Color = isDark ? 'rgba(124,111,255,0.08)' : 'rgba(124,111,255,0.05)';
-  const orb2Color = isDark ? 'rgba(0,196,140,0.06)' : 'rgba(0,196,140,0.05)';
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const requestRef = React.useRef(0);
 
   const fetchAttendance = React.useCallback(async () => {
+    const requestId = ++requestRef.current;
     try {
-      setLoading(true);
+      setLoadError(null);
       const data = await api.get<any[]>('/attendance/staff', { date: selectedDate });
+      if (requestId !== requestRef.current) return;
       const list = data || [];
       setStaffList(list);
-      originalStaffRef.current = list.map((s) => ({ ...s }));
-    } catch { }
+      setOriginalStaff(list.map((s) => ({ ...s })));
+    } catch {
+      if (requestId !== requestRef.current) return;
+      setLoadError('Attendance could not be loaded. Check your connection and try again.');
+    }
     finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (requestId === requestRef.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
   }, [selectedDate]);
 
-  useEffect(() => { void fetchAttendance(); }, [fetchAttendance]);
+  useEffect(() => {
+    const request = requestRef;
+    void fetchAttendance();
+    return () => { request.current++; };
+  }, [fetchAttendance]);
 
-  const onRefresh = () => { setRefreshing(true); fetchAttendance(); };
+  const pendingCount = useMemo(() => {
+    const originals = new Map(originalStaff.map((s) => [s.staff_id, s.status || 'absent']));
+    return staffList.filter((s) => originals.get(s.staff_id) !== (s.status || 'absent')).length;
+  }, [staffList, originalStaff]);
+  const confirmDiscard = useCallback((action: () => void) => {
+    if (!pendingCount) { action(); return; }
+    alertCompat('Discard unsaved changes?', 'Your attendance changes have not been saved.', [
+      { text: 'Keep editing', style: 'cancel' },
+      { text: 'Discard changes', style: 'destructive', onPress: action },
+    ]);
+  }, [pendingCount]);
+  const changeDate = (date: string) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date > todayYMD || date === selectedDate || isSaving) return;
+    confirmDiscard(() => { setLoading(true); setSelectedDate(date); });
+  };
+  const onRefresh = () => {
+    if (isSaving) return;
+    confirmDiscard(() => { setRefreshing(true); void fetchAttendance(); });
+  };
 
-  const setStaffStatus = (staffId: string, status: string) => {
+  const setStaffStatus = useCallback((staffId: string, status: string) => {
     bulkSaveRequestKeyRef.current = null;
     setStaffList((prev) =>
       prev.map((s) => (s.staff_id === staffId ? { ...s, status } : s))
     );
-  };
+  }, []);
 
   const handleMarkAll = () => {
     bulkSaveRequestKeyRef.current = null;
@@ -524,15 +248,23 @@ export default function AdminAttendanceScreen() {
     );
   };
 
-  const handleReset = () => {
+  const handleReset = useCallback(() => {
     bulkSaveRequestKeyRef.current = null;
-    setStaffList(originalStaffRef.current.map((s) => ({ ...s })));
-  };
+    setStaffList(originalStaff.map((s) => ({ ...s })));
+  }, [originalStaff]);
+
+  const openCorrection = useCallback((staff: any) => {
+    confirmDiscard(() => {
+      handleReset();
+      setCorrectionStaff(originalStaff.find((record) => record.staff_id === staff.staff_id) || staff);
+    });
+  }, [confirmDiscard, handleReset, originalStaff]);
 
   const submitAttendance = async () => {
+    if (isSaving) return;
     try {
       setIsSaving(true);
-      const originals = new Map(originalStaffRef.current.map((s) => [s.staff_id, s.status || null]));
+      const originals = new Map(originalStaff.map((s) => [s.staff_id, s.status || 'absent']));
       const records = staffList
         .map((s) => ({ staff_id: s.staff_id, status: s.status || 'absent' }))
         .filter((row) => originals.get(row.staff_id) !== row.status);
@@ -548,8 +280,11 @@ export default function AdminAttendanceScreen() {
         reason: 'Attendance sheet saved from the administrator portal',
         idempotency_key: idempotencyKey,
       }, { silent: true });
-      originalStaffRef.current = staffList.map((s) => ({ ...s }));
+      setOriginalStaff(staffList.map((s) => ({ ...s })));
       bulkSaveRequestKeyRef.current = null;
+      // A manual correction may replace a verified status while retaining its
+      // punch times. Reload the shared summary and source after confirmation.
+      await fetchAttendance();
       alertCompat('✓ Saved', 'Attendance marked successfully.');
     } catch (err) {
       const message = err instanceof APIError && err.message
@@ -578,7 +313,7 @@ export default function AdminAttendanceScreen() {
     const set = new Set<string>();
     staffList.forEach((s) => { if (s.designation) set.add(s.designation); });
     return [
-      { label: 'All Departments', value: null as string | null },
+      { label: 'All roles', value: null as string | null },
       ...Array.from(set).sort().map((d) => ({ label: d, value: d })),
     ];
   }, [staffList]);
@@ -623,655 +358,266 @@ export default function AdminAttendanceScreen() {
     return new Date(y, (m || 1) - 1, d || 1);
   }, [selectedDate]);
   const todayStr = selectedDateObj.toLocaleDateString('en-US', {
-    weekday: 'long', month: 'long', day: 'numeric',
+    weekday: 'short', month: 'short', day: 'numeric', year: 'numeric',
   });
 
+  const renderStaff = useCallback(({ item }: { item: any }) => (
+    <StaffCard staff={item} isDark={isDark} compact={isCompact}
+      isSelf={isOwnStaffRecord(item, user)} disabled={isSaving || refreshing || !!loadError}
+      onSelectStatus={setStaffStatus} onOpenCorrection={openCorrection} />
+  ), [isDark, isCompact, user, isSaving, refreshing, loadError, setStaffStatus, openCorrection]);
+  const blocked = isSaving || refreshing || loading || !!loadError;
+
   return (
-    <TourTarget id="screen.admin-attendance.workspace" native><View style={[styles.container, { backgroundColor: pageBg }]}>
-      <View style={[styles.orb1, { backgroundColor: orb1Color }]} />
-      <View style={[styles.orb2, { backgroundColor: orb2Color }]} />
-
-      <TourTarget id="screen.admin-attendance.overview" style={{ zIndex: 100, elevation: 20 }}><AdminHeader
-        title="Staff Attendance"
-        showNotification
-        scrollY={scrollY}
-        rightAction={{
-          icon: 'warning-outline',
-          onPress: () => router.push('/admin/attendance-risk' as any),
-        }}
-      /></TourTarget>
-
-      {loading && !refreshing ? (
-        <View style={styles.loaderContainer}>
-          <LogoLoader size={56} color="#7C6FFF" />
-          <Text style={[styles.loaderText, { color: subColor }]}>Loading attendance…</Text>
-        </View>
-      ) : (
-        <View style={[styles.body, { paddingTop: headerHeight + 10 }]}>
-          {/* ── Slim overview strip (stays pinned) ────────────────────────── */}
-          <View style={[
-            styles.summaryStrip,
-            { backgroundColor: summaryBg, borderColor: summaryBorder },
-            isCompact && styles.summaryStripStacked,
-            clay(isDark, 'sm'),
-          ]}>
-            <View style={styles.summaryStripLeft}>
-              <Text style={[styles.dateTitle, { color: titleColor }]} numberOfLines={1}>
-                {isToday ? 'Today' : todayStr}
-              </Text>
-              <View style={styles.pctRow}>
-                <Text style={[styles.pctText, { color: '#00C48C' }]}>{presentPct}%</Text>
-                <Text style={[styles.pctSub, { color: subColor }]}>
-                  {stats.present}/{stats.total} present
-                </Text>
-                {!isToday && (
-                  <TouchableOpacity
-                    onPress={() => setSelectedDate(todayYMD)}
-                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                  >
-                    <Text style={styles.todayChipText}>Today</Text>
-                  </TouchableOpacity>
-                )}
-              </View>
-            </View>
-            <View style={[styles.miniStatRow, isCompact && styles.miniStatRowFull]}>
-              <MiniStat
-                value={stats.present}
-                label="P"
-                color="#00C48C"
-                icon="checkmark-circle"
-                isDark={isDark}
-                active={statusFilter === 'present'}
-                onPress={() => toggleStatusFilter('present')}
-              />
-              <MiniStat
-                value={stats.absent}
-                label="A"
-                color="#FF4D6A"
-                icon="close-circle"
-                isDark={isDark}
-                active={statusFilter === 'absent'}
-                onPress={() => toggleStatusFilter('absent')}
-              />
-              <MiniStat
-                value={stats.half}
-                label="H"
-                color="#FFB800"
-                icon="time"
-                isDark={isDark}
-                active={statusFilter === 'half_day'}
-                onPress={() => toggleStatusFilter('half_day')}
-              />
-            </View>
-          </View>
-
-          {/* ── V2 Administration Actions Bar ─────────────────────── */}
-          <View style={{ flexDirection: 'row', gap: 8, marginHorizontal: 16, marginTop: 10, marginBottom: 4 }}>
-            <TouchableOpacity
-              activeOpacity={0.8}
-              onPress={() => setDeviceModalVisible(true)}
-              style={{
-                flex: 1,
-                flexDirection: 'row',
-                alignItems: 'center',
-                justifyContent: 'center',
-                paddingVertical: 9,
-                borderRadius: 12,
-                backgroundColor: isDark ? 'rgba(99, 102, 241, 0.15)' : '#EEF2FF',
-                borderWidth: 1,
-                borderColor: 'rgba(99, 102, 241, 0.25)',
-                gap: 5,
-              }}
-            >
-              <Ionicons name="phone-portrait-outline" size={14} color="#6366F1" />
-              <Text style={{ fontSize: 12, fontWeight: '700', color: '#6366F1' }}>Devices</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              activeOpacity={0.8}
-              onPress={() => setGeofenceModalVisible(true)}
-              style={{
-                flex: 1,
-                flexDirection: 'row',
-                alignItems: 'center',
-                justifyContent: 'center',
-                paddingVertical: 9,
-                borderRadius: 12,
-                backgroundColor: isDark ? 'rgba(16, 185, 129, 0.15)' : '#D1FAE5',
-                borderWidth: 1,
-                borderColor: 'rgba(16, 185, 129, 0.25)',
-                gap: 5,
-              }}
-            >
-              <Ionicons name="navigate-outline" size={14} color="#10B981" />
-              <Text style={{ fontSize: 12, fontWeight: '700', color: '#10B981' }}>Geofence</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              activeOpacity={0.8}
-              onPress={() => setExceptionsModalVisible(true)}
-              style={{
-                flex: 1,
-                flexDirection: 'row',
-                alignItems: 'center',
-                justifyContent: 'center',
-                paddingVertical: 9,
-                borderRadius: 12,
-                backgroundColor: isDark ? 'rgba(245, 158, 11, 0.15)' : '#FEF3C7',
-                borderWidth: 1,
-                borderColor: 'rgba(245, 158, 11, 0.25)',
-                gap: 5,
-              }}
-            >
-              <Ionicons name="shield-outline" size={14} color="#F59E0B" />
-              <Text style={{ fontSize: 12, fontWeight: '700', color: '#F59E0B' }}>Exceptions</Text>
-            </TouchableOpacity>
-          </View>
-
-          {/* ── Scrollable: search, filters, staff, actions ──────────────── */}
-          <Animated.FlatList
-            data={filteredStaff}
-            keyExtractor={(item) => String(item.staff_id)}
-            style={styles.list}
-            contentContainerStyle={[
-              styles.listContent,
-              { paddingBottom: Math.max(insets.bottom, 16) },
-            ]}
-            showsVerticalScrollIndicator={false}
-            keyboardShouldPersistTaps="handled"
-            onScroll={onScroll}
-            scrollEventThrottle={16}
-            refreshControl={
-              <RefreshControl
-                refreshing={refreshing}
-                onRefresh={onRefresh}
-                tintColor="transparent"
-                colors={['transparent']}
-                progressBackgroundColor="transparent"
-              />
-            }
-            ListHeaderComponent={
-              <View>
-                {refreshing ? (
-                  <View style={{ alignItems: 'center', paddingBottom: 12 }}>
-                    <LogoLoader size={28} color="#7C6FFF" />
-                  </View>
-                ) : null}
-
-                <View style={[styles.searchWrap, { backgroundColor: searchBg, borderColor: filterBorder }, clay(isDark, 'sm')]}>
-                  <Ionicons name="search" size={16} color={filterText} style={{ marginRight: 8 }} />
-                  <TextInput
-                    value={searchQuery}
-                    onChangeText={setSearchQuery}
-                    placeholder="Search staff…"
-                    placeholderTextColor={isDark ? 'rgba(255,255,255,0.32)' : 'rgba(0,0,0,0.32)'}
-                    style={[styles.searchInput, { color: titleColor }]}
-                    returnKeyType="search"
-                    clearButtonMode="while-editing"
-                  />
-                  {searchQuery.length > 0 && Platform.OS !== 'ios' ? (
-                    <TouchableOpacity onPress={() => setSearchQuery('')} hitSlop={8}>
-                      <Ionicons name="close-circle" size={16} color={filterText} />
-                    </TouchableOpacity>
-                  ) : null}
+    <TourTarget id="screen.admin-attendance.workspace" native>
+      <View style={[styles.container, { backgroundColor: colors.background }]}
+        onLayout={(event) => setPaneWidth(event.nativeEvent.layout.width)}>
+        <TourTarget id="screen.admin-attendance.overview">
+          <AdminHeader title={isNarrow ? 'Attendance' : 'Staff Attendance'} showBackButton showMenuButton={false}
+            showNotification={!isCompact} showProfileButton={!isCompact}
+            rightAction={{ icon: 'analytics-outline', accessibilityLabel: 'Attendance insights', onPress: () => router.push('/admin/attendance-risk' as any) }} />
+        </TourTarget>
+        <View style={[styles.body, isNarrow && styles.bodyNarrow]}>
+          <FlatList data={loading || loadError ? [] : filteredStaff} keyExtractor={staffKey} renderItem={renderStaff}
+            style={styles.list} contentContainerStyle={styles.listContent} keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator initialNumToRender={10} maxToRenderPerBatch={10} windowSize={7}
+            refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} enabled={!isSaving} tintColor={colors.primary} colors={[colors.primary]} />}
+            ListHeaderComponent={<View>
+              <View style={[styles.pageHeading, isCompact && styles.pageHeadingStacked]}>
+                <View style={styles.headingCopy}>
+                  <Text accessibilityRole="header" style={[styles.pageTitle, { color: colors.textStrong }]}>{isNarrow ? 'Staff register' : 'Daily register'}</Text>
+                  {!isCompact && <Text style={[styles.pageSubtitle, { color: colors.textSecondary }]}>Choose a status for each person, then save your changes.</Text>}
                 </View>
-
-                <View style={styles.filterRow}>
-                  <FilterChip
-                    label={deptFilter ?? 'All Depts'}
-                    active={!!deptFilter}
-                    isDark={isDark}
-                    filterBg={filterBg}
-                    filterBorder={filterBorder}
-                    filterText={filterText}
-                    icon="business-outline"
-                    onPress={() => setOpenMenu('dept')}
-                  />
-                  <FilterChip
-                    label={statusFilter ? (STATUS_META[statusFilter]?.label ?? 'Status') : 'Status'}
-                    active={!!statusFilter}
-                    isDark={isDark}
-                    filterBg={filterBg}
-                    filterBorder={filterBorder}
-                    filterText={filterText}
-                    icon="funnel-outline"
-                    onPress={() => setOpenMenu('status')}
-                  />
-                  <AppDatePicker
-                    value={selectedDate}
-                    onChange={setSelectedDate}
-                    maximumDate={todayYMD}
-                    variant="compact"
-                    isDark={isDark}
-                    accentColor="#7C6FFF"
-                    containerStyle={styles.datePickerContainer}
-                  />
-                </View>
-
-                {hasActiveFilters && (
-                  <TouchableOpacity onPress={clearFilters} style={styles.clearFiltersRow} activeOpacity={0.7}>
-                    <Ionicons name="close-circle-outline" size={14} color="#7C6FFF" />
-                    <Text style={styles.clearFiltersText}>Clear filters</Text>
-                  </TouchableOpacity>
-                )}
-
-                <View style={styles.listHeader}>
-                  <View style={styles.sectionAccentRow}>
-                    <LinearGradient
-                      colors={['#7C6FFF', '#5A4FE0']}
-                      style={styles.sectionAccent}
-                      start={{ x: 0, y: 0 }}
-                      end={{ x: 1, y: 0 }}
-                    />
-                    <Text style={[styles.sectionTitle, { color: sectionColor }]}>STAFF LIST</Text>
-                  </View>
-                  <View style={[styles.countBadge, { backgroundColor: isDark ? 'rgba(124,111,255,0.18)' : 'rgba(124,111,255,0.12)' }, clayGlow('#7C6FFF', 'sm')]}>
-                    <Text style={styles.countBadgeText}>
-                      {hasActiveFilters ? `${filteredStaff.length} of ${staffList.length}` : filteredStaff.length}
-                    </Text>
-                  </View>
+                <View style={[styles.adminActions, isCompact && styles.adminActionsFull]}>
+                  {([
+                    ['Devices', 'phone-portrait-outline', () => setDeviceModalVisible(true)],
+                    ['Geofence', 'navigate-outline', () => setGeofenceModalVisible(true)],
+                    ['Exceptions', 'shield-checkmark-outline', () => setExceptionsModalVisible(true)],
+                  ] as const).map(([label, icon, action]) => <TouchableOpacity key={label} onPress={action} disabled={blocked}
+                    accessibilityRole="button" accessibilityLabel={label} activeOpacity={0.65}
+                    style={[styles.adminAction, { backgroundColor: colors.card, borderColor: colors.border }, blocked && styles.muted]}>
+                    <Ionicons name={icon} size={18} color={colors.primary} />
+                    <Text style={[styles.adminActionText, { color: colors.text }]}>{label}</Text>
+                  </TouchableOpacity>)}
                 </View>
               </View>
-            }
-            ListEmptyComponent={
-              <Animated.View entering={FadeIn.duration(240)} style={styles.emptyBox}>
-                <LinearGradient
-                  colors={['rgba(124,111,255,0.15)', 'rgba(124,111,255,0.04)']}
-                  style={[styles.emptyIcon, clay(isDark, 'md')]}
-                >
-                  <Ionicons name={staffList.length === 0 ? 'people-outline' : 'filter-outline'} size={36} color="rgba(124,111,255,0.6)" />
-                </LinearGradient>
-                <Text style={[styles.emptyTitle, { color: titleColor }]}>
-                  {staffList.length === 0 ? 'No Staff Found' : 'No Matches'}
-                </Text>
-                <Text style={[styles.emptySub, { color: subColor }]}>
-                  {staffList.length === 0
-                    ? 'Pull down to refresh the list'
-                    : 'Try a different search or clear filters'}
-                </Text>
-                {hasActiveFilters && staffList.length > 0 ? (
-                  <TouchableOpacity onPress={clearFilters} style={styles.emptyClearBtn} activeOpacity={0.8}>
-                    <Text style={styles.emptyClearText}>Clear filters</Text>
-                  </TouchableOpacity>
-                ) : null}
-              </Animated.View>
-            }
-            renderItem={({ item, index }) => (
-              <StaffCard
-                staff={item}
-                index={index}
-                isDark={isDark}
-                cardBg={cardBg}
-                cardBorder={cardBorder}
-                compact={isCompact}
-                isSelf={isOwnStaffRecord(item, user)}
-                onSelectStatus={(status) => setStaffStatus(item.staff_id, status)}
-                onOpenCorrection={(s) => setCorrectionStaff(s)}
-              />
-            )}
-            ListFooterComponent={
-              staffList.length === 0 ? null : (
-                <View
-                  style={[
-                    styles.footerContainer,
-                    {
-                      backgroundColor: cardBg,
-                      borderColor: cardBorder,
-                    },
-                    clay(isDark, 'lg'),
-                  ]}
-                >
-                  <View style={styles.quickActions}>
-                    <TouchableOpacity
-                      onPress={handleMarkAll}
-                      disabled={filteredStaff.length === 0}
-                      accessibilityRole="button"
-                      accessibilityLabel="Mark all visible staff present"
-                      style={[
-                        styles.quickBtn,
-                        { backgroundColor: isDark ? STATUS_META.present.darkBg : STATUS_META.present.lightBg },
-                        filteredStaff.length === 0 && { opacity: 0.45 },
-                      ]}
-                    >
-                      <Ionicons name="checkmark-done" size={15} color={isDark ? STATUS_META.present.darkText : STATUS_META.present.lightText} />
-                      <Text style={[styles.quickBtnText, { color: isDark ? STATUS_META.present.darkText : STATUS_META.present.lightText }]}>
-                        Mark All
-                      </Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                      onPress={handleReset}
-                      disabled={staffList.length === 0}
-                      accessibilityRole="button"
-                      accessibilityLabel="Reset attendance to last loaded values"
-                      style={[
-                        styles.quickBtn,
-                        { backgroundColor: isDark ? 'rgba(124,111,255,0.16)' : 'rgba(124,111,255,0.10)' },
-                        staffList.length === 0 && { opacity: 0.45 },
-                      ]}
-                    >
-                      <Ionicons name="refresh" size={15} color={isDark ? '#C7D2FE' : '#5A4FE0'} />
-                      <Text style={[styles.quickBtnText, { color: isDark ? '#C7D2FE' : '#5A4FE0' }]}>
-                        Reset
-                      </Text>
-                    </TouchableOpacity>
-                  </View>
 
-                  <View style={styles.footerRow}>
-                    <View style={styles.footerMeta}>
-                      <Text style={[styles.footerCount, { color: titleColor }]}>
-                        {stats.present}
-                        <Text style={[styles.footerTotal, { color: subColor }]}> / {stats.total}</Text>
-                      </Text>
-                      <Text style={[styles.footerPct, { color: subColor }]}>{presentPct}% present</Text>
-                    </View>
-                    <TouchableOpacity
-                      onPress={submitAttendance}
-                      disabled={isSaving || staffList.length === 0}
-                      activeOpacity={0.85}
-                      style={[
-                        styles.submitBtn,
-                        clayGlow('#7C6FFF', 'md'),
-                        (isSaving || staffList.length === 0) && { opacity: 0.55 },
-                      ]}
-                    >
-                      <LinearGradient
-                        colors={['#7C6FFF', '#5A4FE0']}
-                        style={styles.submitGrad}
-                        start={{ x: 0, y: 0 }}
-                        end={{ x: 1, y: 0 }}
-                      >
-                        {isSaving ? (
-                          <LogoLoader size={20} color="#fff" />
-                        ) : (
-                          <>
-                            <Ionicons name="checkmark-done" size={18} color="#fff" style={{ marginRight: 8 }} />
-                            <Text style={styles.submitText}>Save Attendance</Text>
-                          </>
-                        )}
-                      </LinearGradient>
-                    </TouchableOpacity>
+              <View style={[styles.summaryStrip, { backgroundColor: colors.card, borderColor: colors.border }, isCompact && styles.summaryStacked]}>
+                <View style={[styles.summaryCopy, isCompact && styles.summaryCopyStacked]}>
+                  <Text style={[styles.dateTitle, { color: colors.textStrong }]}>{isToday ? 'Today · ' : ''}{todayStr}</Text>
+                  <View style={styles.pctRow}>
+                    <Text style={[styles.pctText, { color: isDark ? STATUS_META.present.darkText : STATUS_META.present.lightText }, isCompact && styles.pctTextCompact]}>{presentPct}%</Text>
+                    <Text style={[styles.pctSub, { color: colors.textSecondary }]}>{stats.present} of {stats.total} staff present</Text>
                   </View>
+                  {!isCompact && <View style={[styles.progressTrack, { backgroundColor: colors.border }]}>
+                    <View style={[styles.progressFill, { width: `${presentPct}%`, backgroundColor: colors.success }]} />
+                  </View>}
                 </View>
-              )
-            }
-          />
+                <View style={styles.statRow}>
+                  {STATUS_KEYS.map((key) => {
+                    const meta = STATUS_META[key];
+                    const active = statusFilter === key;
+                    const color = isDark ? meta.darkText : meta.lightText;
+                    const value = key === 'half_day' ? stats.half : stats[key];
+                    return <TouchableOpacity key={key} accessibilityRole="button" accessibilityLabel={`Filter ${meta.label}`}
+                      accessibilityState={{ selected: active }} activeOpacity={0.65} onPress={() => toggleStatusFilter(key)}
+                      style={[styles.statCard, { backgroundColor: isDark ? meta.darkBg : meta.lightBg, borderColor: active ? color : 'transparent' }, isCompact && styles.statCardCompact]}>
+                      <View style={styles.statValueRow}><Ionicons name={meta.icon} size={18} color={color} /><Text style={[styles.statValue, { color }]}>{value}</Text></View>
+                      <Text style={[styles.statLabel, { color }]}>{meta.label}</Text>
+                    </TouchableOpacity>;
+                  })}
+                </View>
+              </View>
+
+              <View style={[styles.filterPanel, { backgroundColor: colors.card, borderColor: colors.border }]}>
+                <View style={styles.toolbar}>
+                  <View style={[styles.searchWrap, { backgroundColor: colors.background, borderColor: colors.border }, isCompact && styles.searchFull]}>
+                    <Ionicons name="search-outline" size={20} color={colors.textSecondary} />
+                    <TextInput value={searchQuery} onChangeText={setSearchQuery} placeholder="Search by name or role"
+                      accessibilityLabel="Search staff by name or role" placeholderTextColor={colors.textSecondary}
+                      style={[styles.searchInput, { color: colors.textStrong }]} returnKeyType="search" autoCapitalize="none" autoCorrect={false} />
+                    {!!searchQuery && <TouchableOpacity accessibilityRole="button" accessibilityLabel="Clear search" onPress={() => setSearchQuery('')} style={styles.clearSearch}>
+                      <Ionicons name="close-circle" size={18} color={colors.textSecondary} />
+                    </TouchableOpacity>}
+                  </View>
+                  <View style={[styles.filterRow, isCompact && styles.filterRowFull]}>
+                    <FilterChip label={deptFilter || 'All roles'} active={!!deptFilter} isDark={isDark} icon="people-outline" onPress={() => setOpenMenu('dept')} />
+                    <FilterChip label={statusFilter ? (STATUS_META[statusFilter as keyof typeof STATUS_META]?.label || 'All statuses') : 'All statuses'}
+                      active={!!statusFilter} isDark={isDark} icon="funnel-outline" onPress={() => setOpenMenu('status')} />
+                  </View>
+                  <View style={[styles.dateControls, isCompact && styles.dateControlsFull]}>
+                    <AppDatePicker value={selectedDate} onChange={changeDate} maximumDate={todayYMD} disabled={isSaving || refreshing}
+                      variant="compact" isDark={isDark} accentColor={colors.primary} textColor={colors.textStrong} borderColor={colors.border}
+                      containerStyle={styles.datePickerContainer} wrapperStyle={styles.datePickerWrapper} />
+                    {!isToday && <TouchableOpacity onPress={() => changeDate(todayYMD)} disabled={isSaving || refreshing} accessibilityRole="button" style={styles.todayButton}>
+                      <Text style={[styles.linkText, { color: colors.primary }]}>Today</Text>
+                    </TouchableOpacity>}
+                  </View>
+                  {hasActiveFilters && <TouchableOpacity onPress={clearFilters} accessibilityRole="button" style={styles.clearFilters}>
+                    <Ionicons name="close" size={16} color={colors.primary} /><Text style={[styles.linkText, { color: colors.primary }]}>Clear filters</Text>
+                  </TouchableOpacity>}
+                </View>
+              </View>
+
+              <View style={styles.listHeading}>
+                <View style={styles.listHeadingCopy}>
+                  <Text accessibilityRole="header" style={[styles.sectionTitle, { color: colors.textStrong }]}>Staff register</Text>
+                  <Text style={[styles.resultCount, { color: colors.textSecondary }]}>{filteredStaff.length} of {staffList.length} staff</Text>
+                </View>
+                <TouchableOpacity onPress={handleMarkAll} disabled={blocked || filteredStaff.length === 0}
+                  accessibilityRole="button" accessibilityLabel="Mark all visible staff present" activeOpacity={0.65}
+                  style={[styles.bulkButton, { borderColor: colors.border }, (blocked || filteredStaff.length === 0) && styles.muted]}>
+                  <Ionicons name="checkmark-done-outline" size={18} color={colors.primary} />
+                  <Text style={[styles.linkText, { color: colors.primary }]}>Mark visible present</Text>
+                </TouchableOpacity>
+              </View>
+            </View>}
+            ListEmptyComponent={loading ? <View accessibilityLabel="Loading attendance" style={styles.loadingRows}>
+              {[0, 1, 2, 3].map((row) => <View key={row} style={[styles.skeletonRow, { backgroundColor: colors.card, borderColor: colors.border }]}>
+                <View style={[styles.skeletonAvatar, { backgroundColor: colors.border }]} />
+                <View style={styles.skeletonCopy}><View style={[styles.skeletonLine, { backgroundColor: colors.border }]} /><View style={[styles.skeletonLineShort, { backgroundColor: colors.border }]} /></View>
+              </View>)}
+            </View> : <View style={styles.emptyBox}>
+              <View style={[styles.emptyIcon, { backgroundColor: colors.navPill }]}><Ionicons name={loadError ? 'cloud-offline-outline' : staffList.length ? 'search-outline' : 'people-outline'} size={32} color={colors.primary} /></View>
+              <Text accessibilityRole="header" style={[styles.emptyTitle, { color: colors.textStrong }]}>{loadError ? 'Unable to load attendance' : staffList.length ? 'No matching staff' : 'No staff to display'}</Text>
+              <Text style={[styles.emptySub, { color: colors.textSecondary }]}>{loadError || (staffList.length ? 'Try another name or role, or clear your filters.' : 'Staff attendance will appear here once staff are available.')}</Text>
+              <TouchableOpacity accessibilityRole="button" activeOpacity={0.65} onPress={hasActiveFilters && !loadError ? clearFilters : onRefresh} style={[styles.emptyAction, { backgroundColor: colors.navPill }]}>
+                <Text style={[styles.linkText, { color: colors.primary }]}>{hasActiveFilters && !loadError ? 'Clear filters' : 'Try again'}</Text>
+              </TouchableOpacity>
+            </View>} />
+
+          {!!staffList.length && !loading && <View style={[styles.saveBar, { backgroundColor: colors.card, borderColor: colors.border, paddingBottom: Math.max(insets.bottom, Spacing.sm) }, isCompact && styles.saveBarStacked]}>
+            <View style={styles.saveMeta} accessibilityLiveRegion="polite">
+              <Ionicons name={pendingCount ? 'ellipse' : 'checkmark-circle-outline'} size={pendingCount ? 9 : 19} color={pendingCount ? colors.primary : colors.textSecondary} />
+              <View style={styles.saveMetaCopy}>
+                <Text style={[styles.saveTitle, { color: colors.textStrong }]}>{isSaving ? 'Saving attendance…' : pendingCount ? `${pendingCount} unsaved ${pendingCount === 1 ? 'change' : 'changes'}` : 'No unsaved changes'}</Text>
+                {!isCompact && <Text style={[styles.pageSubtitle, { color: colors.textSecondary }]}>{pendingCount ? 'Review your updates, then save.' : 'Your register is up to date.'}</Text>}
+              </View>
+            </View>
+            <View style={[styles.saveActions, isCompact && styles.saveActionsFull, fontScale > 1.3 && styles.saveActionsStacked]}>
+              <TouchableOpacity onPress={() => confirmDiscard(handleReset)} disabled={blocked || !pendingCount} activeOpacity={0.65}
+                accessibilityRole="button" accessibilityLabel="Reset attendance to last loaded values" accessibilityState={{ disabled: blocked || !pendingCount }}
+                style={[styles.resetButton, { borderColor: colors.border }, (blocked || !pendingCount) && styles.muted]}>
+                <Text style={[styles.linkText, { color: colors.textSecondary }]}>Reset</Text>
+              </TouchableOpacity>
+              <PremiumButton title="Save Attendance" onPress={submitAttendance} disabled={blocked || !pendingCount} loading={isSaving}
+                colors={[ACCENT, ACCENT]} height={Math.max(48, 40 * fontScale)} style={styles.saveButton}
+                icon={<Ionicons name="checkmark" size={18} color={ADMIN_THEME.colors.text.inverse} />} />
+            </View>
+          </View>}
         </View>
-      )}
-
-      <FilterMenu
-        visible={openMenu === 'dept'}
-        title="Filter by department"
-        options={deptOptions}
-        selected={deptFilter}
-        isDark={isDark}
-        onSelect={setDeptFilter}
-        onClose={() => setOpenMenu(null)}
-      />
-      <FilterMenu
-        visible={openMenu === 'status'}
-        title="Filter by status"
-        options={statusOptions}
-        selected={statusFilter}
-        isDark={isDark}
-        onSelect={setStatusFilter}
-        onClose={() => setOpenMenu(null)}
-      />
-
-      <StaffAttendanceCorrectionModal
-        visible={!!correctionStaff}
-        staff={correctionStaff}
-        date={selectedDate}
-        isDark={isDark}
-        onClose={() => setCorrectionStaff(null)}
-        onSuccess={() => fetchAttendance()}
-      />
-
-      <StaffDeviceManagementModal
-        visible={deviceModalVisible}
-        isDark={isDark}
-        onClose={() => setDeviceModalVisible(false)}
-      />
-
-      <CampusGeofenceModal
-        visible={geofenceModalVisible}
-        isDark={isDark}
-        onClose={() => setGeofenceModalVisible(false)}
-      />
-
-      <StaffAttendanceExceptionsModal
-        visible={exceptionsModalVisible}
-        isDark={isDark}
-        onClose={() => setExceptionsModalVisible(false)}
-      />
-
-    </View></TourTarget>
+        <FilterMenu visible={openMenu === 'dept'} title="Filter by role" options={deptOptions} selected={deptFilter} isDark={isDark} onSelect={setDeptFilter} onClose={() => setOpenMenu(null)} />
+        <FilterMenu visible={openMenu === 'status'} title="Filter by status" options={statusOptions} selected={statusFilter} isDark={isDark} onSelect={setStatusFilter} onClose={() => setOpenMenu(null)} />
+        <StaffAttendanceCorrectionModal visible={!!correctionStaff} staff={correctionStaff} date={selectedDate} isDark={isDark} onClose={() => setCorrectionStaff(null)} onSuccess={() => fetchAttendance()} />
+        <StaffDeviceManagementModal visible={deviceModalVisible} isDark={isDark} onClose={() => setDeviceModalVisible(false)} />
+        <CampusGeofenceModal visible={geofenceModalVisible} isDark={isDark} onClose={() => setGeofenceModalVisible(false)} />
+        <StaffAttendanceExceptionsModal visible={exceptionsModalVisible} isDark={isDark} onClose={() => setExceptionsModalVisible(false)} />
+      </View>
+    </TourTarget>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1 },
-
-  orb1: { position: 'absolute', width: 300, height: 300, borderRadius: 150, top: -80, right: -100 },
-  orb2: { position: 'absolute', width: 200, height: 200, borderRadius: 100, bottom: 140, left: -80 },
-
-  body: {
-    flex: 1,
-    paddingHorizontal: 16,
-  },
-
-  loaderContainer: { flex: 1, justifyContent: 'center', alignItems: 'center', gap: 14 },
-  loaderText: { fontSize: 14, fontWeight: '500', letterSpacing: 0.4 },
-
-  // Slim overview
-  summaryStrip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    borderRadius: 14,
-    borderWidth: 1,
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    marginBottom: 10,
-    gap: 10,
-  },
-  summaryStripStacked: {
-    flexDirection: 'column',
-    alignItems: 'stretch',
-  },
-  summaryStripLeft: { flexShrink: 1, minWidth: 0, marginRight: 4 },
-  dateTitle: { fontSize: 16, fontWeight: '800', letterSpacing: -0.3, marginBottom: 2 },
-  pctRow: { flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
-  pctText: { fontSize: 13, fontWeight: '800' },
-  pctSub: { fontSize: 11, fontWeight: '500' },
-  todayChipText: { fontSize: 11, fontWeight: '700', color: '#7C6FFF' },
-
-  miniStatRow: { flexDirection: 'row', gap: 6, flexShrink: 0 },
-  miniStatRowFull: { width: '100%' },
-  miniStat: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 6,
-    borderRadius: 10,
-    borderWidth: 1,
-    flexGrow: 1,
-  },
-  miniStatValue: { fontSize: 13, fontWeight: '800' },
-  miniStatLabel: { fontSize: 10, fontWeight: '700' },
-
-  searchWrap: {
-    flexDirection: 'row', alignItems: 'center',
-    borderRadius: 12, borderWidth: 1,
-    paddingHorizontal: 12, paddingVertical: Platform.OS === 'ios' ? 9 : 2,
-    marginBottom: 8,
-  },
-  searchInput: {
-    flex: 1, fontSize: 14, fontWeight: '500',
-    paddingVertical: Platform.OS === 'android' ? 7 : 0,
-    outlineStyle: 'none' as any,
-  },
-
-  filterRow: { flexDirection: 'row', gap: 8, marginBottom: 6, flexWrap: 'wrap' },
-  filterChip: {
-    flexDirection: 'row', alignItems: 'center',
-    paddingHorizontal: 11, paddingVertical: 8,
-    borderRadius: 12, borderWidth: 1,
-  },
-  filterChipText: { fontSize: 12, fontWeight: '600', maxWidth: 110 },
-  datePickerContainer: { flexGrow: 1, flexShrink: 1, minWidth: 120 },
-
-  clearFiltersRow: {
-    flexDirection: 'row', alignItems: 'center', gap: 5,
-    alignSelf: 'flex-start', marginBottom: 6, paddingVertical: 2,
-  },
-  clearFiltersText: { fontSize: 12, fontWeight: '700', color: '#7C6FFF' },
-
-  menuBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.45)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    paddingHorizontal: 32,
-  },
-  menuCard: {
-    width: '100%',
-    maxWidth: 340,
-    borderRadius: 18,
-    borderWidth: 1,
-    paddingVertical: 10,
-    paddingHorizontal: 8,
-  },
-  menuTitle: {
-    fontSize: 11, fontWeight: '700', letterSpacing: 1.2,
-    textTransform: 'uppercase',
-    paddingHorizontal: 12, paddingTop: 6, paddingBottom: 8,
-  },
-  menuRow: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-    paddingVertical: 13, paddingHorizontal: 12, borderRadius: 11,
-  },
-  menuRowText: { fontSize: 15, fontWeight: '600' },
-
-  listHeader: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-    marginBottom: 8, marginTop: 2,
-  },
-  sectionAccentRow: { flexDirection: 'row', alignItems: 'center' },
-  sectionAccent: { width: 3, height: 12, borderRadius: 2, marginRight: 7 },
-  sectionTitle: { fontSize: 10, fontWeight: '700', letterSpacing: 2.2 },
-  countBadge: { paddingHorizontal: 11, paddingVertical: 5, borderRadius: 13 },
-  countBadgeText: { fontSize: 12, fontWeight: '700', color: '#7C6FFF' },
-
-  list: { flex: 1 },
-  listContent: { flexGrow: 1 },
-
-  card: {
-    borderRadius: 14, paddingVertical: 10, paddingHorizontal: 12, marginBottom: 8,
-    borderWidth: 1,
-  },
-  cardRow: { flexDirection: 'row', alignItems: 'center' },
-  cardRowStacked: { flexDirection: 'column', alignItems: 'stretch', gap: 10 },
-  cardIdentity: { flexDirection: 'row', alignItems: 'center', flex: 1, minWidth: 0 },
-  avatar: {
-    width: 40, height: 40, borderRadius: 20,
-    alignItems: 'center', justifyContent: 'center', marginRight: 10,
-    overflow: 'hidden',
-  },
-  avatarText: { fontSize: 14, fontWeight: '800', color: '#FFFFFF', letterSpacing: -0.3 },
-  avatarImg: { width: '100%', height: '100%', borderRadius: 20 },
-  cardInfo: { flex: 1, marginRight: 8, minWidth: 0 },
-  staffName: { fontSize: 14, fontWeight: '700', letterSpacing: -0.2, marginBottom: 2 },
-  staffRole: { fontSize: 11, fontWeight: '500' },
-  nameRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 2 },
-  youBadge: { paddingHorizontal: 7, paddingVertical: 2, borderRadius: 8 },
-  youBadgeText: { fontSize: 10, fontWeight: '800', color: '#7C6FFF', letterSpacing: 0.2 },
-
-  segmentTrack: {
-    flexDirection: 'row',
-    borderRadius: 12,
-    borderWidth: 1,
-    padding: 2,
-    gap: 2,
-    alignSelf: 'flex-start',
-  },
-  segmentTrackStretch: {
-    alignSelf: 'stretch',
-  },
-  segmentBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 3,
-    paddingHorizontal: 7,
-    paddingVertical: 7,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: 'transparent',
-    minWidth: 36,
-  },
-  segmentBtnStretch: {
-    flex: 1,
-    minWidth: 0,
-    paddingVertical: 9,
-  },
-  segmentLabel: { fontSize: 11, fontWeight: '800', letterSpacing: 0.2 },
-
-  emptyBox: { alignItems: 'center', paddingTop: 48, gap: 10 },
-  emptyIcon: {
-    width: 72, height: 72, borderRadius: 20,
-    alignItems: 'center', justifyContent: 'center',
-    marginBottom: 4, borderWidth: 1, borderColor: 'rgba(124,111,255,0.2)',
-  },
-  emptyTitle: { fontSize: 17, fontWeight: '700', letterSpacing: -0.3 },
-  emptySub: { fontSize: 13, fontWeight: '500', textAlign: 'center', paddingHorizontal: 40 },
-  emptyClearBtn: {
-    marginTop: 6,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: 12,
-    backgroundColor: 'rgba(124,111,255,0.12)',
-  },
-  emptyClearText: { fontSize: 13, fontWeight: '700', color: '#7C6FFF' },
-
-  footerContainer: {
-    marginTop: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 12,
-    borderRadius: 16,
-    borderWidth: 1,
-    flexDirection: 'column',
-    gap: 10,
-  },
-  quickActions: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  quickBtn: {
-    flex: 1,
-    paddingVertical: 11,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexDirection: 'row',
-    gap: 5,
-  },
-  quickBtnText: {
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  footerRow: {
-    flexDirection: 'row', alignItems: 'center', gap: 12,
-  },
-  footerMeta: { justifyContent: 'center', minWidth: 72 },
-  footerCount: { fontSize: 17, fontWeight: '800', letterSpacing: -0.4 },
-  footerTotal: { fontSize: 13, fontWeight: '500' },
-  footerPct: { fontSize: 11, fontWeight: '600', marginTop: 1 },
-  submitBtn: { flex: 1, borderRadius: 16 },
-  submitGrad: {
-    flexDirection: 'row', height: 50,
-    alignItems: 'center', justifyContent: 'center', borderRadius: 16,
-  },
-  submitText: { fontSize: 15, fontWeight: '700', color: '#FFFFFF', letterSpacing: 0.2 },
+  container: { flex: 1, minWidth: 0, minHeight: 0 },
+  body: { flex: 1, minHeight: 0, width: '100%', maxWidth: 1248, alignSelf: 'center', paddingHorizontal: Spacing.lg },
+  bodyNarrow: { paddingHorizontal: Spacing.md },
+  list: { flex: 1, minHeight: 0 },
+  listContent: { flexGrow: 1, paddingTop: Spacing.md, paddingBottom: Spacing.md },
+  pageHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: Spacing.md, marginBottom: Spacing.md },
+  pageHeadingStacked: { alignItems: 'stretch', flexDirection: 'column' },
+  headingCopy: { minWidth: 0, flexShrink: 1 },
+  pageTitle: { ...Typography.subheading, fontSize: 24, fontWeight: '700', marginBottom: Spacing.xxs },
+  pageSubtitle: { ...Typography.caption },
+  adminActions: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.xs },
+  adminActionsFull: { width: '100%' },
+  adminAction: { flexGrow: 1, minHeight: 44, paddingHorizontal: Spacing.sm, paddingVertical: Spacing.xs, borderRadius: Radii.md, borderWidth: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: Spacing.xxs },
+  adminActionText: { ...Typography.caption, fontWeight: '600' },
+  summaryStrip: { borderWidth: 1, borderRadius: Radii.xl, padding: Spacing.sm, flexDirection: 'row', alignItems: 'center', gap: Spacing.lg, marginBottom: Spacing.md },
+  summaryStacked: { flexDirection: 'column', alignItems: 'stretch', gap: Spacing.md },
+  summaryCopy: { flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0 },
+  summaryCopyStacked: { flexGrow: 0, flexShrink: 0, flexBasis: 'auto' },
+  dateTitle: { ...Typography.title, marginBottom: Spacing.xxs },
+  pctRow: { flexDirection: 'row', alignItems: 'baseline', flexWrap: 'wrap', gap: Spacing.xs },
+  pctText: { ...Typography.stat },
+  pctTextCompact: { ...Typography.subheading, fontWeight: '700' },
+  pctSub: { ...Typography.caption },
+  progressTrack: { height: 4, borderRadius: Radii.pill, marginTop: Spacing.xs, overflow: 'hidden', maxWidth: 320 },
+  progressFill: { height: '100%', borderRadius: Radii.pill },
+  statRow: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.xs, flexGrow: 1 },
+  statCard: { flex: 1, minWidth: 72, borderRadius: Radii.md, borderWidth: 1, paddingHorizontal: Spacing.sm, paddingVertical: Spacing.sm, alignItems: 'center', justifyContent: 'center', gap: Spacing.xxs },
+  statCardCompact: { paddingVertical: Spacing.xs },
+  statValueRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.xs },
+  statValue: { ...Typography.subheading, fontWeight: '700' },
+  statLabel: { ...Typography.caption, fontWeight: '600', textAlign: 'center' },
+  filterPanel: { borderWidth: 1, borderRadius: Radii.lg, padding: Spacing.sm, marginBottom: Spacing.md, gap: Spacing.xs },
+  toolbar: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: Spacing.xs },
+  searchWrap: { flexGrow: 1, flexBasis: 240, minWidth: 0, minHeight: 48, borderRadius: Radii.md, borderWidth: 1, flexDirection: 'row', alignItems: 'center', paddingLeft: Spacing.sm, paddingRight: Spacing.xxs, gap: Spacing.xs },
+  searchFull: { flexBasis: '100%' },
+  searchInput: { flex: 1, minWidth: 0, ...Typography.body, paddingVertical: Spacing.sm, paddingHorizontal: 0 },
+  clearSearch: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  dateControls: { flexDirection: 'row', alignItems: 'center', gap: Spacing.xs, width: 200, flexGrow: 1, maxWidth: 240 },
+  dateControlsFull: { width: '100%', maxWidth: '100%' },
+  datePickerContainer: { flex: 1, minWidth: 0 },
+  datePickerWrapper: { minHeight: 48, borderRadius: Radii.md },
+  todayButton: { minHeight: 44, justifyContent: 'center', paddingHorizontal: Spacing.xs },
+  filterRow: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.xs, flexGrow: 1, flexBasis: 300, maxWidth: 360 },
+  filterRowFull: { flexBasis: '100%', maxWidth: '100%' },
+  filterChip: { flexDirection: 'row', alignItems: 'center', minHeight: 48, flexGrow: 1, flexBasis: 100, minWidth: 0, paddingHorizontal: Spacing.sm, paddingVertical: Spacing.xs, borderRadius: Radii.md, borderWidth: 1, gap: Spacing.xs },
+  filterChipText: { ...Typography.caption, fontWeight: '600', flex: 1 },
+  clearFilters: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', minHeight: 44, paddingHorizontal: Spacing.xs, gap: Spacing.xxs },
+  linkText: { ...Typography.caption, fontWeight: '600', flexShrink: 1 },
+  listHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: Spacing.xs, marginBottom: Spacing.xs },
+  listHeadingCopy: { gap: Spacing.xxs },
+  sectionTitle: { ...Typography.title },
+  resultCount: { ...Typography.caption },
+  bulkButton: { borderWidth: 1, borderRadius: Radii.md, flexDirection: 'row', alignItems: 'center', gap: Spacing.xs, minHeight: 44, paddingHorizontal: Spacing.sm },
+  card: { flexDirection: 'row', alignItems: 'center', gap: Spacing.md, borderWidth: 1, borderRadius: Radii.lg, padding: Spacing.md, marginBottom: Spacing.xs, overflow: 'hidden' },
+  cardStacked: { flexDirection: 'column', alignItems: 'stretch', gap: Spacing.sm },
+  cardIdentity: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: Spacing.sm },
+  avatar: { width: 44, height: 44, borderRadius: Radii.pill, borderWidth: 1, overflow: 'hidden', justifyContent: 'center', alignItems: 'center' },
+  avatarImg: { width: '100%', height: '100%' },
+  avatarText: { ...Typography.title },
+  cardInfo: { flex: 1, minWidth: 0, gap: Spacing.xxs },
+  nameRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.xs },
+  staffName: { ...Typography.title, flexShrink: 1 },
+  staffRole: { ...Typography.caption },
+  punchTime: { ...Typography.caption },
+  youBadge: { borderRadius: Radii.sm, paddingHorizontal: Spacing.xs, paddingVertical: 2 },
+  youText: { ...Typography.caption, fontWeight: '600' },
+  cardControls: { flexDirection: 'row', alignItems: 'center', gap: Spacing.xs, width: 370, maxWidth: '100%' },
+  cardControlsFull: { width: '100%' },
+  editButton: { minWidth: 44, minHeight: 44, borderRadius: Radii.md, alignItems: 'center', justifyContent: 'center' },
+  statusEdge: { position: 'absolute', left: 0, top: Spacing.md, bottom: Spacing.md, width: 3, borderRadius: Radii.pill },
+  segmentTrack: { flex: 1, minWidth: 0, flexDirection: 'row', flexWrap: 'wrap', borderWidth: 1, padding: 3, gap: 3, borderRadius: Radii.md },
+  segmentBtn: { flex: 1, minWidth: 72, minHeight: 44, borderWidth: 1, borderColor: 'transparent', borderRadius: Radii.sm, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 3, paddingHorizontal: Spacing.xxs, paddingVertical: Spacing.xs },
+  segmentLabel: { ...Typography.caption, fontSize: 12, fontWeight: '600', flexShrink: 1 },
+  muted: { opacity: 0.45 },
+  menuBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'center', alignItems: 'center', padding: Spacing.md },
+  menuCard: { width: '100%', maxWidth: 400, maxHeight: '80%', borderRadius: Radii.xl, borderWidth: 1, padding: Spacing.sm },
+  menuHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: Spacing.xs, paddingLeft: Spacing.xs },
+  menuTitle: { ...Typography.title, flexShrink: 1 },
+  menuOptions: { flexGrow: 0 },
+  menuRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 48, paddingHorizontal: Spacing.sm, paddingVertical: Spacing.sm, borderRadius: Radii.md, gap: Spacing.xs },
+  menuRowText: { ...Typography.body, flexShrink: 1 },
+  emptyBox: { alignItems: 'center', paddingVertical: Spacing.xl, paddingHorizontal: Spacing.md, gap: Spacing.sm },
+  emptyIcon: { width: 64, height: 64, borderRadius: Radii.xl, alignItems: 'center', justifyContent: 'center' },
+  emptyTitle: { ...Typography.title, textAlign: 'center' },
+  emptySub: { ...Typography.body, textAlign: 'center', maxWidth: 400 },
+  emptyAction: { minHeight: 44, paddingHorizontal: Spacing.md, paddingVertical: Spacing.sm, borderRadius: Radii.md, justifyContent: 'center' },
+  loadingRows: { gap: Spacing.xs },
+  skeletonRow: { minHeight: 90, borderWidth: 1, borderRadius: Radii.lg, padding: Spacing.md, flexDirection: 'row', alignItems: 'center', gap: Spacing.sm },
+  skeletonAvatar: { width: 44, height: 44, borderRadius: Radii.pill },
+  skeletonCopy: { flex: 1, gap: Spacing.xs },
+  skeletonLine: { width: '60%', maxWidth: 220, height: 14, borderRadius: Radii.sm },
+  skeletonLineShort: { width: '40%', maxWidth: 140, height: 12, borderRadius: Radii.sm },
+  saveBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', borderWidth: 1, borderBottomWidth: 0, borderTopLeftRadius: Radii.lg, borderTopRightRadius: Radii.lg, paddingHorizontal: Spacing.md, paddingTop: Spacing.sm, gap: Spacing.sm },
+  saveBarStacked: { flexDirection: 'column', alignItems: 'stretch' },
+  saveMeta: { flexDirection: 'row', alignItems: 'center', gap: Spacing.xs, flex: 1, minWidth: 0 },
+  saveMetaCopy: { flex: 1, gap: Spacing.xxs },
+  saveTitle: { ...Typography.caption, fontWeight: '600' },
+  saveActions: { flexDirection: 'row', alignItems: 'center', gap: Spacing.xs, width: 320, maxWidth: '100%' },
+  saveActionsFull: { width: '100%' },
+  saveActionsStacked: { flexDirection: 'column', alignItems: 'stretch' },
+  resetButton: { minHeight: 48, minWidth: 64, borderWidth: 1, borderRadius: Radii.md, alignItems: 'center', justifyContent: 'center', paddingHorizontal: Spacing.sm },
+  saveButton: { flex: 1, width: undefined, shadowOpacity: 0, elevation: 0 },
 });

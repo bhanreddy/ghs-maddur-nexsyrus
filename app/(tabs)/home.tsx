@@ -107,6 +107,7 @@ interface HomeTab {
   title: string;
   translationKey?: string;
   subtitleKey: string;
+  subtitle?: string;
   /** Purpose-built claymorphic scene that explains the destination at a glance. */
   image?: ImageSourcePropType;
   /** Code-native fallback for modules that do not need a bitmap illustration. */
@@ -210,6 +211,19 @@ const homeTabs: HomeTab[] = [
     feature: 'comm.messenger', // Requires comm.messenger feature flag
   },
   {
+    key: 'scanMedia',
+    translationKey: '', title: 'Scan Book',
+    subtitleKey: '', subtitle: 'Open a NEX MAXX lesson',
+    image: require('../../assets/images/student-actions/lms-clay.png'),
+    grad: ['#651F34','#651F34','#651F34'], shadow: '#651F34', feature: 'topbar.lms',
+  },
+  {
+    key: 'fluency', translationKey: '', title: 'MAXX Fluency',
+    subtitleKey: '', subtitle: 'Reading practice together',
+    image: require('../../assets/images/student-actions/lms-clay.png'),
+    grad: ['#312E81', '#4338CA', '#6D28D9'], shadow: '#3730A3', feature: 'fluency_improver',
+  },
+  {
     key: 'lms',
     translationKey: 'lMS', title: 'LMS',
     subtitleKey: 'dashboard.featureSubtitles.learning_resources',
@@ -266,6 +280,7 @@ const homeTabs: HomeTab[] = [
 ];
 
 const routeMap: Record<string, string> = {
+  fluency: '/Screen/fluency',
   diary: '/Screen/diary',
   profile: '/Screen/profile',
   complaints: '/Screen/complaints',
@@ -278,6 +293,7 @@ const routeMap: Record<string, string> = {
   projects: '/Screen/scienceProjects',
   test: '/Screen/weekendTest',
   messenger: '/Screen/messages',
+  scanMedia: '/learning/scan',
   lms: '/Screen/lms',
   events: '/Screen/events',
   calendar: '/Screen/calendar',
@@ -1374,7 +1390,7 @@ const HomeScreen = () => {
                         tab={{
                           ...item,
                           title: item.translationKey ? (t(item.translationKey) as string) : item.title,
-                          subtitle: item.subtitleKey ? (t(item.subtitleKey) as string) : (item as any).subtitle || 'Gate Access',
+                          subtitle: item.subtitleKey ? (t(item.subtitleKey) as string) : item.subtitle || 'Gate Access',
                         }}
                         isDark={isDark}
                         cardWidth={cardW}

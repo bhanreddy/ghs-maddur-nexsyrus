@@ -21,7 +21,18 @@ jest.mock('expo-router', () => ({ useLocalSearchParams: () => ({}) }));
 jest.mock('../hooks/useAuth', () => ({ useAuth: () => ({ user: mockUser }) }));
 jest.mock('../hooks/useEffectiveStaffId', () => ({ useEffectiveStaffId: () => mockPortal }));
 jest.mock('../hooks/useTheme', () => ({ useTheme: () => ({ theme: require('../theme/themes').lightTheme, isDark: false }) }));
-jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: () => ({ edit: 'Edit', delete: 'Delete' }) }) }));
+jest.mock('react-i18next', () => {
+  const { staffDiary } = require('../Locale/en.json');
+  return {
+    useTranslation: () => ({
+      t: (key: string, options?: { returnObjects?: boolean }) => {
+        if (key === 'staffDiary' && options?.returnObjects) return staffDiary;
+        if (key.startsWith('staffDiary.')) return staffDiary[key.slice('staffDiary.'.length)] ?? key;
+        return key;
+      },
+    }),
+  };
+});
 jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
 jest.mock('react-native-keyboard-controller', () => ({ KeyboardAvoidingView: 'View', KeyboardAwareScrollView: 'View' }));
 jest.mock('react-native-reanimated', () => require('react-native-reanimated/mock'));

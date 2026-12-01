@@ -1,3 +1,4 @@
+import SelfAttendanceEntry from '../../src/components/attendance/SelfAttendanceEntry';
 import { AppTourQuickAction, TourTarget, TourScrollView } from '@/src/features/app-tour';
 import React, { useState, useEffect, useRef, useMemo, useCallback, memo } from 'react';
 import {
@@ -2608,6 +2609,7 @@ export default function AccountsDashboard() {
           />
         }
       >
+        <SelfAttendanceEntry />
         {dashboardBody}
       </TourScrollView></TourTarget>
     </View>

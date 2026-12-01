@@ -1,0 +1,31 @@
+{
+  "version": "sherpa-onnx-2.0.1",
+  "android": {
+    "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.1/sherpa-onnx-2.0.1.aar",
+    "bytes": 49441341,
+    "sha256": "a8d09d1d32f3eb8520482c6d3d43fae674681c5b050385967c70a3c2c9bf0ee7",
+    "verification": "Downloaded and SHA-256 checked; actual Java/Kotlin API inspected with javap; module compiled against Expo 54/RN 0.81.5 using Android SDK 36. JNI arm64 ELF LOAD alignment inspected as 0x4000. No device execution yet.",
+    "debugBuild": {
+      "path": "android/app/build/outputs/apk/debug/app-debug.apk",
+      "bytes": 437317734,
+      "sha256": "7440a82ddc6ce4c0cd2833a624fbf957dd18bee6b8af2a1b98177518d50f7274",
+      "abis": [
+        "arm64-v8a",
+        "armeabi-v7a",
+        "x86",
+        "x86_64"
+      ],
+      "packagedModelHashesVerified": true,
+      "zipalign16KbPassed": true,
+      "deviceExecutionVerified": false,
+      "note": "Universal debug APK from this dirty workspace; does not establish release size, bundled-JS cold start or device behavior."
+    }
+  },
+  "ios": {
+    "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/xcframework/sherpa-onnx-v2.0.1-ios-static.xcframework.zip",
+    "sha256DeclaredByPublisher": "88aa569f71b7903e0bbdfbe6e2e114b3b95862b1ef0759eea3024f82926d7374",
+    "source": "https://github.com/k2-fsa/sherpa-onnx/blob/v2.0.1/Package.swift",
+    "onnxruntimeVersion": "1.28.2",
+    "verification": "Framework identity and publisher checksum read from official Package.swift; C API verified against official v2.0.1 Swift example. Framework bytes, ONNX dependency, CocoaPods linkage and device execution remain unverified."
+  }
+}

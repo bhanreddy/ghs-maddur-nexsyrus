@@ -1,0 +1,12 @@
+{
+  "extends": "./tsconfig.json",
+  "include": [
+    "app/learning/question-bank.tsx",
+    "app/learning/assessment/[id].tsx",
+    "src/services/questionBankDeliveryService.ts",
+    "src/**/*.d.ts",
+    ".expo/types/**/*.ts",
+    "expo-env.d.ts"
+  ],
+  "exclude": ["**/*.test.ts", "**/*.test.tsx", "src/features/fluency/tests/**"]
+}

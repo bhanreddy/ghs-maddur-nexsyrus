@@ -29,6 +29,8 @@ export default function StaffLayout() {
 
     return (
         <MaterialTopTabs
+            initialRouteName="dashboard"
+            backBehavior="history"
             tabBarPosition="bottom"
             tabBar={(props) => <StaffFooter {...props} />}
             screenOptions={{
@@ -63,6 +65,8 @@ export default function StaffLayout() {
             <MaterialTopTabs.Screen name="events" options={{ ...hiddenScreenOptions, title: 'Events', headerShown: false } as any} />
             <MaterialTopTabs.Screen name="calendar" options={{ ...hiddenScreenOptions, title: 'Calendar', headerShown: false } as any} />
             <MaterialTopTabs.Screen name="academic-today" options={{ ...hiddenScreenOptions, title: 'Academic Today', headerShown: false } as any} />
+            <MaterialTopTabs.Screen name="paper-templates" options={{ ...hiddenScreenOptions, title: 'Paper Templates' } as any} />
+            <MaterialTopTabs.Screen name="academics" options={{ ...hiddenScreenOptions, title: 'Academics Workspace', headerShown: false } as any} />
             <MaterialTopTabs.Screen name="leaves" options={{ ...hiddenScreenOptions, headerShown: false } as any} />
             <MaterialTopTabs.Screen name="lms-upload" options={hiddenScreenOptions} />
             <MaterialTopTabs.Screen name="notices" options={{ ...hiddenScreenOptions, headerShown: false } as any} />

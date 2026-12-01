@@ -10,7 +10,7 @@ import {
   Platform,
   useWindowDimensions,
 } from 'react-native';
-import { useNavigation, useFocusEffect } from 'expo-router';
+import { useRouter, useFocusEffect, type Href } from 'expo-router';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import Animated, { FadeInDown, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
@@ -28,12 +28,12 @@ interface Props {
 }
 
 export default function StaffAttendanceQuickCard({ isDark }: Props) {
-  const navigation = useNavigation();
+  const router = useRouter();
   const { theme } = useTheme();
   const { width, fontScale } = useWindowDimensions();
   const compact = width < 500 || fontScale > 1.3;
-  const openAttendance = (autoAction?: 'check_in' | 'check_out') => {
-    (navigation as any).navigate('attendance', { autoAction });
+  const openAttendance = () => {
+    router.push('/my-attendance' as Href);
   };
   const [loading, setLoading] = useState<boolean>(true);
   const [status, setStatus] = useState<TodayAttendanceStatus | null>(null);
@@ -79,22 +79,8 @@ export default function StaffAttendanceQuickCard({ isDark }: Props) {
   };
 
   const handleActionPress = () => {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    if (!status) {
-      openAttendance();
-      return;
-    }
-    if (status.device_registration_status !== 'approved') {
-      openAttendance();
-      return;
-    }
-    if (status.can_check_in) {
-      openAttendance('check_in');
-    } else if (status.can_check_out) {
-      openAttendance('check_out');
-    } else {
-      openAttendance();
-    }
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+    openAttendance();
   };
 
   const ink = theme.colors.textStrong;
@@ -242,9 +228,9 @@ export default function StaffAttendanceQuickCard({ isDark }: Props) {
   return (
     <Animated.View
       entering={FadeInDown.duration(300)}
-      style={[animStyle, styles.wrap]}
+      style={styles.wrap}
     >
-      <Pressable
+      <Animated.View style={animStyle}><Pressable
         accessibilityRole="button"
         accessibilityLabel="Open My Attendance"
         onPress={handlePressCard}
@@ -334,7 +320,7 @@ export default function StaffAttendanceQuickCard({ isDark }: Props) {
           </View>
         )}
         </View>
-      </Pressable>
+      </Pressable></Animated.View>
     </Animated.View>
   );
 }

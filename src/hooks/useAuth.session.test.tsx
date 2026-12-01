@@ -1,4 +1,15 @@
 /* eslint-disable import/first, @typescript-eslint/no-require-imports */
+const mockDispatch = jest.fn();
+const mockRootNavigation = {
+  isReady: () => true,
+  getRootState: () => ({
+    key: 'app-stack', index: 1, type: 'stack', stale: false,
+    routeNames: ['admin', 'staff', 'accounts', '(tabs)', 'driver', 'library'],
+    routes: [{ name: 'admin', key: 'admin-exams' }, { name: 'staff', key: 'staff-home' }],
+  }),
+  dispatch: mockDispatch,
+};
+jest.mock('expo-router', () => ({ useNavigationContainerRef: () => mockRootNavigation }));
 jest.mock('../services/driverLocationTask', () => ({ stopDriverLocationUpdates: jest.fn(async () => {}), reconcileDriverTracking: jest.fn(async () => {}) }));
 jest.mock('../services/supabaseConfig', () => ({ supabase: { auth: {
   startAutoRefresh: jest.fn(), stopAutoRefresh: jest.fn(), onAuthStateChange: jest.fn(),
@@ -6,6 +17,8 @@ jest.mock('../services/supabaseConfig', () => ({ supabase: { auth: {
 jest.mock('../services/authService', () => ({ AuthService: {
   switchAccount: jest.fn(), getSession: jest.fn(), getStoredSession: jest.fn(), restorePersistedSession: jest.fn(),
   refreshSession: jest.fn(), adoptRefreshedSession: jest.fn(), signOut: jest.fn(async () => {}),
+  applyPortalContext: jest.fn(),
+  signIn: jest.fn(), signInWithQr: jest.fn(),
 }, isInternalSessionSwap: jest.fn(() => false) }));
 jest.mock('../constants/school', () => ({ SCHOOL_ID: 12 }));
 jest.mock('../services/apiClient', () => ({ suppressTransientApiAlerts: jest.fn() }));
@@ -30,6 +43,7 @@ import { supabase } from '../services/supabaseConfig';
 import { stopDriverLocationUpdates } from '../services/driverLocationTask';
 import { requireFingerprintForVaultAccount } from '../services/fingerprintGate';
 import { SessionPolicy } from '../services/sessionPolicyService';
+import { switchPortalContext as switchPortalContextApi } from '../services/contextService';
 const renderer = require('react-test-renderer');
 const { act } = renderer;
 
@@ -195,8 +209,98 @@ it('switches non-driver accounts without waiting for GPS cleanup or diagnostic w
   expect(completed).toBe(true);
   expect(context.user?.userId).toBe('staff-2');
   expect(context.loading).toBe(false);
+  expect(mockDispatch).toHaveBeenCalledWith(expect.objectContaining({
+    type: 'RESET', target: 'app-stack',
+    payload: { index: 0, routes: [{ name: 'staff', state: { index: 0, routes: [{ name: 'dashboard' }] } }] },
+  }));
   // The tracking effect still cleans up in the background after the switch.
   expect(stopDriverLocationUpdates).toHaveBeenCalledTimes(1);
+});
+
+it('clears history before returning a switched account to notification navigation', async () => {
+  await mount();
+  const target = { ...saved, validatedUser: { ...saved.validatedUser, userId: 'accounts-1', role: { code: 'accountant' } } };
+  (requireFingerprintForVaultAccount as jest.Mock).mockResolvedValue({ allowed: true });
+  (AuthService.switchAccount as jest.Mock).mockResolvedValue({ session: target });
+  await act(async () => {
+    await context.switchAccount('accounts-1');
+    expect(mockDispatch).toHaveBeenCalledWith(expect.objectContaining({
+      type: 'RESET', target: 'app-stack',
+      payload: { index: 0, routes: [{ name: 'accounts', state: { index: 0, routes: [{ name: 'dashboard' }] } }] },
+    }));
+  });
+});
+
+it('leaves navigation untouched after a failed or cancelled account switch', async () => {
+  await mount();
+  (requireFingerprintForVaultAccount as jest.Mock).mockResolvedValueOnce({ allowed: false });
+  await act(async () => { await context.switchAccount('other-account'); });
+  (requireFingerprintForVaultAccount as jest.Mock).mockResolvedValueOnce({ allowed: true });
+  (AuthService.switchAccount as jest.Mock).mockResolvedValueOnce({ error: 'Unavailable' });
+  await act(async () => { await context.switchAccount('other-account'); });
+  expect(mockDispatch).not.toHaveBeenCalled();
+});
+
+it('drops the old portal history when switching profiles under the same login', async () => {
+  await mount();
+  const payload = { activeContextId: 'parent-profile', activeContext: { id: 'parent-profile' }, groups: [], total: 1 };
+  (switchPortalContextApi as jest.Mock).mockResolvedValue(payload);
+  (AuthService.applyPortalContext as jest.Mock).mockResolvedValue({
+    ...saved, validatedUser: { ...saved.validatedUser, role: { code: 'parent' } },
+  });
+  await act(async () => { await context.switchPortalContext('parent-profile'); });
+  expect(mockDispatch).toHaveBeenCalledWith(expect.objectContaining({
+    type: 'RESET', target: 'app-stack',
+    payload: { index: 0, routes: [{ name: '(tabs)', state: { index: 0, routes: [{ name: 'home' }] } }] },
+  }));
+});
+
+it('preserves deep-link history during ordinary session restoration and refresh', async () => {
+  await mount();
+  authEvent('TOKEN_REFRESHED', saved.supabaseSession);
+  await tick();
+  expect(mockDispatch).not.toHaveBeenCalled();
+});
+
+it.each(['password', 'QR'])('drops old history after a successful %s login', async method => {
+  await mount();
+  (AuthService.signIn as jest.Mock).mockResolvedValue({ session: saved });
+  (AuthService.signInWithQr as jest.Mock).mockResolvedValue({ session: saved });
+  await act(async () => {
+    if (method === 'password') await context.signIn('staff@example.test', 'password');
+    else await context.signInWithQr('qr-payload');
+  });
+  expect(mockDispatch).toHaveBeenCalledWith(expect.objectContaining({ type: 'RESET', target: 'app-stack' }));
+});
+
+it('completes staff password sign-in while session metadata storage is stalled', async () => {
+  (AuthService.getSession as jest.Mock).mockResolvedValue(null);
+  (AuthService.signIn as jest.Mock).mockResolvedValue({ session: saved });
+  (SessionPolicy.startSession as jest.Mock).mockReturnValue(new Promise(() => {}));
+  await mount();
+  let result: Awaited<ReturnType<typeof context.signIn>> | undefined;
+  await act(async () => {
+    void context.signIn('staff@example.test', 'password').then((value) => { result = value; });
+  });
+  expect(result?.session).toBe(saved);
+  expect(context.user?.role.code).toBe('staff');
+  expect(context.loading).toBe(false);
+});
+
+it('keeps the login form available for progress feedback and credential errors', async () => {
+  (AuthService.getSession as jest.Mock).mockResolvedValue(null);
+  let rejectCredentials!: (value: { error: string }) => void;
+  (AuthService.signIn as jest.Mock).mockReturnValue(new Promise((resolve) => { rejectCredentials = resolve; }));
+  await mount();
+  let result: ReturnType<typeof context.signIn>;
+  await act(async () => { result = context.signIn('staff@example.test', 'bad-password'); });
+  expect(context.loading).toBe(false);
+  expect(context.user).toBeNull();
+  await act(async () => {
+    rejectCredentials({ error: 'Invalid credentials' });
+    await expect(result).resolves.toEqual({ error: 'Invalid credentials' });
+  });
+  expect(mockDispatch).not.toHaveBeenCalled();
 });
 
 it('waits for driver tracking to stop before changing the live account', async () => {

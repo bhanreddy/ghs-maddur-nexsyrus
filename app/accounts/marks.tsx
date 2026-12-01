@@ -243,7 +243,9 @@ export default function AccountsMarksExportScreen() {
             </View>}
             <View style={styles.exportCard}>
               <View style={styles.actionHeading}><Ionicons name="download-outline" size={19} color="#2563EB" /><Text style={styles.filtersTitle}>Excel workbook</Text></View>
-              <Text style={styles.actionHint}>One workbook for the selected classes and sections, including marks, grades, totals, percentages and original class ranks.</Text>
+              <Text style={styles.actionHint}>{selectedExam.exam_type === 'special'
+                ? 'Includes marks, CCE grades, percentages and GPA by subject. CGPA averages the subject GPAs once results are complete.'
+                : 'One workbook for the selected classes and sections, including marks, grades, totals, percentages and original class ranks.'}</Text>
               <View style={styles.modeNote}>
                 <Text style={styles.modeTitle}>Original marks</Text>
                 <Text style={styles.actionHint}>Excel always uses saved marks. Exam, class, section and result filters apply to this download.</Text>

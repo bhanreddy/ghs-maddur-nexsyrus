@@ -1,3 +1,4 @@
+import SelfAttendanceEntry from '../../src/components/attendance/SelfAttendanceEntry';
 import { AppTourQuickAction, TourTarget, TourCondition, TourScrollView } from '@/src/features/app-tour';
 import * as Crypto from 'expo-crypto';
 import { useTransportPolling } from '../../src/hooks/useTransportPolling';
@@ -528,6 +529,7 @@ export default function DriverDashboard() {
           </View>
         }
 
+        <SelfAttendanceEntry />
         {/* ═══════ Compact identity ═══════ */}
         <Animated.View entering={FadeInDown.duration(320)} style={s.identityBlock}>
           <Text style={s.dateEyebrow}>

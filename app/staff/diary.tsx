@@ -52,6 +52,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Radii, Spacing, Typography, Theme, Surfaces } from '../../src/theme/themes';
 import LogoLoader from '../../src/components/LogoLoader';
 import { alertCompat } from '../../src/utils/crossPlatformAlert';
+import { DiaryDeleteButton } from '../../src/components/diary/DiaryDeleteButton';
 import {
   DiaryHistoryTabSwitcher,
   DiaryHistoryDatePickerSheet,
@@ -245,6 +246,9 @@ export default function StaffDiary() {
   const [busy, setBusy] = useState(false);
 
   const [diaryEntries, setDiaryEntries] = useState<DiaryEntry[]>([]);
+  const deletedDiaryIds = useRef(new Set<string>());
+  const pendingDelete = useRef<string | null>(null);
+  const [deletingDiaryId, setDeletingDiaryId] = useState<string | null>(null);
   const todayAnchor = useMemo(() => new Date(), []);
   const todayYmd = useMemo(() => toYmd(todayAnchor), [todayAnchor]);
   const priorDates = useMemo(() => priorHistoryYmds(todayAnchor, DIARY_PHOTO_HISTORY_PRIOR_DAYS), [todayAnchor]);
@@ -373,7 +377,7 @@ export default function StaffDiary() {
       const cached = await persistentQueryCache.read<{ current: SmartCurrentClass | null; recent: SmartRecentEntry[] }>(teacherId, 'smart_diary_context');
       if (cached?.data && alive) {
         setCurrent(cached.data.current);
-        setRecent(cached.data.recent || []);
+        setRecent((cached.data.recent || []).filter((entry) => !deletedDiaryIds.current.has(entry.id)));
         setLoading(false);
       }
       const pending = await readPendingClassDiary(teacherId);
@@ -393,7 +397,7 @@ export default function StaffDiary() {
       const [context, assignmentData, history, templateData] = await Promise.all([
         SmartDiaryService.getContext().catch(() => null),
         TeacherService.getMyClasses().catch(() => []),
-        DiaryService.getAll({ from_date: priorDates[priorDates.length - 1], to_date: todayYmd }).catch(() => []),
+        DiaryService.getAll({ from_date: priorDates[priorDates.length - 1], to_date: todayYmd }).catch(() => null),
         SmartDiaryService.getTemplates().catch(() => null),
       ]);
       const unique = Array.isArray(assignmentData) ? assignmentData : [];
@@ -410,7 +414,8 @@ export default function StaffDiary() {
           source: 'manual',
         });
       }
-      if (context?.recent) setRecent(context.recent);
+      const liveRecent = context?.recent?.filter((entry) => !deletedDiaryIds.current.has(entry.id));
+      if (liveRecent) setRecent(liveRecent);
       if (context?.suggestion) {
         setSuggestion(context.suggestion.label);
         setSuggestionId(context.suggestion.diary_id);
@@ -421,14 +426,16 @@ export default function StaffDiary() {
           setClassDiaryClass(context.class_teacher_sections[0]);
         }
       }
-      setDiaryEntries(Array.isArray(history) ? history.map(normalizeDiaryEntry) : []);
+      if (Array.isArray(history)) {
+        setDiaryEntries(history.filter((entry) => !deletedDiaryIds.current.has(entry.id)).map(normalizeDiaryEntry));
+      }
       if (templateData) {
         setTemplates(mergeTemplateCatalog(SYSTEM_TEMPLATES as unknown as DiaryTemplate[], templateData));
         setMyTemplates(templateData.mine || []);
         setSchoolTemplates(templateData.school || []);
         setFavourites(templateData.favourites || []);
       }
-      void cacheContext({ current: context?.current || current, recent: context?.recent || [] });
+      void cacheContext({ current: context?.current || current, recent: liveRecent || [] });
     } catch {
       // Cached UI remains interactive.
     } finally {
@@ -907,24 +914,45 @@ export default function StaffDiary() {
     }
   };
 
-  const handleDelete = (entry: DiaryEntry) => {
-    alertCompat(TE.confirmDeleteTitle, TE.confirmDeleteMessage, [
+  const handleDelete = (entry: DiaryEntry | SmartRecentEntry) => {
+    if (!canWrite || pendingDelete.current || deletedDiaryIds.current.has(entry.id)) return;
+
+    const title = entry.title?.trim() || entry.subject_name;
+    const message = title ? `${title}\n\n${TE.confirmDeleteMessage}` : TE.confirmDeleteMessage;
+    alertCompat(TE.confirmDeleteTitle, message, [
       { text: TE.cancelEdit, style: 'cancel' },
       {
         text: TE.delete,
         style: 'destructive',
         onPress: async () => {
+          if (pendingDelete.current || deletedDiaryIds.current.has(entry.id)) return;
+          pendingDelete.current = entry.id;
+          setDeletingDiaryId(entry.id);
           try {
             await DiaryService.delete(entry.id);
+            deletedDiaryIds.current.add(entry.id);
+            setDiaryEntries((entries) => entries.filter((item) => item.id !== entry.id));
+            setRecent((entries) => entries.filter((item) => item.id !== entry.id));
             toast(TE.successDelete);
             void loadLive();
-          } catch (error: any) {
-            alertCompat('Error', error.message || TE.errDelete);
+          } catch (error) {
+            alertCompat(TE.errDelete, error instanceof Error ? error.message : undefined);
+          } finally {
+            pendingDelete.current = null;
+            setDeletingDiaryId(null);
           }
         },
       },
     ]);
   };
+
+  const renderDeleteAction = (entry: DiaryEntry | SmartRecentEntry) => canWrite ? (
+    <DiaryDeleteButton
+      onPress={() => handleDelete(entry)}
+      disabled={deletingDiaryId !== null}
+      pending={deletingDiaryId === entry.id}
+    />
+  ) : null;
 
   const beginClassDiaryUpload = () => {
     if (!canWrite) return;
@@ -1233,7 +1261,7 @@ export default function StaffDiary() {
               )}
             </Animated.View></TourTarget>
 
-            {suggestion && suggestionId ? (
+            {suggestion && recent.some((item) => item.id === suggestionId) ? (
               <PressScale onPress={() => {
                 const found = recent.find((item) => item.id === suggestionId);
                 if (found) void reuseEntry(found, 'reuse');
@@ -1414,12 +1442,7 @@ export default function StaffDiary() {
                               <Text style={[styles.actionPillText, { color: theme.colors.textSecondary }]}>Send to Class</Text>
                             </View>
                           </PressScale>
-                          <PressScale onPress={() => handleDelete(item)}>
-                            <View style={[styles.actionPill, { backgroundColor: isDark ? 'rgba(220,38,38,0.12)' : '#FEF2F2' }]}>
-                              <Ionicons name="trash-outline" size={13} color="#DC2626" style={{ marginRight: 4 }} />
-                              <Text style={[styles.actionPillText, { color: '#DC2626' }]}>Delete</Text>
-                            </View>
-                          </PressScale>
+                          {renderDeleteAction(item)}
                         </View>
                       </View>
                     </View>
@@ -1523,6 +1546,7 @@ export default function StaffDiary() {
                         <Text style={[styles.actionPillText, { color: theme.colors.textSecondary }]}>View</Text>
                       </View>
                     </PressScale>
+                    {renderDeleteAction(item)}
                   </View>
                 </View>
               );
@@ -1541,7 +1565,7 @@ export default function StaffDiary() {
                 void reuseEntry(entry, 'edit');
                 setActiveTab('today');
               }}
-              onDelete={handleDelete}
+              renderDeleteAction={renderDeleteAction}
               onOpenPhoto={openPhotoViewer}
               labels={TE}
             />
@@ -2714,11 +2738,11 @@ function Sheet({
 }
 
 function HomeworkDayList({
-  theme, isDark, styles, diaryEntries, displayYmd, onEdit, onDelete, onOpenPhoto, labels,
+  theme, isDark, styles, diaryEntries, displayYmd, onEdit, renderDeleteAction, onOpenPhoto, labels,
 }: {
   theme: Theme; isDark: boolean; styles: ReturnType<typeof getStyles>;
   diaryEntries: DiaryEntry[]; displayYmd: string;
-  onEdit: (entry: DiaryEntry) => void; onDelete: (entry: DiaryEntry) => void;
+  onEdit: (entry: DiaryEntry) => void; renderDeleteAction: (entry: DiaryEntry) => React.ReactNode;
   onOpenPhoto: (photos: string[]) => void;
   labels: Record<string, string>;
 }) {
@@ -2755,7 +2779,7 @@ function HomeworkDayList({
               )}
               <View style={styles.actionRow}>
                 <PressScale onPress={() => onEdit(item)}><Text style={[styles.editText, { color: theme.colors.primary }]}>{labels.edit}</Text></PressScale>
-                <PressScale onPress={() => onDelete(item)}><Text style={[styles.editText, { color: theme.colors.danger }]}>{labels.delete}</Text></PressScale>
+                {renderDeleteAction(item)}
               </View>
             </View>
           </View>
@@ -3152,6 +3176,8 @@ const getStyles = (theme: Theme, isDark: boolean, isWide: boolean) => StyleSheet
   },
   todayActionsRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
     gap: 8,
     marginTop: 6,
   },
@@ -3184,7 +3210,7 @@ const getStyles = (theme: Theme, isDark: boolean, isWide: boolean) => StyleSheet
   recentPhoto: { width: '100%', height: 168, borderRadius: Radii.lg, marginTop: 8, marginBottom: 8, backgroundColor: 'rgba(15,23,42,0.06)' },
   recentMeta: { fontSize: 12, fontWeight: '600', marginBottom: 4 },
   recentBody: { fontSize: 14.5, fontWeight: '700', letterSpacing: -0.2 },
-  recentActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 10 },
+  recentActions: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginTop: 10 },
   actionPill: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -3221,7 +3247,7 @@ const getStyles = (theme: Theme, isDark: boolean, isWide: boolean) => StyleSheet
   postClass: { fontSize: 12, fontWeight: '800', marginBottom: 4 },
   postTitle: { fontSize: 16, fontWeight: '800', marginBottom: 4 },
   postContent: { fontSize: 14, lineHeight: 20 },
-  actionRow: { flexDirection: 'row', gap: 14, marginTop: 10 },
+  actionRow: { flexDirection: 'row', alignItems: 'center', gap: 14, marginTop: 10 },
   editText: { fontSize: 13, fontWeight: '800' },
   galleryLink: { fontSize: 13, fontWeight: '700' },
 

@@ -1,0 +1,52 @@
+diff --git a/node_modules/expo-font/src/ExpoFontLoader.web.ts b/node_modules/expo-font/src/ExpoFontLoader.web.ts
+--- a/node_modules/expo-font/src/ExpoFontLoader.web.ts
++++ b/node_modules/expo-font/src/ExpoFontLoader.web.ts
+@@ -169,11 +169,21 @@
+     }
+ 
+     const style = getStyleElement();
+-    document.head!.appendChild(style);
++    if (!style.isConnected) {
++      document.head!.appendChild(style);
++    }
+ 
+     const res = getFontFaceRulesMatchingResource(fontFamilyName, resource);
+     if (!res.length) {
+       _createWebStyle(fontFamilyName, resource);
++    }
++
++    // Load the actual font bytes instead of probing for Latin characters.
++    // Icon fonts may not contain the observer's default "BESbswy" string.
++    // Keep CSS registration above for rendering, SSR hydration, and unloading.
++    if (typeof FontFace === 'function') {
++      const face = new FontFace(fontFamilyName, `url(${JSON.stringify(resource.uri)})`);
++      return face.load().then(() => {});
+     }
+ 
+     if (!isFontLoadingListenerSupported()) {
+diff --git a/node_modules/expo-font/build/ExpoFontLoader.web.js b/node_modules/expo-font/build/ExpoFontLoader.web.js
+--- a/node_modules/expo-font/build/ExpoFontLoader.web.js
++++ b/node_modules/expo-font/build/ExpoFontLoader.web.js
+@@ -128,11 +128,21 @@
+             throw new CodedError('ERR_WEB_ENVIRONMENT', `The browser's \`document.head\` element doesn't support injecting fonts.`);
+         }
+         const style = getStyleElement();
+-        document.head.appendChild(style);
++        if (!style.isConnected) {
++          document.head.appendChild(style);
++        }
+         const res = getFontFaceRulesMatchingResource(fontFamilyName, resource);
+         if (!res.length) {
+             _createWebStyle(fontFamilyName, resource);
+         }
++        // Load the actual font bytes instead of probing for Latin characters.
++        // Icon fonts may not contain the observer's default "BESbswy" string.
++        // Keep CSS registration above for rendering, SSR hydration, and unloading.
++        if (typeof FontFace === 'function') {
++          const face = new FontFace(fontFamilyName, `url(${JSON.stringify(resource.uri)})`);
++          return face.load().then(() => {});
++        }
++
+         if (!isFontLoadingListenerSupported()) {
+             return Promise.resolve();
+         }

@@ -1,5 +1,5 @@
 import { TourTarget, TourScrollView } from '@/src/features/app-tour';
-import React, { useCallback, useState, useEffect } from 'react';
+import React, { useCallback, useState, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -10,15 +10,19 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from 'expo-router';
+import { useTranslation } from 'react-i18next';
+import Toast from 'react-native-toast-message';
 import { useTheme } from '../../../src/hooks/useTheme';
 import AdminHeader from '../../../src/components/AdminHeader';
 import LogoLoader from '../../../src/components/LogoLoader';
 import AppDatePicker, { toYMD } from '../../../src/components/AppDatePicker';
 import { ClassService, ClassInfo, Section } from '../../../src/services/classService';
 import { api } from '../../../src/services/apiClient';
+import { DiaryService } from '../../../src/services/commonServices';
 import { alertCompat } from '../../../src/utils/crossPlatformAlert';
 import Animated, { FadeInDown, ZoomIn } from 'react-native-reanimated';
 import { DiaryPhotoStrip, diaryPhotoUrls, diarySourceLabel, isPhotoOnlyDiary } from '../../../src/components/diary/DiaryPhotoStrip';
+import { DiaryDeleteButton } from '../../../src/components/diary/DiaryDeleteButton';
 
 interface DiaryEntry {
   id: string;
@@ -36,6 +40,7 @@ interface DiaryEntry {
 
 export default function AdminDiaryHistoryScreen() {
   const { theme, isDark } = useTheme();
+  const { t } = useTranslation();
 
   // Theme colors
   const pageBg = isDark ? '#0E0F1A' : '#F2F3F8';
@@ -56,6 +61,9 @@ export default function AdminDiaryHistoryScreen() {
   const [selectedDate, setSelectedDate] = useState<string>(toYMD(new Date()));
   
   const [entries, setEntries] = useState<DiaryEntry[]>([]);
+  const deletedDiaryIds = useRef(new Set<string>());
+  const pendingDelete = useRef<string | null>(null);
+  const [deletingDiaryId, setDeletingDiaryId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -84,7 +92,7 @@ export default function AdminDiaryHistoryScreen() {
       if (selectedSection) params.section_id = selectedSection;
       
       const data = await api.get<DiaryEntry[]>('/admin/diary/history', params);
-      setEntries(data || []);
+      setEntries((data || []).filter((entry) => !deletedDiaryIds.current.has(entry.id)));
     } catch (err: any) {
       alertCompat('Error', err.message || 'Failed to fetch history');
     } finally {
@@ -102,6 +110,36 @@ export default function AdminDiaryHistoryScreen() {
   const onRefresh = () => {
     setRefreshing(true);
     fetchHistory();
+  };
+
+  const handleDelete = (entry: DiaryEntry) => {
+    if (pendingDelete.current || deletedDiaryIds.current.has(entry.id)) return;
+
+    const title = entry.title?.trim() || entry.subject_name;
+    const message = t('staffDiary.confirmDeleteMessage');
+    alertCompat(t('staffDiary.confirmDeleteTitle'), title ? `${title}\n\n${message}` : message, [
+      { text: t('staffDiary.cancelEdit'), style: 'cancel' },
+      {
+        text: t('staffDiary.delete'),
+        style: 'destructive',
+        onPress: async () => {
+          if (pendingDelete.current || deletedDiaryIds.current.has(entry.id)) return;
+          pendingDelete.current = entry.id;
+          setDeletingDiaryId(entry.id);
+          try {
+            await DiaryService.delete(entry.id);
+            deletedDiaryIds.current.add(entry.id);
+            setEntries((items) => items.filter((item) => item.id !== entry.id));
+            Toast.show({ type: 'success', text1: t('staffDiary.successDelete') });
+          } catch (error) {
+            alertCompat(t('staffDiary.errDelete'), error instanceof Error ? error.message : undefined);
+          } finally {
+            pendingDelete.current = null;
+            setDeletingDiaryId(null);
+          }
+        },
+      },
+    ]);
   };
 
   return (
@@ -232,6 +270,13 @@ export default function AdminDiaryHistoryScreen() {
                   <Text style={[styles.content, { color: titleColor }]}>{entry.content}</Text>
                 )}
                 <DiaryPhotoStrip attachments={entry.attachments} hintColor={subColor} />
+                <View style={styles.cardActions}>
+                  <DiaryDeleteButton
+                    onPress={() => handleDelete(entry)}
+                    disabled={deletingDiaryId !== null}
+                    pending={deletingDiaryId === entry.id}
+                  />
+                </View>
               </Animated.View>
             );
           })
@@ -345,6 +390,7 @@ const styles = StyleSheet.create({
     height: 1,
     marginVertical: 12,
   },
+  cardActions: { alignItems: 'flex-end' },
   content: {
     fontSize: 15,
     lineHeight: 22,

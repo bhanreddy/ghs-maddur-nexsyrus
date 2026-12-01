@@ -1,5 +1,7 @@
 import { stopDriverLocationUpdates, reconcileDriverTracking } from '../services/driverLocationTask';
 import React, { createContext, useContext, useEffect, useState, useRef } from 'react';
+import { useNavigationContainerRef } from 'expo-router';
+import { resetPortalNavigation } from '../utils/portalNavigation';
 import { AppState, AppStateStatus, Platform } from 'react-native';
 import { supabase } from '../services/supabaseConfig';
 import { AuthService, isInternalSessionSwap } from '../services/authService';
@@ -94,6 +96,7 @@ const AuthContext = createContext<AuthContextType>({
 });
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const rootNavigation = useNavigationContainerRef();
   const [session, setSession] = useState<AuthSession | null>(null);
   const [loading, setLoading] = useState(true);
   const [authChecked, setAuthChecked] = useState(false);
@@ -456,24 +459,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const signIn = async (email: string, pass: string) => {
     signingOut.current = false;
-    setLoading(true);
-    try {
-      const result = await AuthService.signIn(email, pass);
-      if (result.session) {
-        setSession(result.session);
-        // Record the role so the role-based session policy + the student
-        // 401-suppression guard in apiClient/sessionManager work. Without this
-        // the policy layer stays empty and parents (student role) get evicted
-        // on the first transient 401.
-        const roleCode = result.session.validatedUser?.role?.code;
-        if (roleCode) {
-          await SessionPolicy.startSession(roleCode as any);
-        }
+    const result = await AuthService.signIn(email, pass);
+    if (result.session) {
+      authSessionSnapshotRef.current = result.session;
+      sessionRef.current = result.session;
+      setSession(result.session);
+      const roleCode = result.session.validatedUser?.role?.code;
+      if (roleCode) {
+        resetPortalNavigation(rootNavigation, roleCode, { retainAuthRoute: true });
+        // Session metadata is diagnostic. The login form owns submit progress.
+        void SessionPolicy.startSession(roleCode as any).catch(() => {});
       }
-      return result;
-    } finally {
-      setLoading(false);
     }
+    return result;
   };
 
   const signInWithQr = async (qrPayload: string) => {
@@ -482,9 +480,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     try {
       const result = await AuthService.signInWithQr(qrPayload);
       if (result.session) {
+        authSessionSnapshotRef.current = result.session;
+        sessionRef.current = result.session;
         setSession(result.session);
         const roleCode = result.session.validatedUser?.role?.code;
-        if (roleCode) await SessionPolicy.startSession(roleCode as any);
+        if (roleCode) {
+          resetPortalNavigation(rootNavigation, roleCode, { retainAuthRoute: true });
+          await SessionPolicy.startSession(roleCode as any);
+        }
       }
       return result;
     } finally {
@@ -558,6 +561,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const roleCode = result.session.validatedUser?.role?.code;
       if (roleCode) {
         // Diagnostic metadata must not delay navigation after auth is committed.
+        // Reset synchronously before callers push a notification destination or
+        // replace the switcher. replace alone leaves other accounts underneath.
+        resetPortalNavigation(rootNavigation, roleCode);
         void SessionPolicy.startSession(roleCode as any).catch(() => {});
       }
       try {
@@ -610,9 +616,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (payload.activeContext) {
       const updated = await AuthService.applyPortalContext(payload.activeContext, payload);
       if (updated) {
+        authSessionSnapshotRef.current = updated;
+        sessionRef.current = updated;
         setSession(updated);
         const roleCode = updated.validatedUser?.role?.code;
         if (roleCode) {
+          resetPortalNavigation(rootNavigation, roleCode);
           await SessionPolicy.startSession(roleCode as any);
         }
       }

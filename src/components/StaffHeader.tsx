@@ -1,6 +1,6 @@
 import { AppTourHeaderButton, TourTarget } from '@/src/features/app-tour';
 import React, { useState } from 'react';
-import { View, Text, StyleSheet, Platform } from 'react-native';
+import { View, Text, StyleSheet, Platform, Pressable } from 'react-native';
 import { Feather, Ionicons } from '@expo/vector-icons';
 import * as Haptics from '../utils/haptics';
 import { useNavigation, useRouter } from 'expo-router';
@@ -29,6 +29,8 @@ interface StaffHeaderProps {
     onMenuPress?: () => void;
     onBack?: () => void;
     scrollY?: SharedValue<number>;
+    /** Focused form toolbar: back, title, and optional portal menu. */
+    minimal?: boolean;
 }
 
 const StaffHeader: React.FC<StaffHeaderProps> = ({
@@ -40,7 +42,8 @@ const StaffHeader: React.FC<StaffHeaderProps> = ({
     showBackButton = false,
     onMenuPress,
     onBack,
-    scrollY
+    scrollY,
+    minimal = false,
 }) => {
     const router = useRouter();
     const flat = useFlatSurface();
@@ -111,6 +114,15 @@ const StaffHeader: React.FC<StaffHeaderProps> = ({
         else if (isViewingAsAdmin) void exitStaffPortalToAdmin();
         else router.push({ pathname: '/staff/dashboard', params: viewAsParams } as any);
     };
+
+    if (minimal) return <View style={[styles.minimalHeader, { backgroundColor: theme.colors.card, borderBottomColor: theme.colors.border }]}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Go back" onPress={runBack} style={({ pressed }) => [styles.minimalAction, { opacity: pressed ? 0.5 : 1 }]}>
+            <Ionicons name="arrow-back" size={22} color={theme.colors.textStrong} />
+        </Pressable>
+        <Text accessibilityRole="header" style={[styles.minimalTitle, { color: theme.colors.textStrong }]}>{title}</Text>
+        {showMenuButton ? <Pressable accessibilityRole="button" accessibilityLabel={portal === 'library' ? 'Open librarian tools' : 'Open staff tools'} onPress={handleMenuPress} style={({ pressed }) => [styles.minimalAction, { opacity: pressed ? 0.5 : 1 }]}><Feather name="menu" size={21} color={theme.colors.textStrong} /></Pressable> : <View style={styles.minimalAction} />}
+        {menuVisible && <StaffToolsDrawer onClose={() => setMenuVisible(false)} portal={portal} photoUrl={user?.photoUrl} />}
+    </View>;
 
     return (
         <Animated.View style={[
@@ -197,6 +209,9 @@ const StaffHeader: React.FC<StaffHeaderProps> = ({
 };
 
 const styles = StyleSheet.create({
+    minimalHeader: { minHeight: 60, paddingHorizontal: Spacing.xs, flexDirection: 'row', alignItems: 'center', borderBottomWidth: StyleSheet.hairlineWidth },
+    minimalAction: { width: 44, minHeight: 44, justifyContent: 'center', alignItems: 'center' },
+    minimalTitle: { flex: 1, textAlign: 'center', fontSize: 18, fontWeight: '600', letterSpacing: -0.3 },
     container: {
         paddingHorizontal: Spacing.md,
         paddingBottom: Spacing.sm,

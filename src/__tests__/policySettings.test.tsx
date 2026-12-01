@@ -1,0 +1,78 @@
+/* eslint-disable @typescript-eslint/no-require-imports */
+import React from 'react';
+import { Alert, Text, TextInput } from 'react-native';
+import UPISettingsScreen from '../screens/UPISettingsScreen';
+import VisitorSettings from '../../app/admin/visitors/settings';
+import { SettingsAction, SettingsToggle } from '../components/SettingsSection';
+import { UpiSettingsService } from '../services/upiSettingsService';
+import { visitorService } from '../services/visitorService';
+import { alertCompat } from '../utils/crossPlatformAlert';
+const { create, act } = require('react-test-renderer');
+jest.mock('expo-router', () => ({ useRouter: () => ({ back: jest.fn() }) }));
+jest.mock('../hooks/useTheme', () => ({ useTheme: () => ({ theme: require('../theme/types').defaultLightTheme, isDark: false }) }));
+jest.mock('../components/AdminHeader', () => () => null);
+jest.mock('../components/AppTextInput', () => ({ __esModule: true, default: 'FieldInput' }));
+jest.mock('../../components/keyboard/KeyboardAwareScreen', () => ({ __esModule: true, default: ({ children }: any) => children }));
+jest.mock('../features/app-tour', () => ({ TourTarget: ({ children }: any) => children, TourScrollView: require('react-native').ScrollView }));
+jest.mock('../services/upiSettingsService', () => ({ UpiSettingsService: { get: jest.fn(), put: jest.fn() } }));
+jest.mock('../services/visitorService', () => ({ visitorService: { getSettings: jest.fn(), updateSettings: jest.fn() } }));
+jest.mock('../services/apiClient', () => ({ APIError: class extends Error {} }));
+jest.mock('../utils/crossPlatformAlert', () => ({ alertCompat: jest.fn() }));
+jest.mock('../utils/haptics', () => ({ impactAsync: jest.fn(), notificationAsync: jest.fn(), ImpactFeedbackStyle: { Medium: 'medium' }, NotificationFeedbackType: { Success: 'success', Error: 'error' } }));
+jest.mock('@expo/vector-icons', () => ({ Ionicons: 'Ionicons', MaterialIcons: 'MaterialIcons', FontAwesome5: 'FontAwesome5' }));
+jest.mock('react-native-reanimated', () => ({ ...require('react-native-reanimated/mock'), useReducedMotion: () => false }));
+let tree: any;
+async function mount(Component: React.ComponentType) { await act(async () => { tree = create(<Component />); }); }
+const text = () => tree.root.findAllByType(Text).map((n: any) => n.props.children).flat().join(' ');
+const save = () => tree.root.findAllByType(SettingsAction).find((n: any) => n.props.onPress?.name === 'onSave');
+const field = (name: string) => tree.root.findAllByType('FieldInput').find((n: any) => n.props.accessibilityLabel === name);
+beforeEach(() => {
+  jest.clearAllMocks();
+  (UpiSettingsService.get as jest.Mock).mockResolvedValue({ upi_id: 'testschool@upi', display_name: 'Test school' });
+  (UpiSettingsService.put as jest.Mock).mockResolvedValue({});
+  (visitorService.getSettings as jest.Mock).mockResolvedValue({ settings: { allowed_early_entry_minutes: 22, require_host_approval: false } });
+  (visitorService.updateSettings as jest.Mock).mockResolvedValue({});
+  jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+});
+afterEach(async () => { if (tree) await act(async () => tree.unmount()); tree = undefined; jest.restoreAllMocks(); });
+it('keeps both UPI fields, loads actual values, validates and saves the trimmed payload', async () => {
+  await mount(UPISettingsScreen);
+  expect(tree.root.findAllByType('FieldInput')).toHaveLength(2);
+  expect(field('UPI ID (VPA)').props.value).toBe('testschool@upi');
+  expect(save().props.disabled).toBe(true);
+  await act(async () => field('UPI ID (VPA)').props.onChangeText('bad-upi'));
+  expect(save().props.disabled).toBe(true);
+  expect(text()).toContain('Include @');
+  await act(async () => { field('UPI ID (VPA)').props.onChangeText('  changed@upi  '); field('Account holder display name').props.onChangeText('  New school  '); });
+  await act(async () => { await save().props.onPress(); });
+  expect(UpiSettingsService.put).toHaveBeenCalledWith({ upi_id: 'changed@upi', display_name: 'New school' });
+  expect(text()).toContain('Saved. New fee QRs will use this UPI ID.');
+  expect(save().props.disabled).toBe(true);
+});
+it('keeps UPI saving disabled until the request finishes and surfaces failures', async () => {
+  jest.spyOn(console, 'error').mockImplementation(() => {});
+  await mount(UPISettingsScreen);
+  await act(async () => field('UPI ID (VPA)').props.onChangeText('changed@upi'));
+  let reject!: (e: Error) => void;
+  (UpiSettingsService.put as jest.Mock).mockReturnValueOnce(new Promise((_, fail) => { reject = fail; }));
+  await act(async () => { void save().props.onPress(); });
+  expect(save().props.disabled).toBe(true);
+  await act(async () => reject(new Error('offline')));
+  expect(alertCompat).toHaveBeenCalledWith('Error', 'Save failed.');
+  expect(field('UPI ID (VPA)').props.value).toBe('changed@upi');
+});
+it('retains all five visitor inputs, all five switches, the save payload and loading state', async () => {
+  await mount(VisitorSettings);
+  const inputs = () => tree.root.findAllByType(TextInput);
+  const switches = () => tree.root.findAllByType(SettingsToggle);
+  expect(inputs()).toHaveLength(5); expect(switches()).toHaveLength(5);
+  expect(inputs()[0].props.value).toBe('22'); expect(switches()[0].props.value).toBe(false);
+  await act(async () => { inputs()[0].props.onChangeText('25'); switches()[0].props.onValueChange(true); });
+  let finish!: () => void;
+  (visitorService.updateSettings as jest.Mock).mockReturnValueOnce(new Promise(resolve => { finish = () => resolve({}); }));
+  const action = () => tree.root.findAllByType(SettingsAction).find((n: any) => n.props.onPress?.name === 'handleSaveSettings');
+  await act(async () => { void action().props.onPress(); }); expect(action().props.disabled).toBe(true);
+  expect(visitorService.updateSettings).toHaveBeenCalledWith({ allowed_early_entry_minutes: 25, allowed_late_entry_minutes: 30, default_visit_duration_minutes: 60, overstay_grace_period_minutes: 15, max_active_visitors_allowed: 150, require_host_approval: true, allow_walkin_registration: true, require_visitor_photo: true, auto_approve_parents: true, notify_host_on_checkin: true });
+  await act(async () => finish()); expect(action().props.disabled).toBe(false);
+  expect(Alert.alert).toHaveBeenCalledWith('Settings Saved', expect.any(String));
+});

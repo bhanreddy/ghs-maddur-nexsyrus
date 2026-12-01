@@ -1,4 +1,7 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useSettingsPageStyles } from '../../components/SettingsPage';
+import { SettingsAction } from '../../components/SettingsSection';
+import { SettingsDesign as D } from '../../theme/themes';
+import React, { createContext, useContext, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Modal, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useNavigation } from 'expo-router';
@@ -33,6 +36,7 @@ const TITLES: Record<Page, [string, string]> = {
   reports: ['Library reports', 'Inventory, circulation, fines, and the latest activity across your school.'],
   settings: ['Lending policy', 'Set borrowing limits, renewal rules, and daily overdue fines.'],
 };
+const SettingsPresentation = createContext(false);
 const EMPTY_BOOK: LibraryBookInput = { title: '', author: '', isbn: '', category: '', publisher: '' };
 const money = (value: unknown) => `₹${Number(value || 0).toFixed(2)}`;
 const date = (value: string) => value ? new Date(value.length === 10 ? `${value}T12:00:00` : value).toLocaleDateString('en-IN') : '—';
@@ -40,12 +44,15 @@ const date = (value: string) => value ? new Date(value.length === 10 ? `${value}
 function Button({ label, onPress, disabled, secondary = false, danger = false }: { label: string; onPress: () => void; disabled?: boolean; secondary?: boolean; danger?: boolean }) {
   const { theme } = useTheme();
   const styles = useLibraryStyles();
-  const color = danger ? theme.colors.danger : theme.colors.primary;
-  return <Pressable accessibilityRole="button" accessibilityLabel={label} disabled={disabled} onPress={onPress} style={({ pressed }) => [styles.button, pressed && { opacity: 0.8 }, disabled && { opacity: 0.45 }]}>
-    <View style={[styles.buttonInner, { backgroundColor: secondary ? theme.colors.card : color, borderColor: secondary ? theme.colors.border : color }]}>
-      <Text style={{ color: secondary ? theme.colors.primary : '#fff', fontSize: 14, fontWeight: '700' }}>{label}</Text>
-    </View>
-  </Pressable>;
+  const polished = useContext(SettingsPresentation);
+  const color = polished ? (danger ? D.semantic.danger : D.brand.primary) : danger ? theme.colors.danger : theme.colors.primary;
+  const content = <View style={[styles.buttonInner, { backgroundColor: secondary ? theme.colors.card : color, borderColor: secondary ? theme.colors.border : color }]}>
+    <Text style={{ color: secondary ? (polished ? D.brand.primary : theme.colors.primary) : D.inverse, fontSize: 14, fontWeight: '700' }}>{label}</Text>
+  </View>;
+  return polished
+    ? <SettingsAction accessibilityLabel={label} disabled={disabled} onPress={onPress} style={styles.button}>{content}</SettingsAction>
+    : <Pressable accessibilityRole="button" accessibilityLabel={label} disabled={disabled} onPress={onPress} style={({ pressed }) => [styles.button, pressed && { opacity: 0.8 }, disabled && { opacity: 0.45 }]}>{content}</Pressable>;
+
 }
 function Field({ label, value, onChange, numeric = false }: { label: string; value: string; onChange: (value: string) => void; numeric?: boolean }) {
   const { theme } = useTheme();
@@ -86,6 +93,9 @@ function BorrowerPicker({ onSelect, selected }: { onSelect: (value: LibraryBorro
 }
 
 export default function LibraryWorkspace({ page }: { page: Page }) {
+  return <SettingsPresentation.Provider value={page === 'settings'}><LibraryWorkspaceContent page={page} /></SettingsPresentation.Provider>;
+}
+function LibraryWorkspaceContent({ page }: { page: Page }) {
   const { theme } = useTheme();
   const styles = useLibraryStyles();
   const { user } = useAuth();
@@ -186,7 +196,7 @@ export default function LibraryWorkspace({ page }: { page: Page }) {
     }
   };
 
-  return <View style={{ flex: 1, backgroundColor: theme.colors.background }}><ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} contentContainerStyle={[styles.content, ['dashboard', 'catalog', 'loans', 'reports'].includes(page) && { paddingBottom: staffTabBarReserve(theme.spacing) }]} refreshControl={<RefreshControl refreshing={loading && !!(reports || books.length || loans.length)} onRefresh={() => { void load(); }} tintColor={theme.colors.primary} colors={[theme.colors.primary]} />}>
+  return <View style={{ flex: 1, backgroundColor: page === 'settings' ? (theme.dark ? D.surfaces.bgDark : D.surfaces.bgLight) : theme.colors.background }}><ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} contentContainerStyle={[styles.content, ['dashboard', 'catalog', 'loans', 'reports'].includes(page) && { paddingBottom: staffTabBarReserve(theme.spacing) }]} refreshControl={<RefreshControl refreshing={loading && !!(reports || books.length || loans.length)} onRefresh={() => { void load(); }} tintColor={theme.colors.primary} colors={[theme.colors.primary]} />}>
     {page === 'dashboard' ? <View style={styles.heroBand}><LibraryHomeHero /></View> : <View style={styles.hero}><View style={styles.headingIcon}><Ionicons name={page === 'catalog' ? 'library-outline' : page === 'loans' ? 'swap-horizontal-outline' : page === 'settings' ? 'options-outline' : page === 'reservations' ? 'bookmark-outline' : 'bar-chart-outline'} size={26} color={theme.colors.primary} /></View><View style={{ flex: 1 }}><Text style={styles.eyebrow}>LIBRARY MANAGEMENT</Text><Text style={styles.heroTitle}>{TITLES[page][0]}</Text><Text style={styles.heroSubtitle}>{TITLES[page][1]}</Text></View></View>}
     {page === 'dashboard' && <LibrarySectionLabel label="TODAY’S WORK" />}
     <View style={[styles.row, { justifyContent: 'space-between', marginBottom: 20 }]}><Text style={styles.muted}>{page === 'catalog' || page === 'loans' ? `${total} records` : 'Your school · All classes'}</Text><View style={styles.actions}>
@@ -278,7 +288,22 @@ function LibrarySectionLabel({ label }: { label: string }) {
 
 function useLibraryStyles() {
   const { theme, isDark } = useTheme();
-  return useMemo(() => createStyles(theme, isDark), [theme, isDark]);
+  const polished = useContext(SettingsPresentation);
+  const settings = useSettingsPageStyles();
+  return useMemo(() => {
+    const base = createStyles(theme, isDark);
+    return !polished ? base : { ...base,
+      content: { ...settings.scroll, maxWidth: 960 },
+      card: { ...settings.formCard, gap: D.spacing.md },
+      input: settings.field,
+      hero: { ...base.hero, backgroundColor: 'transparent', borderWidth: 0, padding: 0, marginBottom: D.spacing.lg },
+      headingIcon: { ...base.headingIcon, backgroundColor: isDark ? D.surfaces.cardElevatedDark : D.brand.primaryLight },
+      heroTitle: { ...D.typography.heading, color: isDark ? D.text.primaryDark : D.text.primaryLight },
+      heroSubtitle: { ...D.typography.caption, color: isDark ? D.text.secondaryDark : D.text.secondaryLight },
+      eyebrow: { ...base.eyebrow, color: isDark ? D.brand.onDark : D.brand.primary },
+      muted: settings.muted,
+    };
+  }, [theme, isDark, polished, settings]);
 }
 const createStyles = (theme: SchoolTheme, isDark: boolean) => StyleSheet.create({
   content: { paddingHorizontal: 20, paddingTop: 12, paddingBottom: 40, maxWidth: 1120, width: '100%', alignSelf: 'center' },

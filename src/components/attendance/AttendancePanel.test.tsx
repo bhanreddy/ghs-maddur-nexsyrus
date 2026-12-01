@@ -1,0 +1,77 @@
+/* eslint-disable @typescript-eslint/no-require-imports */
+import React from 'react';
+import { Platform } from 'react-native';
+import AttendancePanel from './AttendancePanel';
+const { create, act } = require('react-test-renderer');
+let mockState: any;
+const mockAction = jest.fn().mockResolvedValue(undefined);
+const mockGet = jest.fn().mockResolvedValue([]);
+jest.mock('../../hooks/useSelfAttendance', () => ({ useSelfAttendance: () => mockState }));
+jest.mock('../../hooks/useAuth', () => ({ useAuth: () => ({ user: { schoolId: 12, userId: 'staff', role: { code: 'staff' } } }) }));
+jest.mock('../../hooks/useTheme', () => ({ useTheme: () => ({ theme: require('../../theme/types').defaultLightTheme }) }));
+jest.mock('../../services/apiClient', () => ({ api: { get: (...args: any[]) => mockGet(...args) } }));
+jest.mock('expo-router', () => ({ useRouter: () => ({ canGoBack: () => true, back: jest.fn() }) }));
+jest.mock('@expo/vector-icons', () => ({ Ionicons: 'Icon' }));
+jest.mock('react-native-reanimated', () => require('react-native-reanimated/mock'));
+jest.mock('./AttendanceActionButton', () => ({ __esModule: true, default: (props: any) => require('react').createElement('AttendanceAction', props) }));
+let tree: any;
+async function mount(props = {}) {
+  await act(async () => { tree = create(<AttendancePanel embedded {...props} />); });
+  return tree.root.findByType('AttendanceAction').props;
+}
+beforeEach(() => {
+  jest.clearAllMocks();
+  Object.defineProperty(Platform, 'OS', { value: 'android', configurable: true });
+  mockState = { eligible: true, loading: false, working: false, error: '', success: '', locationState: 'inside',
+    status: { attendance_date: '2026-11-18', device_registration_status: 'approved', can_check_in: true, can_check_out: false,
+      campus: { name: 'School', configured: true }, enforcement_mode: 'pilot' }, act: mockAction, refresh: jest.fn().mockResolvedValue(undefined) };
+});
+afterEach(() => act(() => tree?.unmount()));
+it('exposes swipe check-in without starting attendance on mount', async () => {
+  const button = await mount();
+  expect(button).toMatchObject({ label: 'Check in', interaction: 'swipe', disabled: false });
+  expect(mockAction).not.toHaveBeenCalled();
+  await act(async () => button.onPress());
+  expect(mockAction).toHaveBeenCalledWith('check_in');
+});
+it('switches to swipe check-out only when the server allows it', async () => {
+  Object.assign(mockState.status, { can_check_in: false, can_check_out: true, check_in_at: '2026-11-18T03:00:00Z' });
+  const button = await mount();
+  expect(button).toMatchObject({ label: 'Check out', interaction: 'swipe', disabled: false });
+  await act(async () => button.onPress());
+  expect(mockAction).toHaveBeenCalledWith('check_out');
+});
+it.each([
+  [{ enforcement_mode: 'disabled' }, 'Mobile attendance is off'],
+  [{ campus: { configured: false } }, 'Campus setup required'],
+  [{ device_registration_status: 'pending' }, 'Phone approval pending'],
+  [{ device_registration_status: 'unregistered' }, 'Set up this phone first'],
+  [{ check_out_at: '2026-11-18T10:00:00Z' }, 'Attendance complete'],
+  [{ is_finalized: true }, 'Attendance finalized'],
+  [{ can_check_in: false, blocking_reasons: ['OUTSIDE_ATTENDANCE_WINDOW'] }, 'Outside attendance hours'],
+])('explains a blocked action: %s', async (status, label) => {
+  Object.assign(mockState.status, status);
+  expect(await mount()).toMatchObject({ disabled: true, label });
+  expect(mockAction).not.toHaveBeenCalled();
+});
+it.each(['outside', 'poor_accuracy', 'boundary_uncertain', 'permission_blocked', 'services_disabled'])('keeps the location guard for %s', async locationState => {
+  mockState.locationState = locationState;
+  expect((await mount()).disabled).toBe(true);
+});
+it('retries the original pending action even when the current preview is outside campus', async () => {
+  mockState.pendingAction = 'check_in'; mockState.locationState = 'outside';
+  mockState.status.can_check_in = false;
+  const button = await mount();
+  expect(button).toMatchObject({ disabled: false, label: 'Retry confirmation', interaction: 'press' });
+  await act(async () => button.onPress());
+  expect(mockAction).toHaveBeenCalledWith('check_in');
+});
+it('keeps web attendance read-only', async () => {
+  Object.defineProperty(Platform, 'OS', { value: 'web', configurable: true });
+  expect(await mount()).toMatchObject({ disabled: true, label: 'Mobile app required' });
+});
+it('does not mount an attendance action in View As', async () => {
+  await act(async () => { tree = create(<AttendancePanel isViewingAsAdmin />); });
+  expect(tree.root.findAllByType('AttendanceAction')).toHaveLength(0);
+  expect(mockGet).not.toHaveBeenCalled();
+});

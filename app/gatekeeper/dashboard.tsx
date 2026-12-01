@@ -1,3 +1,4 @@
+import SelfAttendanceEntry from '../../src/components/attendance/SelfAttendanceEntry';
 import { AppTourQuickAction, TourTarget, TourScrollView } from '@/src/features/app-tour';
 import React, { useState, useEffect, useCallback } from 'react';
 import {
@@ -90,6 +91,7 @@ export default function GatekeeperDashboard() {
         showsVerticalScrollIndicator={false}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#10B981" />}
       >
+        <SelfAttendanceEntry />
         {/* Emergency Alert Banner (if active) */}
         {emergencyActive && (
           <TouchableOpacity

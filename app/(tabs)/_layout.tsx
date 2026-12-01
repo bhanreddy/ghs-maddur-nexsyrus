@@ -14,6 +14,8 @@ export default function TabLayout() {
 
     return (
         <Tabs
+            initialRouteName="home"
+            backBehavior="history"
             tabBar={(props) => <StudentBottomDock {...props} />}
             screenOptions={{
                 headerShown: false,

@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { View, Platform, StyleSheet, useWindowDimensions } from 'react-native';
 import { Stack, usePathname, useRouter } from 'expo-router';
 import { useRequireRole } from '../../src/hooks/useRequireRole';
-export { ErrorBoundary } from '@/src/components/ErrorBoundary';
 import { AccountsWebChromeProvider } from '../../src/contexts/AccountsWebChromeContext';
 import AdminHeader from '../../src/components/AdminHeader';
 import AccountsWebSidebar, {
@@ -17,6 +16,10 @@ import { useTheme } from '../../src/hooks/useTheme';
 import { usePermissions } from '../../src/hooks/usePermissions';
 import { useAuth } from '../../src/hooks/useAuth';
 import { StudentService } from '../../src/services/studentService';
+
+export { ErrorBoundary } from '@/src/components/ErrorBoundary';
+
+export const unstable_settings = { initialRouteName: 'dashboard' };
 
 export default function AccountsLayout() {
   useRequireRole('accountant', 'admin', 'principal');
@@ -94,6 +97,7 @@ export default function AccountsLayout() {
 
   const stack = (
     <Stack
+      initialRouteName="dashboard"
       screenOptions={{
         headerShown: false,
         animation: 'slide_from_right',

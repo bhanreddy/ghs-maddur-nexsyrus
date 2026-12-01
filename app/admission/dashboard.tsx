@@ -1,3 +1,4 @@
+import SelfAttendanceEntry from '../../src/components/attendance/SelfAttendanceEntry';
 import { AppTourQuickAction, TourTarget, TourScrollView } from '@/src/features/app-tour';
 import React, { useState, useEffect, useCallback } from 'react';
 import {
@@ -466,6 +467,7 @@ export default function ApplicantDashboardScreen() {
           <RefreshControl refreshing={refreshing} onRefresh={() => fetchApplicationData(true)} />
         }
       >
+        <SelfAttendanceEntry />
         {/* TAB 1: OVERVIEW */}
         {activeTab === 'overview' && (
           <TourTarget id="applicant.overview.content" native><View style={styles.tabContent}>

@@ -1,12 +1,14 @@
-import React, { useEffect, useId, useState } from 'react';
-import { Platform, Pressable, ScrollView, Text, View } from 'react-native';
+import React, { useEffect, useId, useMemo, useState } from 'react';
+import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Svg, { Circle, Defs, G, Line, LinearGradient, Path, Rect, Stop, Text as SvgText } from 'react-native-svg';
 import { useTheme } from '../../hooks/useTheme';
-import type { Comparison, SubjectSummary } from '../../services/examIntelligenceService';
+import { ExamIntelligenceService as api } from '../../services/examIntelligenceService';
+import type { Comparison, Filters, SubjectSummary } from '../../services/examIntelligenceService';
 import { Action, fmt, Section } from './IntelligencePrimitives';
 import { intelligenceColors as C, intelligenceTheme, subjectColor } from './palette';
 import { useMeasuredWidth, useWorkspaceLayout } from './ResponsiveLayout';
+import { SubjectStudents, subjectStudentFilters } from './StudentDirectory';
 import type { PanelProps } from './WorkspacePanels';
 const chartFont = Platform.OS === 'ios' ? 'System' : Platform.OS === 'web' ? 'system-ui, -apple-system, sans-serif' : 'sans-serif';
 const row = {
@@ -102,7 +104,7 @@ export function MetricCards(p: PanelProps) {
   }, {
     title: 'Support opportunities',
     value: fmt(p.report.summary.needing_support),
-    note: 'Learners below a published paper pass mark',
+    note: 'Learners below a configured paper pass mark',
     color: C.coral,
     tint: t.coralTint,
     icon: 'heart-outline',
@@ -175,117 +177,230 @@ export function MetricCards(p: PanelProps) {
       }}>{layout.phone && card.ratio != null ? `${card.ratio == null ? '—' : card.title === 'Participation' ? p.report.summary.participation.numerator : p.report.summary.entry_completion.numerator} / ${card.title === 'Participation' ? p.report.summary.participation.denominator : p.report.summary.entry_completion.denominator} entries` : layout.phone && card.title === 'Support opportunities' ? 'Below a paper pass mark' : card.note}</Text>
   </Pressable>)}</View>;
 }
-function metricValue(s: SubjectSummary, metric: string) {
-  return metric === 'Pass rate' ? s.pass.percentage : metric === 'Participation' ? s.participation.percentage : s.statistics.mean;
+const subjectMetrics = ['Mean score', 'Pass rate', 'Participation', 'Marks entry'] as const;
+type SubjectMetric = typeof subjectMetrics[number];
+
+function subjectMetric(cohorts: SubjectSummary[], metric: SubjectMetric) {
+  const { numerator, denominator } = cohorts.reduce((total, cohort) => {
+    if (metric === 'Mean score') {
+      return {
+        numerator: total.numerator + (cohort.statistics.mean ?? 0) * cohort.statistics.n,
+        denominator: total.denominator + cohort.statistics.n
+      };
+    }
+    const fraction = metric === 'Pass rate' ? cohort.pass : metric === 'Participation' ? cohort.participation : cohort.entry_completion;
+    return {
+      numerator: total.numerator + fraction.numerator,
+      denominator: total.denominator + fraction.denominator
+    };
+  }, { numerator: 0, denominator: 0 });
+
+  return {
+    value: denominator ? numerator / denominator * (metric === 'Mean score' ? 1 : 100) : null,
+    coverage: metric === 'Mean score' ? `${denominator} assessed` : `${numerator} of ${denominator} entries`
+  };
 }
-export function SubjectPerformance(p: PanelProps) {
-  const {
-      isDark
-    } = useTheme(),
-    t = intelligenceTheme(isDark),
-    layout = useWorkspaceLayout(),
-    measure = useMeasuredWidth(layout.width - 2 * layout.gutter - (layout.phone ? 28 : 40));
-  const [metric, setMetric] = useState('Mean score'),
-    [page, setPage] = useState(0),
-    [selected, setSelected] = useState<string | null>(null);
-  const filterScope = JSON.stringify(p.filters);
+
+function assessedClassResults(cohorts: readonly SubjectSummary[]) {
+  const subjects = new Map<string, { scoreTotal: number; assessed: number }>();
+  let marksEarned = 0;
+  let marksPossible = 0;
+  for (const { subject_id, max_marks, statistics: { mean, n } } of cohorts) {
+    if (mean == null || n === 0 || max_marks <= 0) continue;
+    const possible = max_marks * n;
+    marksEarned += mean / 100 * possible;
+    marksPossible += possible;
+
+    const subject = subjects.get(subject_id) ?? { scoreTotal: 0, assessed: 0 };
+    subject.scoreTotal += mean * n;
+    subject.assessed += n;
+    subjects.set(subject_id, subject);
+  }
+
+  let sumOfSubjectMeans = 0;
+  for (const { scoreTotal, assessed } of subjects.values()) sumOfSubjectMeans += scoreTotal / assessed;
+  return {
+    percentage: marksPossible ? marksEarned / marksPossible * 100 : null,
+    average: subjects.size ? sumOfSubjectMeans / subjects.size : null
+  };
+}
+
+function useAllSubjectCohorts({ filters, refresh, report }: PanelProps) {
+  const { academic_year_id, exam_type, exam_id, class_section_id } = filters;
+  const subjectFiltered = Boolean(filters.subject_id);
+  const classFilters = useMemo<Filters>(() => ({ academic_year_id, exam_type, exam_id, class_section_id }),
+    [academic_year_id, exam_type, exam_id, class_section_id]);
+  const [snapshot, setSnapshot] = useState<{
+    filters: Filters;
+    refresh: number;
+    subjects: SubjectSummary[] | null;
+  }>();
+
   useEffect(() => {
-    setPage(0);
-    setSelected(null);
-  }, [filterScope]);
-  const subjects = p.report.subjects.filter(s => !p.filters.subject_id || s.subject_id === p.filters.subject_id);
-  const visible = subjects.slice(page * 6, page * 6 + 6),
-    chosen = visible.find(s => s.key === selected);
-  const id = useId().replace(/:/g, ''),
-    w = Math.max(240, measure.width),
-    h = 270,
-    plotTop = 32,
-    plotBottom = 212,
-    left = 38,
-    right = w - 16;
-  const step = (right - left) / Math.max(visible.length, 1),
-    bw = Math.min(54, step * .5);
-  return <Section title="Subject performance" eyebrow="THE LEARNING LANDSCAPE" description="Explore each subject cohort. Percentages share a 0–100 scale; paper difficulty can differ." tone="violet" accessory={<Text style={{
-    color: t.accent,
-    fontSize: 11,
-    fontWeight: '700'
-  }}>{subjects.length} cohorts</Text>}>
-    <View style={{
-      ...row,
-      gap: 6
-    }}>{['Mean score', 'Pass rate', 'Participation'].map(v => <Action key={v} label={v} compact={layout.phone} selected={metric === v} onPress={() => setMetric(v)} />)}</View>
-    {visible.length ? <><View onLayout={measure.onLayout} accessible accessibilityRole="image" accessibilityLabel={`${metric} by subject, scale 0 to 100 percent. ${visible.map(s => `${s.class_name}-${s.section_name} ${s.subject_name}: ${fmt(metricValue(s, metric), '%')}, assessed n=${s.statistics.n}`).join('. ')}`} style={{
-        width: '100%',
-        minWidth: 0
-      }}>
-    {layout.phone ? <Svg width="100%" height={visible.length * 48 + 32} viewBox={`0 0 ${w} ${visible.length * 48 + 32}`}>
-      {[0, 50, 100].map(tick => <G key={tick}><Line x1={tick / 100 * (w - 112) + 82} x2={tick / 100 * (w - 112) + 82} y1={5} y2={visible.length * 48} stroke={t.grid} strokeDasharray="3 4" /><SvgText fontFamily={chartFont} x={tick / 100 * (w - 112) + 82} y={visible.length * 48 + 20} fill={t.muted} fontSize={9} textAnchor="middle">{tick}%</SvgText></G>)}
-      {visible.map((s, i) => {
-            const value = metricValue(s, metric),
-              y = i * 48 + 8;
-            return <G key={s.key} onPress={() => setSelected(s.key)}><SvgText fontFamily={chartFont} x={0} y={y + 10} fill={t.text} fontSize={11} fontWeight="600">{s.subject_name.length > 12 ? `${s.subject_name.slice(0, 11)}…` : s.subject_name}</SvgText><SvgText fontFamily={chartFont} x={0} y={y + 25} fill={t.muted} fontSize={9}>{s.class_name}-{s.section_name} · n={s.statistics.n}</SvgText><Rect x={82} y={y + 3} width={w - 112} height={16} rx={6} fill={t.inset} />{value != null && value > 0 && <Rect x={82} y={y + 3} width={(w - 112) * value / 100} height={16} rx={Math.min(6, (w - 112) * value / 200)} fill={subjectColor(s.subject_id)} />}<SvgText fontFamily={chartFont} x={w} y={y + 16} fill={t.text} fontSize={10} fontWeight="700" textAnchor="end">{fmt(value)}</SvgText></G>;
-          })}
-    </Svg> : <Svg width="100%" height={270} viewBox={`0 0 ${w} ${h}`}>
-      <Defs>{visible.map((s, i) => <LinearGradient key={s.key} id={`${id}bar${i}`} x1="0" y1="0" x2="0" y2="1"><Stop offset="0" stopColor={subjectColor(s.subject_id)} /><Stop offset="1" stopColor={subjectColor(s.subject_id)} stopOpacity={.62} /></LinearGradient>)}</Defs>
-      {[0, 25, 50, 75, 100].map(tick => {
-            const y = plotBottom - tick / 100 * (plotBottom - plotTop);
-            return <G key={tick}><Line x1={left} y1={y} x2={right} y2={y} stroke={t.grid} strokeDasharray={tick ? '4 5' : undefined} /><SvgText fontFamily={chartFont} x={left - 10} y={y + 4} fill={t.muted} fontSize={10} textAnchor="end">{tick}%</SvgText></G>;
-          })}
-      {visible.map((s, i) => {
-            const v = metricValue(s, metric),
-              x = left + step * (i + .5),
-              height = v == null ? 0 : v / 100 * (plotBottom - plotTop);
-            return <G key={s.key} onPress={() => setSelected(s.key)}>
-        <Rect x={x - step / 2 + 4} y={8} width={step - 8} height={246} rx={12} fill={chosen?.key === s.key ? t.violetTint : 'transparent'} />
-        <Rect x={x - bw / 2} y={plotTop} width={bw} height={plotBottom - plotTop} rx={8} fill={t.inset} />
-        {v != null && v > 0 && <Rect x={x - bw / 2} y={plotBottom - height} width={bw} height={height} rx={Math.min(8, height / 2)} fill={`url(#${id}bar${i})`} />}
-        <SvgText fontFamily={chartFont} x={x} y={v == null ? plotBottom - 14 : plotBottom - height - 10} fill={t.text} fontSize={12} fontWeight="700" textAnchor="middle">{fmt(v, '%')}</SvgText>
-        <SvgText fontFamily={chartFont} x={x} y={233} fill={t.text} fontSize={11} fontWeight="600" textAnchor="middle">{s.subject_name.length > 13 ? `${s.subject_name.slice(0, 12)}…` : s.subject_name}</SvgText>
-        <SvgText fontFamily={chartFont} x={x} y={250} fill={t.muted} fontSize={10} textAnchor="middle">{s.class_name}-{s.section_name} · n={s.statistics.n}</SvgText>
-      </G>;
-          })}
-    </Svg>}</View>
-    <View style={{
-        ...row,
-        gap: 6
-      }}>{visible.map(s => <Pressable key={s.key} accessibilityRole="button" accessibilityLabel={`Select ${s.class_name}-${s.section_name} ${s.subject_name} chart`} onPress={() => setSelected(s.key)} style={{
-          paddingHorizontal: 10,
-          paddingVertical: 8,
-          minHeight: 44,
-          justifyContent: 'center',
-          borderRadius: 9,
-          backgroundColor: selected === s.key ? t.violetTint : t.inset
-        }}><Text style={{
-            color: t.text,
-            fontSize: 11
-          }}>{s.class_name}-{s.section_name} · {s.subject_name}</Text></Pressable>)}</View>
-    {chosen && <View style={{
-        ...row,
-        padding: 12,
-        backgroundColor: t.violetTint,
-        borderRadius: 12,
-        justifyContent: 'space-between'
-      }}><Text style={{
-          color: t.text,
-          fontSize: 12
-        }}>{chosen.subject_name} · {metric.toLowerCase()} {fmt(metricValue(chosen, metric), '%')} · n={chosen.statistics.n}{chosen.low_sample ? ' · Small cohort' : ''}</Text><Action label="Open subject evidence" onPress={() => p.onStudents('', {
-          class_section_id: chosen.class_section_id,
-          subject_id: chosen.subject_id
-        })} /></View>}
-    {subjects.length > 6 && <View style={row}><Action label="Previous chart subjects" disabled={page === 0} onPress={() => {
-          setPage(v => v - 1);
-          setSelected(null);
-        }} /><Text style={{
-          color: t.muted,
-          fontSize: 11
-        }}>{page + 1} / {Math.ceil(subjects.length / 6)}</Text><Action label="Next chart subjects" disabled={(page + 1) * 6 >= subjects.length} onPress={() => {
-          setPage(v => v + 1);
-          setSelected(null);
-        }} /></View>}</> : <Text style={{
-      color: t.muted
-    }}>No subject cohorts in this selection.</Text>}
+    if (!subjectFiltered) return;
+    let active = true;
+    api.summary(classFilters).then(({ subjects }) => {
+      if (active) setSnapshot({ filters: classFilters, refresh, subjects });
+    }).catch(() => {
+      if (active) setSnapshot({ filters: classFilters, refresh, subjects: null });
+    });
+    return () => { active = false; };
+  }, [classFilters, refresh, subjectFiltered]);
+
+  if (!subjectFiltered) return report.subjects;
+  return snapshot?.filters === classFilters && snapshot.refresh === refresh ? snapshot.subjects : undefined;
+}
+
+export function SubjectPerformance(p: PanelProps) {
+  const { isDark } = useTheme();
+  const t = intelligenceTheme(isDark);
+  const layout = useWorkspaceLayout();
+  const measure = useMeasuredWidth(layout.width - 2 * layout.gutter - 40);
+  const compact = measure.width < 620;
+  const [metric, setMetric] = useState<SubjectMetric>('Mean score');
+  const [selectedId, setSelectedId] = useState<string>();
+  const allCohorts = useAllSubjectCohorts(p);
+  const overall = useMemo(() => allCohorts ? assessedClassResults(allCohorts) : null, [allCohorts]);
+  const subjects = useMemo(() => {
+    const grouped = new Map<string, SubjectSummary[]>();
+    for (const cohort of p.report.subjects) {
+      if (p.filters.subject_id && cohort.subject_id !== p.filters.subject_id) continue;
+      const existing = grouped.get(cohort.subject_id);
+      if (existing) existing.push(cohort);
+      else grouped.set(cohort.subject_id, [cohort]);
+    }
+    return [...grouped].map(([id, cohorts]) => {
+      const [first] = cohorts;
+      return {
+        id,
+        name: first.subject_name,
+        sectionId: cohorts.length === 1 ? first.class_section_id : p.filters.class_section_id,
+        sections: new Map(cohorts.map(cohort => [cohort.class_section_id, `${cohort.class_name}-${cohort.section_name}`])),
+        scope: cohorts.length === 1 ? `${first.class_name}-${first.section_name}` : `${cohorts.length} sections`,
+        ...subjectMetric(cohorts, metric)
+      };
+    }).sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+  }, [metric, p.filters.class_section_id, p.filters.subject_id, p.report.subjects]);
+  const selected = subjects.find(subject => subject.id === selectedId) ?? subjects.find(subject => subject.value != null) ?? subjects[0];
+  const studentFilter = metric === 'Mean score' ? undefined : subjectStudentFilters[metric];
+  const selectedScope = {
+    class_section_id: selected?.sectionId,
+    subject_id: selected?.id
+  };
+  const studentScope = {
+    ...p.filters,
+    ...selectedScope,
+    student_id: undefined,
+    baseline_exam_id: undefined,
+    baseline_class_section_id: undefined
+  };
+  const scale = [0, 25, 50, 75, 100];
+  const overallScope = p.filters.class_section_id ? 'class' : 'exam';
+  const overallMetrics = [
+    { label: `Overall ${overallScope} percentage`, value: fmt(overall?.percentage, '%'), description: 'Marks earned ÷ possible marks on assessed papers' },
+    { label: `Overall ${overallScope} average`, value: fmt(overall?.average, ' / 100'), description: 'Mean score across subjects, equally weighted' }
+  ];
+  const overallStatus = allCohorts === undefined ? 'Loading marks across all subjects…' :
+    allCohorts === null ? 'Could not load marks across all subjects.' :
+    overall?.percentage == null ? 'No assessed marks available.' : '';
+
+  return <Section title="Subject performance" accessory={<Text style={[subjectChartStyles.caption, { color: t.accent }]}>
+    {subjects.length} {subjects.length === 1 ? 'subject' : 'subjects'}
+  </Text>}>
+    <View style={subjectChartStyles.overall}>
+      {overallMetrics.map(({ label, value, description }) => <View key={label}
+        style={[subjectChartStyles.overallMetric, { backgroundColor: t.inset, borderColor: t.border }]}>
+        <Text style={[subjectChartStyles.name, { color: t.text }]}>{label}</Text>
+        <Text style={[subjectChartStyles.overallValue, { color: value === '—' ? t.muted : t.accent }]}>{value}</Text>
+        <Text style={[subjectChartStyles.caption, { color: t.muted }]}>{description}</Text>
+      </View>)}
+    </View>
+    {overallStatus !== '' && <Text style={[subjectChartStyles.caption, { color: t.muted }]}>{overallStatus}</Text>}
+    <View style={subjectChartStyles.metrics}>
+      {subjectMetrics.map(label => <Action key={label} label={label} compact={compact} selected={metric === label} onPress={() => setMetric(label)} />)}
+    </View>
+    {subjects.length ? <>
+      <View onLayout={measure.onLayout} style={subjectChartStyles.plot}>
+        <View style={subjectChartStyles.axis}>
+          {!compact && <View style={subjectChartStyles.subjectColumn} />}
+          <View style={subjectChartStyles.scale}>
+            {scale.map(tick => <Text key={tick} style={[subjectChartStyles.caption, { color: t.muted }]}>{tick}%</Text>)}
+          </View>
+          {!compact && <View style={subjectChartStyles.valueColumn} />}
+        </View>
+        {subjects.map(subject => {
+          const active = selected?.id === subject.id;
+          const value = subject.value == null ? '—' : fmt(subject.value, '%');
+          const valueLabel = <Text style={[subjectChartStyles.value, compact && subjectChartStyles.compactValue, {
+            color: subject.value == null ? t.muted : t.text
+          }]}>{value}</Text>;
+          return <Pressable key={subject.id} accessibilityRole="button"
+            accessibilityLabel={`${subject.name}, ${subject.scope}. ${metric} ${subject.value == null ? 'unavailable' : value}. ${subject.coverage}`}
+            accessibilityState={{ selected: active }} onPress={() => setSelectedId(subject.id)}
+            style={({ pressed }) => [
+              subjectChartStyles.subjectRow,
+              compact && subjectChartStyles.compactRow,
+              { borderColor: active ? t.accent : t.border, backgroundColor: active ? t.violetTint : t.surface, opacity: pressed ? .75 : 1 }
+            ]}>
+            <View style={compact ? subjectChartStyles.compactLabel : subjectChartStyles.subjectColumn}>
+              <Text style={[subjectChartStyles.name, { color: t.text }]}>{subject.name}</Text>
+              <Text style={[subjectChartStyles.caption, { color: t.muted }]}>{subject.scope} · {subject.coverage}</Text>
+            </View>
+            {compact && valueLabel}
+            <View style={[subjectChartStyles.track, compact && subjectChartStyles.compactTrack, { backgroundColor: t.inset, borderColor: t.border }]}>
+              {[25, 50, 75].map(tick => <View key={tick} style={[subjectChartStyles.tick, { left: `${tick}%`, backgroundColor: t.grid }]} />)}
+              {subject.value != null && <View style={[
+                subjectChartStyles.fill,
+                { backgroundColor: subjectColor(subject.id), width: subject.value === 0 ? 2 : `${Math.min(100, Math.max(0, subject.value))}%` }
+              ]} />}
+            </View>
+            {!compact && valueLabel}
+          </Pressable>;
+        })}
+      </View>
+      <View style={[subjectChartStyles.selection, { backgroundColor: t.inset, borderColor: t.border }]}>
+        <View style={subjectChartStyles.selectedSubject}>
+          <Text style={[subjectChartStyles.name, { color: t.text }]}>{selected.name} · {selected.scope}</Text>
+          <Text style={[subjectChartStyles.caption, { color: t.muted }]}>{selected.value == null ? `No data for ${metric.toLowerCase()}` : `${metric} ${fmt(selected.value, '%')} · ${selected.coverage}`}</Text>
+        </View>
+        <Action label="Open subject evidence" icon="arrow-forward-outline" onPress={() => p.onStudents(studentFilter?.state ?? '', selectedScope)} />
+      </View>
+      {studentFilter && <SubjectStudents
+        key={JSON.stringify([studentScope, studentFilter.state, p.refresh])}
+        filters={studentScope}
+        resultFilter={studentFilter}
+        sections={selected.sections}
+        refresh={p.refresh}
+        onStudent={id => p.onStudent(id, selected.id)}
+      />}
+    </> : <Text style={{ color: t.muted }}>No scheduled subjects match these filters.</Text>}
   </Section>;
 }
+
+const subjectChartStyles = StyleSheet.create({
+  overall: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  overallMetric: { flexBasis: 190, flexGrow: 1, gap: 2, padding: 12, borderWidth: 1, borderRadius: 12 },
+  overallValue: { fontSize: 22, lineHeight: 28, fontWeight: '800', fontVariant: ['tabular-nums'] },
+  metrics: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  plot: { gap: 6, width: '100%' },
+  axis: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 12 },
+  scale: { flexDirection: 'row', justifyContent: 'space-between', flex: 1 },
+  subjectRow: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, borderWidth: 1, borderRadius: 12, minHeight: 58 },
+  subjectColumn: { width: '29%' },
+  name: { fontSize: 14, lineHeight: 19, fontWeight: '700' },
+  caption: { fontSize: 11, lineHeight: 16 },
+  track: { flex: 1, height: 14, borderWidth: 1, borderRadius: 7, overflow: 'hidden' },
+  tick: { position: 'absolute', top: 0, bottom: 0, width: 1 },
+  fill: { height: '100%', borderRadius: 6 },
+  valueColumn: { width: 58 },
+  value: { width: 58, textAlign: 'right', fontSize: 14, fontWeight: '800', fontVariant: ['tabular-nums'] },
+  compactRow: { flexWrap: 'wrap', gap: 8 },
+  compactLabel: { flex: 1, minWidth: 0 },
+  compactTrack: { flex: undefined, width: '100%', height: 10 },
+  compactValue: { width: undefined },
+  selection: { ...row, justifyContent: 'space-between', padding: 12, borderWidth: 1, borderRadius: 12 },
+  selectedSubject: { flexGrow: 1, gap: 2 }
+});
 const stateStyle: Record<string, {
   name: string;
   color: string;
@@ -417,7 +532,7 @@ export function ScoreHistogram({
     total = data.reduce((sum, b) => sum + b.n, 0),
     max = Math.max(1, ...data.map(b => b.n)),
     colors = ['#CB617D', '#DA9266', '#BCA03A', '#3A9C99', '#7854E8'];
-  return <Section title={title} eyebrow="DISTRIBUTION, NOT JUST AN AVERAGE" tone="coral" description={`${total} published assessed result entries. Score bands describe marks, not school grades.`}>
+  return <Section title={title} eyebrow="DISTRIBUTION, NOT JUST AN AVERAGE" tone="coral" description={`${total} valid assessed result entries. Score bands describe marks, not school grades.`}>
  {total ? <PlotFrame label={`Score distribution. ${data.map(b => `${b.from} to ${b.to} percent: ${b.n} results`).join('. ')}`}>{width => {
         const left = 32,
           right = width - 8,
@@ -432,26 +547,29 @@ export function ScoreHistogram({
       }}</PlotFrame> : <Text style={{
       color: t.muted,
       paddingVertical: 16
-    }}>Published assessed scores will appear here when available.</Text>}
+    }}>Score distribution appears when valid marks are entered.</Text>}
  </Section>;
 }
 export function ChartBoard(p: PanelProps & {
-  metrics?: boolean;
+  subjectFirst?: boolean;
 }) {
   const layout = useWorkspaceLayout();
   return <View style={{
     gap: layout.gap
-  }}>{p.metrics !== false && <MetricCards {...p} />}<View style={{
+  }}>{p.subjectFirst && <><SubjectPerformance {...p} /><MetricCards {...p} /></>}<View style={{
       flexDirection: layout.splitCharts ? 'row' : 'column',
       gap: layout.gap,
       alignItems: 'stretch'
-    }}><View style={{
+    }}>{!p.subjectFirst && <View style={{
         flex: layout.splitCharts ? 2 : undefined,
         minWidth: 0
-      }}><SubjectPerformance {...p} /></View><View style={{
+      }}><SubjectPerformance {...p} /></View>}<View style={{
         flex: layout.splitCharts ? 1 : undefined,
         minWidth: 0
-      }}><ParticipationRing report={p.report} onStudents={p.onStudents} /></View></View></View>;
+      }}><ParticipationRing report={p.report} onStudents={p.onStudents} /></View>
+    {p.subjectFirst && <View style={{ flex: layout.splitCharts ? 2 : undefined, minWidth: 0 }}>
+      <ScoreHistogram subjects={p.report.subjects} />
+    </View>}</View></View>;
 }
 export interface HistoryPoint {
   label: string;
@@ -564,7 +682,7 @@ export function ScoreBoxPlot({
   if (!s.n) return <Text style={{
     color: t.muted,
     fontSize: 12
-  }}>No published assessed scores for this distribution.</Text>;
+  }}>No valid assessed scores for this distribution.</Text>;
   return <PlotFrame label={`Score spread: minimum ${fmt(s.minimum)}%, Q1 ${fmt(s.q1)}%, median ${fmt(s.median)}%, Q3 ${fmt(s.q3)}%, maximum ${fmt(s.maximum)}%.`}>{width => {
       const x = (v: number | null) => 28 + (v ?? 0) * (width - 52) / 100;
       return <Svg width="100%" height={122} viewBox={`0 0 ${width} 122`}>{[0, 25, 50, 75, 100].map(v => <G key={v}><Line x1={x(v)} x2={x(v)} y1={22} y2={88} stroke={t.grid} strokeDasharray="3 4" /><SvgText fontFamily={chartFont} x={x(v)} y={111} textAnchor="middle" fill={t.muted} fontSize={10}>{v}%</SvgText></G>)}<Line x1={x(s.minimum)} x2={x(s.maximum)} y1={55} y2={55} stroke="#148E99" strokeWidth={3} /><Line x1={x(s.minimum)} x2={x(s.minimum)} y1={41} y2={69} stroke="#148E99" strokeWidth={3} /><Line x1={x(s.maximum)} x2={x(s.maximum)} y1={41} y2={69} stroke="#148E99" strokeWidth={3} /><Rect x={x(s.q1)} y={33} width={Math.max(2, x(s.q3) - x(s.q1))} height={44} rx={7} fill={t.violetTint} stroke="#7854E8" strokeWidth={2} /><Line x1={x(s.median)} x2={x(s.median)} y1={30} y2={80} stroke="#7854E8" strokeWidth={4} /><SvgText fontFamily={chartFont} x={x(s.median)} y={17} fill={t.text} fontSize={11} fontWeight="700" textAnchor={(s.median ?? 50) > 80 ? 'end' : (s.median ?? 50) < 20 ? 'start' : 'middle'}>Median {fmt(s.median)}%</SvgText></Svg>;

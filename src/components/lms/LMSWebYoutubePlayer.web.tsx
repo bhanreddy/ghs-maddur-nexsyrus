@@ -4,6 +4,7 @@ import { PLAYER_STATES, type YoutubeIframeRef } from 'react-native-youtube-ifram
 
 type YTPlayer = {
   destroy: () => void;
+  pauseVideo: () => void;
   getDuration: () => number;
   getCurrentTime: () => number;
   seekTo: (seconds: number, allowSeekAhead: boolean) => void;
@@ -91,6 +92,7 @@ function ensureYouTubeIframeAPI(): Promise<void> {
 
 export type LMSWebYoutubePlayerProps = {
   videoId: string;
+  paused?:boolean;
   width: number;
   height: number;
   /** Must be stable and unique per open video (e.g. material id). */
@@ -102,13 +104,15 @@ export type LMSWebYoutubePlayerProps = {
 
 const LMSWebYoutubePlayer = forwardRef<YoutubeIframeRef, LMSWebYoutubePlayerProps>(
   function LMSWebYoutubePlayer(
-    { videoId, width, height, hostDomId, onReady, onChangeState, onError },
+    { videoId, width, height, hostDomId, onReady, onChangeState, onError,paused },
     ref
   ) {
     const playerRef = useRef<YTPlayer | null>(null);
     const readyCalledRef = useRef(false);
     const cbRef = useRef({ onReady, onChangeState, onError });
     cbRef.current = { onReady, onChangeState, onError };
+
+    useEffect(()=>{if(paused)playerRef.current?.pauseVideo?.();},[paused]);
 
     const safeId = `lms-yt-${hostDomId.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
 

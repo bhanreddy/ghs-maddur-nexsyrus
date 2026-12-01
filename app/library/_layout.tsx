@@ -15,6 +15,7 @@ export default function LibraryLayout() {
   useRequireRole('librarian', 'admin', 'principal');
   return <LibraryAppearanceProvider><MaterialTopTabs
     initialRouteName="dashboard"
+    backBehavior="history"
     tabBarPosition="bottom"
     tabBar={(props) => <StaffFooter {...props} tabs={LIBRARY_FOOTER_TABS} preserveStaffContext={false} />}
     screenOptions={tabOptions}

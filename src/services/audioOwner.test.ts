@@ -3,8 +3,12 @@ test('a slow ownership transfer cannot start stale audio after another owner win
   let resolve!: () => void;
   await acquireAudio('old', () => new Promise<void>(done => { resolve = done; }));
   const slow = acquireAudio('tour', () => {});
-  const latest = await acquireAudio('read-aloud', () => {});
+  let started = false;
+  const pending = acquireAudio('read-aloud', () => {}).then(result => { started = true; return result; });
+  await Promise.resolve();
+  expect(started).toBe(false);
   resolve();
+  const latest = await pending;
   expect(await slow).toBeNull(); expect(latest?.()).toBe(true);
   releaseAudio('read-aloud'); expect(latest?.()).toBe(false);
 });

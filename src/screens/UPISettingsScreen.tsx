@@ -1,3 +1,6 @@
+import { useTheme } from '../hooks/useTheme';
+import { SettingsDesign as D } from '../theme/themes';
+import { SettingsAction } from '../components/SettingsSection';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import AppTextInput from '../components/AppTextInput';
 
@@ -16,7 +19,7 @@ import { Ionicons } from '@expo/vector-icons';
 import Animated, {
   FadeIn,
   FadeInDown,
-  FadeOut,
+  FadeOut, ReduceMotion,
   useSharedValue,
   useAnimatedStyle,
   withTiming,
@@ -28,27 +31,32 @@ import { APIError } from '../services/apiClient';
 import * as Haptics from '../utils/haptics';
 import { styles as themeStyles } from '@/src/theme/styles';
 
-/** Mode B hybrid: dark glass surfaces + clay amber CTA (finance accent). */
-const T = {
-  bg: '#0B0D12',
-  glass: 'rgba(255,255,255,0.07)',
-  glassStrong: 'rgba(255,255,255,0.11)',
-  border: 'rgba(255,255,255,0.14)',
-  borderSoft: 'rgba(255,255,255,0.08)',
-  text: '#F4F6FB',
-  textMuted: 'rgba(244,246,251,0.62)',
-  textDim: 'rgba(244,246,251,0.42)',
-  accent: '#F5A623',
-  accentSoft: 'rgba(245,166,35,0.14)',
-  accentBorder: 'rgba(245,166,35,0.35)',
-  success: '#34D399',
-  successSoft: 'rgba(52,211,153,0.12)',
-  successBorder: 'rgba(52,211,153,0.35)',
-  danger: '#F87171',
-  dangerSoft: 'rgba(248,113,113,0.12)',
-  dangerBorder: 'rgba(248,113,113,0.4)',
-  radius: { card: 22, field: 16, btn: 16, chip: 999 },
-} as const;
+function getUpiPalette(isDark: boolean) {
+    return {
+      bg: isDark ? D.surfaces.bgDark : D.surfaces.bgLight,
+      glass: isDark ? D.surfaces.cardDark : D.surfaces.cardLight,
+      glassStrong: isDark ? D.surfaces.cardDark : D.surfaces.cardLight,
+      border: isDark ? D.surfaces.borderDark : D.surfaces.borderLight,
+      borderSoft: isDark ? D.surfaces.borderDark : D.surfaces.borderLight,
+      text: isDark ? D.text.primaryDark : D.text.primaryLight,
+      textMuted: isDark ? D.text.secondaryDark : D.text.secondaryLight,
+      textDim: isDark ? D.text.secondaryDark : D.text.tertiaryLight,
+      accent: isDark ? D.brand.onDark : D.brand.primary,
+      accentSoft: isDark ? D.surfaces.cardElevatedDark : D.brand.primaryLight,
+      accentBorder: isDark ? D.surfaces.borderDark : D.brand.primaryBorder,
+      success: isDark ? D.semantic.successOnDark : D.semantic.success,
+      successSoft: isDark ? D.surfaces.cardElevatedDark : D.semantic.successLight,
+      successBorder: isDark ? D.surfaces.borderDark : D.semantic.successBorder,
+      danger: isDark ? D.semantic.dangerOnDark : D.semantic.danger,
+      dangerSoft: isDark ? D.surfaces.cardElevatedDark : D.semantic.dangerLight,
+      dangerBorder: isDark ? D.surfaces.borderDark : D.semantic.dangerBorder,
+      radius: { card: D.radii.lg, field: D.radii.sm, btn: D.radii.sm, chip: D.radii.full },
+    };
+}
+function useUpiPresentation() {
+  const { isDark } = useTheme();
+  return useMemo(() => { const T = getUpiPalette(isDark); return { T, styles: getStyles(T) }; }, [isDark]);
+}
 
 function validUpiShape(s: string): boolean {
   const t = s.trim();
@@ -68,24 +76,8 @@ function PressScale({
   disabled?: boolean;
   style?: object;
 }) {
-  const s = useSharedValue(1);
-  const a = useAnimatedStyle(() => ({ transform: [{ scale: s.value }] }));
-  return (
-    <Pressable
-      disabled={disabled}
-      onPressIn={() => {
-        if (!disabled) s.value = withTiming(0.97, { duration: 90 });
-      }}
-      onPressOut={() => {
-        s.value = withTiming(1, { duration: 120 });
-      }}
-      onPress={onPress}
-      hitSlop={8}
-      style={Platform.OS === 'web' ? ({ cursor: disabled ? 'not-allowed' : 'pointer' } as object) : undefined}
-    >
-      <Animated.View style={[style, a, disabled && { opacity: 0.45 }]}>{children}</Animated.View>
-    </Pressable>
-  );
+  return <SettingsAction onPress={onPress} disabled={disabled} style={style}>{children}</SettingsAction>;
+
 }
 
 function Field({
@@ -109,6 +101,7 @@ function Field({
   maxLength?: number;
   autoCapitalize?: 'none' | 'sentences' | 'words' | 'characters';
 }) {
+  const { T, styles } = useUpiPresentation();
   const focus = useSharedValue(0);
   const border = useAnimatedStyle(() => ({
     borderColor: error
@@ -121,6 +114,7 @@ function Field({
       <Text style={styles.label}>{label}</Text>
       <Animated.View style={[styles.fieldShell, border]}>
         <AppTextInput
+          accessibilityLabel={label}
           value={value}
           onChangeText={onChangeText}
           placeholder={placeholder}
@@ -129,10 +123,10 @@ function Field({
           autoCorrect={false}
           maxLength={maxLength}
           onFocus={() => {
-            focus.value = withTiming(1, { duration: 150 });
+            focus.value = withTiming(1, { duration: 150, reduceMotion: ReduceMotion.System });
           }}
           onBlur={() => {
-            focus.value = withTiming(0, { duration: 150 });
+            focus.value = withTiming(0, { duration: 150, reduceMotion: ReduceMotion.System });
           }}
           style={[themeStyles.inputInChrome, styles.input]}
         />
@@ -148,6 +142,7 @@ function Field({
 }
 
 function SkeletonBlock({ h, w, r = 12 }: { h: number; w?: number | string; r?: number }) {
+  const { T } = useUpiPresentation();
   return (
     <View
       style={{
@@ -155,7 +150,7 @@ function SkeletonBlock({ h, w, r = 12 }: { h: number; w?: number | string; r?: n
         width: w as number | undefined,
         alignSelf: w ? undefined : 'stretch',
         borderRadius: r,
-        backgroundColor: 'rgba(255,255,255,0.06)',
+        backgroundColor: T.border,
         marginBottom: 12,
       }}
     />
@@ -167,6 +162,7 @@ function SkeletonBlock({ h, w, r = 12 }: { h: number; w?: number | string; r?: n
  * Full UPI ID is shown so staff can verify the saved VPA.
  */
 export default function UPISettingsScreen() {
+  const { T, styles } = useUpiPresentation();
   const mounted = useRef(true);
   const saveOkTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [loading, setLoading] = useState(true);
@@ -296,17 +292,6 @@ export default function UPISettingsScreen() {
 
   return (
     <View style={styles.root}>
-      <View style={StyleSheet.absoluteFill} pointerEvents="none">
-        <LinearGradient
-          colors={['#0F1219', '#0B0D12', '#0E1016']}
-          start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 1 }}
-          style={StyleSheet.absoluteFill}
-        />
-        <View style={[styles.blob, styles.blobTeal]} />
-        <View style={[styles.blob, styles.blobAmber]} />
-      </View>
-
       <AdminHeader title="UPI fee settings" showBackButton />
 
       <KeyboardAwareScreen
@@ -316,14 +301,7 @@ export default function UPISettingsScreen() {
         showsVerticalScrollIndicator={false}
         bottomOffset={28}
       >
-        <Animated.View entering={FadeInDown.duration(280)} style={styles.hero}>
-          <LinearGradient
-            colors={['rgba(255,255,255,0.12)', 'rgba(255,255,255,0.03)']}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 0, y: 1 }}
-            style={StyleSheet.absoluteFill}
-            pointerEvents="none"
-          />
+        <Animated.View entering={FadeInDown.duration(280).reduceMotion(ReduceMotion.System)} style={styles.hero}>
           <View style={styles.heroTop}>
             <View style={styles.heroIconWrap}>
               <Ionicons name="qr-code-outline" size={24} color={T.accent} />
@@ -352,7 +330,7 @@ export default function UPISettingsScreen() {
         </Animated.View>
 
         {loading ? (
-          <Animated.View entering={FadeIn.duration(200)} style={styles.card}>
+          <Animated.View entering={FadeIn.duration(200).reduceMotion(ReduceMotion.System)} style={styles.card}>
             <SkeletonBlock h={18} w={120} />
             <SkeletonBlock h={52} r={16} />
             <SkeletonBlock h={14} w={180} />
@@ -365,7 +343,7 @@ export default function UPISettingsScreen() {
         ) : (
           <>
             {error ? (
-              <Animated.View entering={FadeInDown.delay(40).duration(260)}>
+              <Animated.View entering={FadeInDown.duration(260).reduceMotion(ReduceMotion.System)}>
                 <Pressable
                   onPress={() => {
                     void load();
@@ -381,14 +359,7 @@ export default function UPISettingsScreen() {
               </Animated.View>
             ) : null}
 
-            <Animated.View entering={FadeInDown.delay(60).duration(300)} style={styles.card}>
-              <LinearGradient
-                colors={['rgba(255,255,255,0.1)', 'rgba(255,255,255,0.02)']}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 0, y: 1 }}
-                style={StyleSheet.absoluteFill}
-                pointerEvents="none"
-              />
+            <Animated.View entering={FadeInDown.duration(300).reduceMotion(ReduceMotion.System)} style={styles.card}>
 
               <Field
                 label="UPI ID (VPA)"
@@ -451,26 +422,19 @@ export default function UPISettingsScreen() {
 
               <PressScale onPress={onSave} disabled={!canSave} style={styles.saveOuter}>
                 <LinearGradient
-                  colors={canSave ? ['#E8900C', T.accent] : ['#3A3F4A', '#2A2E36']}
+                  colors={[D.brand.primary, D.brand.primary]}
                   start={{ x: 0, y: 0 }}
                   end={{ x: 1, y: 1 }}
                   style={styles.saveGrad}
                 >
-                  <LinearGradient
-                    colors={['rgba(255,255,255,0.22)', 'rgba(255,255,255,0)']}
-                    start={{ x: 0, y: 0 }}
-                    end={{ x: 0, y: 1 }}
-                    style={StyleSheet.absoluteFill}
-                    pointerEvents="none"
-                  />
                   {saving ? (
-                    <ActivityIndicator color="#0B0D12" />
+                    <ActivityIndicator color={D.inverse} />
                   ) : (
                     <View style={styles.saveInner}>
                       <Ionicons
                         name={dirty ? 'shield-checkmark-outline' : 'checkmark-done-outline'}
                         size={18}
-                        color={canSave ? '#0B0D12' : T.textDim}
+                        color={D.inverse}
                       />
                       <Text style={[styles.saveText, !canSave && styles.saveTextMuted]}>
                         {dirty ? 'Save UPI settings' : 'All changes saved'}
@@ -481,7 +445,7 @@ export default function UPISettingsScreen() {
               </PressScale>
 
               {saveError ? (
-                <Animated.View entering={FadeIn.duration(200)} style={styles.saveErrorBox}>
+                <Animated.View entering={FadeIn.duration(200).reduceMotion(ReduceMotion.System)} style={styles.saveErrorBox}>
                   <Ionicons name="alert-circle" size={16} color={T.danger} />
                   <Text style={styles.saveErrorText}>{saveError}</Text>
                 </Animated.View>
@@ -489,8 +453,8 @@ export default function UPISettingsScreen() {
 
               {saveOk ? (
                 <Animated.View
-                  entering={FadeIn.duration(220)}
-                  exiting={FadeOut.duration(180)}
+                  entering={FadeIn.duration(220).reduceMotion(ReduceMotion.System)}
+                  exiting={FadeOut.duration(180).reduceMotion(ReduceMotion.System)}
                   style={styles.saveOkBox}
                 >
                   <Ionicons name="checkmark-circle" size={16} color={T.success} />
@@ -503,7 +467,7 @@ export default function UPISettingsScreen() {
           </>
         )}
 
-        <Animated.View entering={FadeInDown.delay(120).duration(280)}>
+        <Animated.View entering={FadeInDown.duration(280).reduceMotion(ReduceMotion.System)}>
           <Text style={styles.footerNote}>
             Admins and principals can edit these values. Accounts staff use them when generating payment QRs.
           </Text>
@@ -513,10 +477,10 @@ export default function UPISettingsScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const getStyles = (T: ReturnType<typeof getUpiPalette>) => StyleSheet.create({
   root: { flex: 1, backgroundColor: T.bg },
   flex: { flex: 1, backgroundColor: 'transparent' },
-  scroll: { paddingBottom: 48, paddingHorizontal: 18 },
+  scroll: { width: '100%', maxWidth: 960, alignSelf: 'center', paddingTop: D.spacing.sm, paddingBottom: 64, paddingHorizontal: D.spacing.md },
 
   blob: {
     position: 'absolute',
@@ -620,7 +584,7 @@ const styles = StyleSheet.create({
   fieldShell: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: 'rgba(0,0,0,0.28)',
+    backgroundColor: T.bg,
     borderRadius: T.radius.field,
     borderWidth: 1.5,
     borderColor: T.borderSoft,
@@ -644,7 +608,7 @@ const styles = StyleSheet.create({
     marginBottom: 8,
     padding: 14,
     borderRadius: 16,
-    backgroundColor: 'rgba(0,0,0,0.22)',
+    backgroundColor: T.bg,
     borderWidth: 1,
     borderColor: T.borderSoft,
   },
@@ -695,8 +659,8 @@ const styles = StyleSheet.create({
       : {
           shadowColor: T.accent,
           shadowOffset: { width: 0, height: 8 },
-          shadowOpacity: 0.28,
-          shadowRadius: 14,
+          shadowOpacity: 0.05,
+          shadowRadius: 6,
         }),
   },
   saveGrad: {
@@ -712,10 +676,10 @@ const styles = StyleSheet.create({
   saveText: {
     fontSize: 16,
     fontWeight: '700',
-    color: '#0B0D12',
+    color: D.inverse,
     letterSpacing: 0.15,
   },
-  saveTextMuted: { color: T.textDim },
+  saveTextMuted: { color: D.inverse },
 
   errorBanner: {
     flexDirection: 'row',
@@ -729,7 +693,7 @@ const styles = StyleSheet.create({
     marginBottom: 14,
   },
   errorCopy: { flex: 1 },
-  errorText: { color: '#FECACA', fontSize: 13, lineHeight: 19 },
+  errorText: { color: T.danger, fontSize: 13, lineHeight: 19 },
   retry: { marginTop: 4, fontSize: 12, color: T.accent, fontWeight: '700' },
 
   saveErrorBox: {
@@ -743,7 +707,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
   },
-  saveErrorText: { flex: 1, color: '#FECACA', fontSize: 13, lineHeight: 19 },
+  saveErrorText: { flex: 1, color: T.danger, fontSize: 13, lineHeight: 19 },
   saveOkBox: {
     marginTop: 14,
     padding: 12,
@@ -755,7 +719,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
   },
-  saveOkText: { flex: 1, color: '#A7F3D0', fontSize: 13, lineHeight: 19, fontWeight: '500' },
+  saveOkText: { flex: 1, color: T.success, fontSize: 13, lineHeight: 19, fontWeight: '500' },
 
   footerNote: {
     marginTop: 22,

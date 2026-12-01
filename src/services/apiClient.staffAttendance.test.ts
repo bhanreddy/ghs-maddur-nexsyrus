@@ -68,3 +68,23 @@ it('keeps ordinary expired-token recovery available', async () => {
   expect(supabase.auth.refreshSession).toHaveBeenCalledTimes(1);
   expect(fetchMock).toHaveBeenCalledTimes(2);
 });
+
+it('media uses trusted JWT scope and never injects school_id into strict contracts', async () => {
+  await api.post('/media/qr/resolve', { token:'qr_'+'a'.repeat(43), platform:'android', appVersion:'1' }, {silent:true});
+  expect(JSON.parse(fetchMock.mock.calls[0][1].body)).not.toHaveProperty('school_id');
+  await api.get('/media/playback/session/test', undefined, {silent:true});
+  expect(fetchMock.mock.calls[1][0]).not.toContain('school_id');
+});
+it('sends the strict PaperForge generation body and idempotency header intact', async () => {
+  const payload = { class_level: 'Class 10', subject: 'Biological Science', blueprint: { source: 'question_bank' } };
+  await api.post('/paperforge/generate', payload, { silent: true, headers: { 'Idempotency-Key': 'paper-bank-key' } });
+  const [url, options] = fetchMock.mock.calls[0];
+  expect(url).toBe('https://pilot.invalid/api/v1/paperforge/generate');
+  expect(JSON.parse(options.body)).toEqual(payload);
+  expect(options.headers).toMatchObject({ 'Idempotency-Key': 'paper-bank-key', Authorization: 'Bearer test-token' });
+});
+it('media queue rejects a switched account before making a request', async () => {
+  (supabase.auth.getSession as jest.Mock).mockResolvedValueOnce({data:{session:{user:{id:'learner-b'},access_token:'test-token',expires_at:Date.now()/1000+3600}}});
+  await expect(api.patch('/media/playback/session/test', {}, {silent:true,transportIdentity:{authUserId:'learner-a',contextId:null}})).rejects.toThrow('Tracking identity changed');
+  expect(fetchMock).not.toHaveBeenCalled();
+});

@@ -44,13 +44,13 @@ const PremiumButton: React.FC<PremiumButtonProps> = ({
                 Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
             }
         }
-    }, [disabled, loading]);
+    }, [disabled, loading, scale]);
 
     const handlePressOut = useCallback(() => {
         if (!disabled && !loading) {
             scale.value = withSpring(1, MOTION.spring);
         }
-    }, [disabled, loading]);
+    }, [disabled, loading, scale]);
 
     const animatedStyle = useAnimatedStyle(() => ({
         transform: [{ scale: scale.value }],
@@ -59,6 +59,9 @@ const PremiumButton: React.FC<PremiumButtonProps> = ({
     return (
         <Animated.View style={[styles.container, style, animatedStyle]}>
             <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={title}
+                accessibilityState={{ disabled: disabled || loading, busy: loading }}
                 onPress={onPress}
                 onPressIn={handlePressIn}
                 onPressOut={handlePressOut}

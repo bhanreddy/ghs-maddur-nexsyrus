@@ -1,3 +1,4 @@
+import { leaveDays, formatLeaveDays, halfDayDescription } from '../../src/utils/leaveDuration';
 import { TourTarget, TourScrollView } from '@/src/features/app-tour';
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
@@ -10,7 +11,6 @@ import {
   StatusBar,
   Modal,
   TextInput,
-  ScrollView,
   ActivityIndicator,
 } from 'react-native';
 import { alertCompat } from '../../src/utils/crossPlatformAlert';
@@ -135,13 +135,9 @@ export default function AdminLeaves() {
     return null;
   };
 
-  const calculateDuration = (start: string, end: string, halfDay?: boolean) => {
-    if (halfDay) return 'Half day';
-    const startDate = new Date(start);
-    const endDate = new Date(end);
-    const diffTime = Math.abs(endDate.getTime() - startDate.getTime());
-    const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24)) + 1;
-    return `${diffDays} Day${diffDays > 1 ? 's' : ''}`;
+  const calculateDuration = (leave: LeaveApplication) => {
+    const detail = halfDayDescription(leave);
+    return `${formatLeaveDays(leaveDays(leave.start_date, leave.end_date, leave.half_day))}${detail ? ` · ${detail}` : ''}`;
   };
 
   const formatDateRange = (start: string, end: string) => {
@@ -190,7 +186,7 @@ export default function AdminLeaves() {
             </Text>
           </View>
           <View style={styles.durationBadge}>
-            <Text style={styles.durationText}>{calculateDuration(item.start_date, item.end_date, item.half_day)}</Text>
+            <Text style={styles.durationText}>{calculateDuration(item)}</Text>
           </View>
         </View>
         <View style={styles.reasonBox}>
@@ -261,7 +257,7 @@ export default function AdminLeaves() {
             <Text style={styles.leaveType}>
               {leaveTypeLabel(item.leave_type).toUpperCase()} • {formatDateRange(item.start_date, item.end_date)}
             </Text>
-            <Text style={styles.metaMuted}>{calculateDuration(item.start_date, item.end_date, item.half_day)}</Text>
+            <Text style={styles.metaMuted}>{calculateDuration(item)}</Text>
             <Text style={styles.reasonText}>&quot;{item.reason}&quot;</Text>
             {payrollTreatmentLabel(item.payroll_treatment) ? (
               <View style={styles.payrollDecisionPill}>
@@ -380,7 +376,7 @@ export default function AdminLeaves() {
                 <Text style={styles.modalTitle}>{reviewing?.applicant_name || 'Staff member'}</Text>
                 {reviewing ? (
                   <Text style={styles.modalSubtitle}>
-                    {formatDateRange(reviewing.start_date, reviewing.end_date)} · {calculateDuration(reviewing.start_date, reviewing.end_date, reviewing.half_day)}
+                    {formatDateRange(reviewing.start_date, reviewing.end_date)} · {calculateDuration(reviewing)}
                   </Text>
                 ) : null}
               </View>

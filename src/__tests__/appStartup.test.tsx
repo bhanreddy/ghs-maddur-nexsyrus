@@ -20,6 +20,7 @@ jest.mock('../hooks/useAuth', () => ({
 }));
 jest.mock('../hooks/useNotifications', () => ({ useNotifications: jest.fn() }));
 jest.mock('../hooks/useAuthGuard', () => ({ useAuthGuard: jest.fn() }));
+jest.mock('../hooks/useFeatures', () => ({ useSchoolRouteFeatureGuard: jest.fn() }));
 jest.mock('../hooks/useNotificationObserver', () => ({ useNotificationObserver: jest.fn() }));
 jest.mock('../hooks/useAdminScreenUsage', () => ({ useAdminScreenUsage: jest.fn() }));
 jest.mock('../components/AuthGate', () => ({ AuthGate: ({ children }: any) => children }));

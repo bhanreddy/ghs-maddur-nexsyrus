@@ -1,0 +1,20 @@
+{
+  "templateVersion": "schoolims-template/1",
+  "applyPaths": [
+    "app.json",
+    "eas.json",
+    "wrangler.jsonc",
+    ".env",
+    "src/constants/schoolConfig.ts",
+    "assets/images/icon.png",
+    "assets/images/icon-v2.png",
+    "assets/images/schoolImage.png",
+    "assets/images/favicon.png",
+    "assets/images/notification-icon.png",
+    "google-services.json",
+    "GoogleService-Info.plist"
+  ],
+  "protectedPaths": [
+    "src/constants/school.ts"
+  ]
+}

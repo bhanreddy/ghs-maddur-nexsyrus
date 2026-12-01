@@ -25,6 +25,7 @@ export const ROUTE_FEATURE_MAP: Record<string, FeatureKey> = {
   '/admin/visitors': FEATURE_KEYS.VISITOR_MANAGEMENT,
 
   // Academic Planning & Curriculum
+  '/admin/curriculum-command-center': FEATURE_KEYS.ACADEMIC_PLANNING,
   '/admin/academic-planner': FEATURE_KEYS.ACADEMIC_PLANNING,
   '/admin/question-papers': FEATURE_KEYS.ACADEMIC_PLANNING,
 

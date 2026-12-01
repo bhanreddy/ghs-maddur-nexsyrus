@@ -9,7 +9,7 @@ jest.mock('expo-router', () => ({
   useNavigation: () => ({ navigate: mockNavigate }),
   useFocusEffect: (callback: any) => require('react').useEffect(callback, [callback]),
 }));
-jest.mock('react-native-reanimated', () => require('react-native-reanimated/mock'));
+jest.mock('react-native-reanimated', () => ({ ...require('react-native-reanimated/mock'), useReducedMotion: () => false }));
 jest.mock('./LibraryHomeHero', () => ({ __esModule: true, default: () => null }));
 jest.mock('../../components/StaffToolsDrawer', () => ({ __esModule: true, default: () => null }));
 jest.mock('@expo/vector-icons', () => ({ Ionicons: 'Icon' }));

@@ -49,6 +49,7 @@ export default function AcademicCommandCenter() {
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={async () => { setRefreshing(true); await load(); setRefreshing(false); }} />}
       >
         <View style={styles.navRow}>
+          <NavChip label="Command Center" icon="speedometer-outline" onPress={() => router.push('/admin/curriculum-command-center' as any)} />
           <NavChip label="Curriculum" icon="library-outline" onPress={() => router.push('/admin/academic-planner/curriculum')} />
           <NavChip label="Plans" icon="map-outline" onPress={() => router.push('/admin/academic-planner/plans')} />
           <NavChip label="Risks" icon="warning-outline" onPress={() => router.push('/admin/academic-planner/risks')} />

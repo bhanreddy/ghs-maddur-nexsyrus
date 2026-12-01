@@ -70,6 +70,8 @@ jest.mock('./pushFanout', () => ({
   refreshAccessTokenStandalone: jest.fn(async () => null),
 }));
 
+jest.mock('./contextService', () => ({ fetchPortalContexts: jest.fn() }));
+
 import { AuthService, isInternalSessionSwap } from './authService';
 import { Platform } from 'react-native';
 
@@ -78,6 +80,7 @@ const { api, APIError } = require('./apiClient');
 const secureTokenStore = require('./secureTokenStore');
 const accountVault = require('./accountVault');
 const recoverApiSession = require('./apiClient').registerSessionRecoveryCallback.mock.calls[0][0];
+const { fetchPortalContexts } = require('./contextService');
 
 function savedSession() {
   return {
@@ -98,6 +101,7 @@ function savedSession() {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  fetchPortalContexts.mockReset();
   secureTokenStore.__store.clear();
   supabase.auth.signOut.mockResolvedValue({});
   accountVault.getLoginRecoveryCredential.mockResolvedValue(null);
@@ -129,13 +133,16 @@ describe('AuthService security boundaries', () => {
     }
   );
 
-  it('reuses a fresh live session when the app resumes', async () => {
+  it('reuses a fresh live token and reloads server profile references when the app resumes', async () => {
     const prior = savedSession();
     secureTokenStore.__store.set('auth_session', JSON.stringify(prior));
     supabase.auth.getSession.mockResolvedValue({ data: { session: prior.supabaseSession }, error: null });
-    await expect(AuthService.refreshSession({ force: false })).resolves.toEqual(prior);
+    api.post.mockResolvedValue(prior.validatedUser);
+    await expect(AuthService.refreshSession({ force: false })).resolves.toEqual(expect.objectContaining({
+      supabaseSession: prior.supabaseSession, validatedUser: prior.validatedUser,
+    }));
     expect(supabase.auth.refreshSession).not.toHaveBeenCalled();
-    expect(api.post).not.toHaveBeenCalled();
+    expect(api.post).toHaveBeenCalledWith('/auth/validate-school-user', {}, expect.objectContaining({ silent: true }));
   });
 
   it('reuses the latest token for a delayed 401 from an older request', async () => {
@@ -451,5 +458,112 @@ describe('AuthService security boundaries', () => {
       'auth_session',
       expect.stringContaining('sdk-refreshed-refresh')
     );
+  });
+});
+
+
+describe('profile photo persistence', () => {
+  it('preserves the cached profile when an online metadata refresh fails', async () => {
+    const prior = savedSession();
+    secureTokenStore.__store.set('auth_session', JSON.stringify(prior));
+    supabase.auth.getSession.mockResolvedValue({ data: { session: prior.supabaseSession }, error: null });
+    api.post.mockRejectedValueOnce(new Error('offline'));
+    expect(await AuthService.refreshSession({ force: false })).toEqual(prior);
+    expect(supabase.auth.signOut).not.toHaveBeenCalled();
+    expect(supabase.auth.refreshSession).not.toHaveBeenCalled();
+  });
+
+  it('replaces a cached Supabase photo with the current R2 photo on resume without rotating tokens', async () => {
+    const prior = { ...savedSession(), validatedUser: { ...savedSession().validatedUser, photoUrl: 'https://school.supabase.co/old.jpg' } };
+    const photoUrl = 'https://images.example/12/person/version.jpg';
+    secureTokenStore.__store.set('auth_session', JSON.stringify(prior));
+    supabase.auth.getSession.mockResolvedValue({ data: { session: prior.supabaseSession }, error: null });
+    api.post.mockResolvedValue({ ...prior.validatedUser, photoUrl });
+    const updated = await AuthService.refreshSession({ force: false });
+    expect(updated?.validatedUser.photoUrl).toBe(photoUrl);
+    expect(updated?.supabaseSession).toEqual(prior.supabaseSession);
+    expect(supabase.auth.refreshSession).not.toHaveBeenCalled();
+  });
+
+  it('preserves a later local photo removal and rotated tokens while profile revalidation is in flight', async () => {
+    const prior = { ...savedSession(), validatedUser: { ...savedSession().validatedUser, photoUrl: 'https://source/old.jpg' } };
+    secureTokenStore.__store.set('auth_session', JSON.stringify(prior));
+    supabase.auth.getSession.mockResolvedValue({ data: { session: prior.supabaseSession }, error: null });
+    api.post.mockImplementationOnce(async () => {
+      secureTokenStore.__store.set('auth_session', JSON.stringify({ ...prior, validatedUser: { ...prior.validatedUser, photoUrl: null }, supabaseSession: { ...prior.supabaseSession, access_token: 'rotated-access', refresh_token: 'rotated-refresh' } }));
+      return { ...prior.validatedUser, photoUrl: 'https://images.example/stale.jpg' };
+    });
+    const updated = await AuthService.refreshSession({ force: false });
+    expect(updated?.validatedUser.photoUrl).toBeNull();
+    expect(updated?.supabaseSession.refresh_token).toBe('rotated-refresh');
+  });
+
+  it('ignores profile responses that arrive after the active account changes', async () => {
+    const prior = savedSession();
+    secureTokenStore.__store.set('auth_session', JSON.stringify(prior));
+    supabase.auth.getSession.mockResolvedValue({ data: { session: prior.supabaseSession }, error: null });
+    api.post.mockImplementationOnce(async () => {
+      secureTokenStore.__store.set('auth_session', JSON.stringify({ ...prior, validatedUser: { ...prior.validatedUser, userId: 'other-user' } }));
+      return { ...prior.validatedUser, photoUrl: 'https://images.example/wrong-account.jpg' };
+    });
+    expect(await AuthService.refreshSession({ force: false })).toBeNull();
+    expect(JSON.parse(secureTokenStore.__store.get('auth_session')).validatedUser.userId).toBe('other-user');
+  });
+
+  it('keeps refreshed tokens when contexts reload during a token refresh', async () => {
+    const prior = savedSession();
+    const refreshed = { ...prior, supabaseSession: { ...prior.supabaseSession, access_token: 'new-access', refresh_token: 'new-refresh' } };
+    secureTokenStore.__store.set('auth_session', JSON.stringify(prior));
+    fetchPortalContexts.mockImplementation(async () => {
+      secureTokenStore.__store.set('auth_session', JSON.stringify(refreshed));
+      return { activeContextId: null, activeContext: null, groups: [], total: 0 };
+    });
+    const updated = await AuthService.updateActivePhotoUrl('https://avatars.example/new.jpg');
+    expect(updated?.supabaseSession).toEqual(refreshed.supabaseSession);
+    expect(JSON.parse(secureTokenStore.__store.get('auth_session')).supabaseSession).toEqual(refreshed.supabaseSession);
+  });
+
+  it('does not write the old photo into a different account after an account switch', async () => {
+    const prior = savedSession();
+    const switched = { ...prior, validatedUser: { ...prior.validatedUser, userId: 'user-2' }, supabaseSession: { ...prior.supabaseSession, user: { id: 'user-2' } } };
+    secureTokenStore.__store.set('auth_session', JSON.stringify(prior));
+    fetchPortalContexts.mockImplementation(async () => {
+      secureTokenStore.__store.set('auth_session', JSON.stringify(switched));
+      return { activeContextId: null, activeContext: null, groups: [], total: 0 };
+    });
+    expect(await AuthService.updateActivePhotoUrl('https://avatars.example/old-account.jpg')).toBeNull();
+    expect(JSON.parse(secureTokenStore.__store.get('auth_session'))).toEqual(switched);
+    expect(accountVault.addAccount).not.toHaveBeenCalled();
+  });
+
+  it('persists the R2 photo and refreshed guardian contexts without changing auth tokens', async () => {
+    const prior = savedSession();
+    secureTokenStore.__store.set('auth_session', JSON.stringify(prior));
+    const contexts = {
+      activeContextId: 'staff', activeContext: null, total: 2,
+      groups: [{ label: 'Children', portal_type: 'student', contexts: [
+        { id: 'child', photo_url: 'https://avatars.example/child.jpg', source: 'guardian_link' },
+      ] }],
+    };
+    fetchPortalContexts.mockResolvedValue(contexts);
+    const photoUrl = 'https://avatars.example/staff/version.jpg';
+    const updated = await AuthService.updateActivePhotoUrl(photoUrl);
+    expect(updated?.validatedUser.photoUrl).toBe(photoUrl);
+    expect(updated?.validatedUser.portalContexts).toEqual(contexts);
+    expect(updated?.supabaseSession).toEqual(prior.supabaseSession);
+    expect(JSON.parse(secureTokenStore.__store.get('auth_session')).validatedUser.portalContexts).toEqual(contexts);
+    expect(accountVault.addAccount).toHaveBeenCalledWith(updated);
+    expect(supabase.auth.signOut).not.toHaveBeenCalled();
+  });
+
+  it('persists successful removal even when refreshing contexts temporarily fails', async () => {
+    const prior = { ...savedSession(), validatedUser: { ...savedSession().validatedUser, photoUrl: 'https://avatars.example/old.jpg', portalContexts: { activeContextId: null, activeContext: null, groups: [], total: 0 } } };
+    secureTokenStore.__store.set('auth_session', JSON.stringify(prior));
+    fetchPortalContexts.mockRejectedValue(new Error('offline'));
+    const updated = await AuthService.updateActivePhotoUrl(null);
+    expect(updated?.validatedUser.photoUrl).toBeNull();
+    expect(updated?.validatedUser.portalContexts).toEqual(prior.validatedUser.portalContexts);
+    expect(updated?.supabaseSession).toEqual(prior.supabaseSession);
+    expect(JSON.parse(secureTokenStore.__store.get('auth_session')).validatedUser.photoUrl).toBeNull();
   });
 });

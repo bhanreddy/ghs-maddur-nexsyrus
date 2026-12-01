@@ -1,3 +1,4 @@
+import { useFeatures } from './useFeatures';
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { usePermissions } from './usePermissions';
@@ -56,6 +57,7 @@ const OVERVIEW_METRIC_ITEMS: WebSidebarActionItem[] = [
 export function useAdminSidebarItems(badges?: AdminNavBadges): WebSidebarActionItem[] {
   const { t } = useTranslation();
   const { hasPermission } = usePermissions();
+  const { isRouteEnabled } = useFeatures();
 
   return useMemo<WebSidebarActionItem[]>(
     () => [
@@ -87,7 +89,7 @@ export function useAdminSidebarItems(badges?: AdminNavBadges): WebSidebarActionI
                 ? badges?.pendingRequests
                 : undefined,
         })),
-    ],
-    [t, hasPermission, badges?.diaryToday, badges?.pendingRequests],
+    ].filter(item => isRouteEnabled(item.route)),
+    [t, hasPermission, isRouteEnabled, badges?.diaryToday, badges?.pendingRequests],
   );
 }

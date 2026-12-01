@@ -2,6 +2,7 @@ import type { FeatureKey } from './featureFlags';
 
 /** Maps expo-router pathnames to the feature flag that gates them (student/parent only). */
 export const SCREEN_FEATURE_MAP: Record<string, FeatureKey> = {
+  '/Screen/fluency': 'fluency_improver',
   '/Screen/dcgd': 'menu.dcgd',
   '/Screen/aiChat': 'menu.ai_doubt_assist',
   '/Screen/insurance': 'menu.insurance',

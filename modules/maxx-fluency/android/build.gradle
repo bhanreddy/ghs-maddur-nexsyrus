@@ -1,0 +1,18 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+group = 'com.schoolims.fluency'
+version = '1.0.0'
+def runtimePrepared = file('vendor/classes.jar').exists() && project.findProperty('maxxFluencyWithoutRuntime') != 'true'
+android {
+  namespace 'com.schoolims.fluency'
+  defaultConfig { versionCode 1; versionName '1.0.0'; consumerProguardFiles 'consumer-rules.pro' }
+  if (runtimePrepared) {
+    sourceSets.main.assets.srcDirs += ['vendor/assets']
+    sourceSets.main.jniLibs.srcDirs += ['vendor/jni']
+  }
+  if (file('vendor/proguard.txt').exists()) { defaultConfig { consumerProguardFiles 'vendor/proguard.txt' } }
+  sourceSets.main.java.setSrcDirs(runtimePrepared ? ['src/main/java'] : ['src/unavailable/java'])
+}
+dependencies { if (runtimePrepared) implementation files('vendor/classes.jar') }

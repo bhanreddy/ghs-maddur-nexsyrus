@@ -52,44 +52,32 @@ export function WorkspaceHero({
         minWidth: 200,
         gap: 7
       }}>
-      <Text style={{
-          color: '#E7DDFF',
-          fontSize: 9,
-          fontWeight: '800',
-          letterSpacing: 1.4
-        }}>ACADEMIC PERFORMANCE CENTRE</Text>
       <Text accessibilityRole="header" style={{
           color: '#FFFFFF',
           fontSize: layout.phone ? 23 : 30,
           lineHeight: layout.phone ? 29 : 36,
           letterSpacing: -.7,
           fontWeight: '800'
-        }}>Turn results into progress.</Text>
-      {!layout.phone && <Text style={{
-          color: '#EEE9FF',
-          fontSize: 12,
-          lineHeight: 18
-        }}>Explore performance. Find patterns. Connect every insight to student support.</Text>}
+        }}>{report?.exam.name || 'Exam Analytics'}</Text>
+      {report && <View style={{
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 7
+      }}><View style={{
+        width: 7,
+        height: 7,
+        borderRadius: 4,
+        backgroundColor: report.exam.results_published ? '#8DE1CB' : '#FFE4A1'
+      }} /><Text style={{
+        color: '#F2EDFF',
+        fontSize: 12,
+        flexShrink: 1
+      }}>{report.exam.results_published ? 'Results published' : 'Unpublished results · Staff preview'}</Text></View>}
     </View><View style={{
         flexDirection: 'row',
         gap: 8,
         flexWrap: 'wrap'
       }}><Action label="Refresh" icon="refresh-outline" iconOnly={layout.phone} inverse disabled={busy} onPress={onRefresh} /><Action label="Existing analytics" icon="open-outline" inverse onPress={onLegacy} /></View></View>
-    {report && <View style={{
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 7
-    }}><View style={{
-        width: 6,
-        height: 6,
-        borderRadius: 3,
-        backgroundColor: report.exam.results_published ? '#8DE1CB' : '#FFE4A1'
-      }} /><Text style={{
-        color: '#F2EDFF',
-        fontSize: 11,
-        fontWeight: '600',
-        flexShrink: 1
-      }}>{report.exam.name} · {report.exam.results_published ? 'Results published' : 'Awaiting publication'}</Text></View>}
   </LinearGradient>;
 }
 const tabStyle: {

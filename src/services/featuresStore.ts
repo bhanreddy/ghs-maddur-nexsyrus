@@ -13,7 +13,7 @@ import { AppState } from 'react-native';
 import { api } from './apiClient';
 import { FEATURE_DEFAULTS, FeatureMap } from '../config/featureFlags';
 
-const CACHE_KEY = 'student_features_cache_v1';
+const CACHE_KEY = 'school_features_default_off_v2';
 const TTL_MS = 5 * 60 * 1000; // short TTL; foreground/pull-to-refresh force a refetch
 
 type State = {

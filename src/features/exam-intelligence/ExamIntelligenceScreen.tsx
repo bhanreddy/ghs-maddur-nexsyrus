@@ -15,7 +15,7 @@ import { AnalyticalSearch } from './DeeperAnalysis';
 import LegacyExamAnalyticsScreen from './LegacyExamAnalyticsScreen';
 import { OverviewPanel, SubjectPanel, ComparisonPanel, StudentPanel, HeatmapPanel, RecordsPanel, PlansPanel, ReportsPanel, PanelProps } from './WorkspacePanels';
 export const FILTER_KEYS = ['academic_year_id', 'exam_type', 'exam_id', 'class_section_id', 'subject_id', 'baseline_exam_id', 'baseline_class_section_id', 'student_id'] as const;
-const ROW_STATES = new Set(['support', 'borderline', 'next_grade', 'improving', 'declining', 'assessed', 'absent', 'medical_absence', 'exempt', 'pending', 'withheld', 'invalid', 'unsubmitted', 'highest', 'lowest']);
+const ROW_STATES = new Set(['support', 'nonparticipating', 'incomplete_entry', 'borderline', 'next_grade', 'improving', 'declining', 'assessed', 'absent', 'medical_absence', 'exempt', 'pending', 'withheld', 'invalid', 'unsubmitted', 'highest', 'lowest']);
 const TABS = ['Command centre', 'Class analysis', 'Comparison', 'Subject outcomes', 'Student 360', 'Heatmaps', 'Support plans', 'Reports & views'] as const;
 export const message = (err: unknown) => err instanceof Error ? err.message : 'Could not load exam intelligence. Please retry.';
 export default function ExamIntelligenceScreen() {
@@ -196,7 +196,7 @@ export default function ExamIntelligenceScreen() {
               color: design.text
             }}>{error}</Text><Action label="Retry" onPress={() => setRefresh(v => v + 1)} /></Section>}
     {(!cap || !scopeMatches) && !error && <ActivityIndicator accessibilityLabel="Checking analytics access" />}
-    {cap && scopeMatches && !cap.enabled && <Section title={cap.schema_ready === false ? 'Storage update required' : 'Enable the school pilot'} description="Published valid records drive achievement. Overall results remain unavailable until required subject eligibility is confirmed. The original workflow stays available. Install the documented Exam Intelligence migration before enabling a school."><Action label="Enable Exam Intelligence for this school" disabled={busy || cap.schema_ready === false} onPress={() => {
+    {cap && scopeMatches && !cap.enabled && <Section title={cap.schema_ready === false ? 'Storage update required' : 'Enable the school pilot'} description="Analyze entered marks for published and unpublished exams. Overall results require confirmed subject eligibility and complete marks."><Action label="Enable Exam Intelligence for this school" disabled={busy || cap.schema_ready === false} onPress={() => {
               setBusy(true);
               api.configure({
                 enabled: true

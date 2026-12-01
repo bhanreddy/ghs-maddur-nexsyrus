@@ -164,6 +164,7 @@ export interface StudentSubject {
   next_grade_gap_marks?: number | null;
   passed: boolean | null;
   published: boolean;
+  matches_filter?: boolean;
 }
 export interface StudentRow {
   student_id: string;
@@ -188,7 +189,7 @@ export interface StudentPage {
 }
 export interface StudentProfile {
   student: Omit<StudentRow, 'subjects'>;
-  subjects: (Omit<StudentSubject, 'class_section_id' | 'published' | 'passed'> & {
+  subjects: (Omit<StudentSubject, 'class_section_id' | 'published' | 'passed' | 'matches_filter'> & {
     key?: string;
     class_section_id?: string;
     cohort_label?: string;

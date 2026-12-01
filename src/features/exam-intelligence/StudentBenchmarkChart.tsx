@@ -363,7 +363,7 @@ export function StudentBenchmarkChart({
    {focused.student == null && <Text style={{
         color: t.muted,
         fontSize: 11
-      }}>Student result: {focused.state.replace(/_/g, ' ')}. Missing or unpublished marks are not plotted as zero.</Text>}
+      }}>Student result: {focused.state.replace(/_/g, ' ')}. Missing marks appear as gaps.</Text>}
   </View>}
   <View style={{
       flexDirection: 'row',

@@ -70,7 +70,7 @@ export function TrendsPanel(p: PanelProps) {
     } = useTheme(),
     [data, setData] = useState<TrendHistory | null>(null),
     [busy, setBusy] = useState(false);
-  return <Section title="Comparable assessment trends" description="Explore up to eight published assessments in this academic year. Actual means retain their own n; matched change always names its coverage.">{!p.filters.class_section_id ? <Text style={{
+  return <Section title="Comparable assessment trends" description="Explore up to eight assessments in this academic year. Actual means retain their own n; matched change always names its coverage.">{!p.filters.class_section_id ? <Text style={{
       color: theme.colors.textSecondary
     }}>Select a class & section to explore its subject trends.</Text> : <Action label="Load class subject trends" disabled={busy} onPress={() => {
       setBusy(true);

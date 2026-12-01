@@ -37,6 +37,10 @@ debug_*.txt
 # local env files
 .env*.local
 .env
+.env.*
+!.env.example
+/secrets/
+/credentials.json
 
 
 # typescript

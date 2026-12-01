@@ -141,6 +141,8 @@ export interface LeaveApplication {
     start_date: string;
     end_date: string;
     half_day?: boolean;
+    half_day_date?: string | null;
+    half_day_period?: 'morning' | 'afternoon' | 'unspecified' | null;
     reason: string;
     status: 'pending' | 'approved' | 'rejected';
     applied_by?: string;
@@ -194,6 +196,8 @@ export interface CreateLeaveRequest {
     start_date: string;
     end_date: string;
     half_day?: boolean;
+    half_day_date?: string | null;
+    half_day_period?: 'morning' | 'afternoon' | null;
     reason: string;
 }
 

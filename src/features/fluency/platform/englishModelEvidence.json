@@ -1,0 +1,21 @@
+{
+  "id": "sherpa-onnx-streaming-zipformer-en-20M-2023-02-17",
+  "activatable": false,
+  "locale": "en",
+  "enInValidated": false,
+  "license": "Apache-2.0",
+  "archive": {
+    "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-streaming-zipformer-en-20M-2023-02-17.tar.bz2",
+    "bytes": 127887156,
+    "sha256": "9c559283e8498d3fe95913c79ca1cb454bb26281ac2b102b41306c7d752765d9"
+  },
+  "components": [
+    { "path": "encoder-epoch-99-avg-1.int8.onnx", "bytes": 42845182, "sha256": "3810755ce7c3ab26b42a8bcf39d191308fa27fb0f53358823ba46141d03b7eb3" },
+    { "path": "decoder-epoch-99-avg-1.onnx", "bytes": 2092272, "sha256": "45a7f940ecfb53d89fa270ad11b88b961e53a317203eb24b1c8e95ed208b0f30" },
+    { "path": "joiner-epoch-99-avg-1.int8.onnx", "bytes": 259572, "sha256": "e085d73b593cf9b0707f370dbd656d58327d3fe36d80d849202ef81df02cb01e" },
+    { "path": "tokens.txt", "bytes": 5048, "sha256": "49e3c2646595fd907228b3c6787069658f67b17377c60aeb8619c4551b2316fb" },
+    { "path": "README.md", "bytes": 304, "sha256": "505f6b0e8a39f066a0794c4fb0b5689533d3bcd9d1dc5e5f47ccffeef1af9877" }
+  ],
+  "verification": "Downloaded official archive, checked archive bytes, extracted only the named components and computed SHA-256 locally. README explicitly states Apache-2.0 and identifies the upstream model. No export shell script was executed.",
+  "remainingBlockers": ["NATIVE_MODULE_AND_RUNTIME_MISSING", "DEVICE_INFERENCE_UNVERIFIED", "NATIVE_DOWNLOAD_EXTRACTION_NOT_IMPLEMENTED", "CHILD_SPEECH_UNVALIDATED"]
+}

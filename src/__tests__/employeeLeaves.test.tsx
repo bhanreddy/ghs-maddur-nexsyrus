@@ -29,8 +29,10 @@ jest.mock('../components/AppDatePicker', () => ({
   toYMD: (value: Date) => `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, '0')}-${String(value.getDate()).padStart(2, '0')}`,
 }));
 jest.mock('../components/AppTextInput', () => ({ __esModule: true, default: 'ReasonInput' }));
-jest.mock('../hooks/useTheme', () => ({ useTheme: () => ({ isDark: false, theme: { colors: { background: '#fff' } } }) }));
+jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
+jest.mock('../hooks/useTheme', () => ({ useTheme: () => ({ isDark: false, theme: require('../theme/types').defaultLightTheme }) }));
 jest.mock('../hooks/useAuth', () => ({ useAuth: () => ({ user: mockUser, role: mockRole }) }));
+jest.mock('../hooks/useFeatures', () => ({ useFeatures: () => ({ isEnabled: (key: string) => key === 'leave_mixed_days' }) }));
 jest.mock('../hooks/useEffectiveStaffId', () => ({ useEffectiveStaffId: () => ({ isViewingAsAdmin: true, viewAsName: 'Previous staff' }) }));
 jest.mock('../contexts/AccountsWebChromeContext', () => ({ useAccountsWebChrome: () => ({ shellActive: mockShellActive, openMobileNav: mockOpenMobileNav }) }));
 jest.mock('../services/commonServices', () => ({ LeaveService: { getAll: jest.fn(), create: jest.fn() } }));
@@ -114,17 +116,18 @@ it('explains missing fields without sending an incomplete request', async () => 
   expect(allText()).toContain('Choose a start and end date for your leave.');
   expect(allText()).toContain('Please add a short reason');
 });
-it('sets the end date with the first start date and resets half day for a date range', async () => {
+it('preserves the half-day choice for a date range and submits 2.5 days', async () => {
   await act(async () => { tree = create(<AccountsLeaves />); });
   await act(async () => tree.root.findAllByType(AppDatePicker)[0].props.onChange('2026-11-20'));
   expect(tree.root.findAllByType(AppDatePicker)[1].props.value).toBe('2026-11-20');
   await press('Half day');
   expect(allText()).toContain('Half day of leave');
   await act(async () => tree.root.findAllByType(AppDatePicker)[1].props.onChange('2026-11-22'));
-  expect(allText()).toContain('3 days of leave');
+  expect(allText()).toContain('2.5 days of leave');
+  await press('Morning');
   await act(async () => tree.root.findByType(AppTextInput).props.onChangeText('Family commitment'));
   await press('Submit request');
-  expect(LeaveService.create).toHaveBeenCalledWith(expect.objectContaining({ half_day: false, end_date: '2026-11-22' }));
+  expect(LeaveService.create).toHaveBeenCalledWith(expect.objectContaining({ half_day: true, end_date: '2026-11-22', half_day_date: '2026-11-20', half_day_period: 'morning' }));
 });
 it('preserves the draft when switching between requests and history', async () => {
   await act(async () => { tree = create(<AccountsLeaves />); });
@@ -156,6 +159,7 @@ it('submits a half-day request and prevents repeated submissions while sending',
     tree.root.findByType(AppTextInput).props.onChangeText('Medical appointment');
   });
   await press('Half day');
+  await press('Afternoon');
   const submitButton = tree.root.findAll((node: any) => node.props.accessibilityLabel === 'Submit request' && node.props.onPress)[0];
   await act(async () => { submitButton.props.onPress(); submitButton.props.onPress(); });
   expect(LeaveService.create).toHaveBeenCalledTimes(1);
@@ -188,4 +192,66 @@ it('filters applications and reveals review remarks', async () => {
   await press('View details');
   expect(allText()).toContain('Reviewed by Principal');
   expect(allText()).toContain('Approved for your family event.');
+});
+
+it.each(['morning', 'afternoon'] as const)('submits 1.5 days with the selected %s session', async session => {
+  await act(async () => { tree = create(<AccountsLeaves />); });
+  await act(async () => tree.root.findAllByType(AppDatePicker)[0].props.onChange('2026-11-20'));
+  await act(async () => tree.root.findAllByType(AppDatePicker)[1].props.onChange('2026-11-21'));
+  await press('Includes half day');
+  expect(allText()).toContain('1.5 days of leave');
+  await act(async () => tree.root.findAllByType(AppDatePicker)[2].props.onChange('2026-11-21'));
+  await press(session === 'morning' ? 'Morning' : 'Afternoon');
+  await act(async () => tree.root.findByType(AppTextInput).props.onChangeText('Personal appointment'));
+  await press('Submit request');
+  expect(LeaveService.create).toHaveBeenCalledWith(expect.objectContaining({
+    half_day: true, half_day_date: '2026-11-21', half_day_period: session,
+  }));
+  expect(allText()).toContain('1.5 days');
+  expect(allText()).toContain(session === 'morning' ? 'Morning leave' : 'Afternoon leave');
+});
+it('requires an explicit half-day session before submitting', async () => {
+  await act(async () => { tree = create(<AccountsLeaves />); });
+  await act(async () => {
+    tree.root.findAllByType(AppDatePicker)[0].props.onChange('2026-11-20');
+    tree.root.findByType(AppTextInput).props.onChangeText('Personal appointment');
+  });
+  await press('Half day');
+  await press('Submit request');
+  expect(LeaveService.create).not.toHaveBeenCalled();
+  expect(allText()).toContain('Choose morning or afternoon for your half-day leave.');
+});
+it('clamps a half-day date when dates change and drops half-day details for full days', async () => {
+  await act(async () => { tree = create(<AccountsLeaves />); });
+  await act(async () => tree.root.findAllByType(AppDatePicker)[0].props.onChange('2026-11-20'));
+  await act(async () => tree.root.findAllByType(AppDatePicker)[1].props.onChange('2026-11-23'));
+  await press('Includes half day');
+  await press('Morning');
+  await act(async () => tree.root.findAllByType(AppDatePicker)[2].props.onChange('2026-11-23'));
+  await act(async () => tree.root.findAllByType(AppDatePicker)[1].props.onChange('2026-11-22'));
+  expect(tree.root.findAllByType(AppDatePicker)[2].props.value).toBe('2026-11-22');
+  await press('Full days');
+  await act(async () => tree.root.findByType(AppTextInput).props.onChangeText('Family commitment'));
+  await press('Submit request');
+  expect(LeaveService.create).toHaveBeenCalledWith({ leave_type: 'sick', start_date: '2026-11-20', end_date: '2026-11-22', half_day: false, reason: 'Family commitment' });
+});
+it('shows the fractional total and half-day session in application history', async () => {
+  (LeaveService.getAll as jest.Mock).mockResolvedValue([{
+    id: 'partial', leave_type: 'casual', start_date: '2026-11-20', end_date: '2026-11-22',
+    half_day: true, half_day_date: '2026-11-21', half_day_period: 'afternoon', status: 'pending', reason: 'Family event',
+  }]);
+  await act(async () => { tree = create(<AccountsLeaves />); });
+  await press('My applications');
+  expect(allText()).toContain('2.5 days');
+  expect(allText()).toContain('Afternoon leave');
+});
+
+it('keeps the half-day summary valid when a session is chosen before dates', async () => {
+  await act(async () => { tree = create(<AccountsLeaves />); });
+  await press('Includes half day');
+  await press('Morning');
+  expect(allText()).not.toContain('Invalid Date');
+  await press('Submit request');
+  expect(LeaveService.create).not.toHaveBeenCalled();
+  expect(allText()).toContain('Choose a start and end date for your leave.');
 });

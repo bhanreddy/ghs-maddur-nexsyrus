@@ -306,6 +306,7 @@ const UnifiedLoginScreen: React.FC = () => {
 
   // ── Validate & sign in (any role) ──────────────────────────────────────────
   const handleLogin = async () => {
+    if (loading || switchingId) return;
     let hasErr = false;
     if (!email) { setEmailError('Email is required'); hasErr = true; }
     if (!password) { setPasswordError('Password is required'); hasErr = true; }
@@ -540,6 +541,7 @@ const UnifiedLoginScreen: React.FC = () => {
                 <TouchableOpacity
                   accessibilityRole="tab"
                   accessibilityState={{ selected: loginMethod === 'qr' }}
+                  disabled={loading || !!switchingId}
                   onPress={() => {
                     setLoginMethod('qr');
                     router.push('/qr-login' as never);
@@ -611,6 +613,7 @@ const UnifiedLoginScreen: React.FC = () => {
                 style={styles.forgotRow}
               >
                 <TouchableOpacity
+                  disabled={loading || !!switchingId}
                   onPress={() => router.push('/forgot-password')}
                   hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                 >

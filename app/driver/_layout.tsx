@@ -12,6 +12,8 @@ export default function DriverLayout() {
 
     return (
         <MaterialTopTabs
+            initialRouteName="dashboard"
+            backBehavior="history"
             tabBarPosition="bottom"
             tabBar={(props) => <DriverFooter {...props} />}
             screenOptions={{

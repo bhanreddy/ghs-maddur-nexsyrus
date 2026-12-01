@@ -267,9 +267,12 @@ export async function apiRequest<T>(
     ? { ...options, _staffPortalId: staffPortalId }
     : options;
   const retryCount = options._retryCount ?? 0;
-  const dedupeKey = !options._isRetry && retryCount === 0
+  const baseDedupeKey = !options._isRetry && retryCount === 0
     ? buildGetDedupeKey(endpoint, method, staffPortalId)
     : null;
+  const dedupeKey = baseDedupeKey && options.transportIdentity
+    ? `${baseDedupeKey}:identity=${JSON.stringify(options.transportIdentity)}`
+    : baseDedupeKey;
 
   if (dedupeKey) {
     const existing = inflightGets.get(dedupeKey);
@@ -323,7 +326,7 @@ async function apiRequestInner<T>(
   const token = session?.access_token ?? null;
 
   if (__DEV__) {
-    console.log(`[apiClient] ${fetchOptions.method || 'GET'} ${endpoint} — session: ${session ? 'YES' : 'NULL'}, token: ${token ? token.substring(0, 15) + '...' : 'NULL'}`);
+    console.log(`[apiClient] ${fetchOptions.method || 'GET'} ${endpoint} — session: ${session ? 'YES' : 'NULL'}`);
   }
 
   const controller = new AbortController();
@@ -392,21 +395,23 @@ async function apiRequestInner<T>(
     // Context persistence is best-effort before a staff device is registered.
   }
 
-  // SchoolIMS: every request MUST include school_id (GET/DELETE: query; POST/PUT/PATCH: body)
+  // Legacy routes carry school_id. Strict contracts already resolve school scope from the session.
   let finalEndpoint = endpoint;
   let finalBody = fetchOptions.body;
 
-  if (method === 'GET' || method === 'DELETE') {
+  const path = endpoint.split('?')[0];
+  const tenantFromSession = path.startsWith('/media/') || path.startsWith('/paperforge/');
+  if (!tenantFromSession && (method === 'GET' || method === 'DELETE')) {
     const sep = endpoint.includes('?') ? '&' : '?';
     finalEndpoint = `${endpoint}${sep}school_id=${encodeURIComponent(SCHOOL_ID_PARAM)}`;
-  } else if (isMultipart) {
+  } else if (!tenantFromSession && isMultipart) {
     const sep = endpoint.includes('?') ? '&' : '?';
     finalEndpoint = `${endpoint}${sep}school_id=${encodeURIComponent(SCHOOL_ID_PARAM)}`;
     if (fetchOptions.body instanceof FormData) {
       fetchOptions.body.append('school_id', SCHOOL_ID_PARAM);
     }
     finalBody = fetchOptions.body;
-  } else if (method === 'POST' || method === 'PUT' || method === 'PATCH') {
+  } else if (!tenantFromSession && (method === 'POST' || method === 'PUT' || method === 'PATCH')) {
     const parsed = fetchOptions.body ? JSON.parse(fetchOptions.body as string) : {};
     finalBody = JSON.stringify({ school_id: SCHOOL_ID_PARAM, ...parsed });
   }
@@ -669,7 +674,11 @@ async function apiRequestInner<T>(
 }
 
 /** Download a binary file (e.g. Excel) using the same Supabase auth as apiRequest. */
-export async function downloadFile(endpoint: string, filename: string): Promise<void> {
+export async function downloadFile(
+  endpoint: string,
+  filename: string,
+  options: { discardTemporaryFile?: boolean } = {},
+): Promise<void> {
   endpoint = normalizeApiEndpoint(endpoint);
   const { data: { session } } = await supabase.auth.getSession();
   const token = session?.access_token ?? null;
@@ -729,21 +738,27 @@ export async function downloadFile(endpoint: string, filename: string): Promise<
   const targetDirectory = FileSystem.cacheDirectory || FileSystem.documentDirectory;
   if (!targetDirectory) throw new Error('No writable directory is available on this device.');
   const uri = `${targetDirectory}${Date.now()}-${safeFilename}`;
-  await FileSystem.writeAsStringAsync(uri, base64, {
-    encoding: FileSystem.EncodingType.Base64,
-  });
-  if (!(await Sharing.isAvailableAsync())) {
-    throw new Error('File sharing is not available on this device.');
+  try {
+    await FileSystem.writeAsStringAsync(uri, base64, {
+      encoding: FileSystem.EncodingType.Base64,
+    });
+    if (!(await Sharing.isAvailableAsync())) {
+      throw new Error('File sharing is not available on this device.');
+    }
+    await Sharing.shareAsync(uri, {
+      mimeType: response.headers.get('content-type') || 'application/octet-stream',
+      dialogTitle: `Save ${filename}`,
+      UTI: filename.toLowerCase().endsWith('.xlsx')
+        ? 'org.openxmlformats.spreadsheetml.sheet'
+        : filename.toLowerCase().endsWith('.html')
+          ? 'public.html'
+          : 'public.data',
+    });
+  } finally {
+    if (options.discardTemporaryFile) {
+      await FileSystem.deleteAsync(uri, { idempotent: true });
+    }
   }
-  await Sharing.shareAsync(uri, {
-    mimeType: response.headers.get('content-type') || 'application/octet-stream',
-    dialogTitle: `Save ${filename}`,
-    UTI: filename.toLowerCase().endsWith('.xlsx')
-      ? 'org.openxmlformats.spreadsheetml.sheet'
-      : filename.toLowerCase().endsWith('.html')
-        ? 'public.html'
-        : 'public.data',
-  });
 }
 
 // Helper methods for common HTTP verbs

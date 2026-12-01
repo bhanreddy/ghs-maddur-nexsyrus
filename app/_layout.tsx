@@ -1,3 +1,4 @@
+import { useSchoolRouteFeatureGuard } from '../src/hooks/useFeatures';
 import { Stack } from 'expo-router';
 import * as SecureStore from 'expo-secure-store';
 import { CustomAlertProvider, ensurePortalRoot } from '../src/components/CustomAlert';
@@ -243,6 +244,7 @@ function ThemeSyncWrapper({ playUpdate }: { playUpdate: PlayStoreUpdateControlle
                 <Stack.Screen name="library" options={{ headerShown: false }} />
                 <Stack.Screen name="Screen" options={{ headerShown: false }} />
                 <Stack.Screen name="notifications" options={{ headerShown: false }} />
+                <Stack.Screen name="my-attendance" options={{ headerShown: false }} />
                 <Stack.Screen name="updates" options={{ headerShown: false }} />
               </Stack>
             </AuthGate>
@@ -284,6 +286,7 @@ const styles = StyleSheet.create({
  * Renders nothing visually.
  */
 function NavigationReady() {
+  useSchoolRouteFeatureGuard();
   useAdminScreenUsage();
   const { user, authChecked } = useAuth();
   useAuthGuard();

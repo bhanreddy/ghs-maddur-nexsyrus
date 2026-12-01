@@ -1,3 +1,4 @@
+import { schoolFeaturesForRoute } from '../config/schoolFeatureRoutes';
 /**
  * useFeatures — read per-school STUDENT feature flags in components.
  *   const { isEnabled, loading, refresh } = useFeatures();
@@ -6,7 +7,7 @@
  * useFeatureGuard(key) — route guard: redirect deep-links to a disabled feature
  * back to Home with a toast. Hiding the entry point is not enough on its own.
  */
-import { useEffect, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import { usePathname, useRouter } from 'expo-router';
 import Toast from 'react-native-toast-message';
 import { subscribe, getSnapshot, fetchFeatures, refresh } from '../services/featuresStore';
@@ -22,12 +23,15 @@ export function useFeatures() {
     fetchFeatures({ force: true });
   }, []);
 
+  const isRouteEnabled = useCallback((route: string) =>
+    schoolFeaturesForRoute(route).every(key => state.features[key] === true), [state.features]);
   return {
+    isRouteEnabled,
     features: state.features,
     // Skeleton only before we have ANY value; once cache/defaults land, render.
-    loading: state.loading && !state.loaded,
-    // Absent/unknown key => enabled, matching backend absent=default semantics.
-    isEnabled: (key: FeatureKey | string) => state.features[key] !== false,
+    loading: !state.loaded,
+    // Unknown and unconfigured optional keys are disabled.
+    isEnabled: (key: FeatureKey | string) => state.features[key] === true,
     refresh,
   };
 }
@@ -90,4 +94,23 @@ export function useRouteFeatureGuard(
   }, [shouldGuard, enabled, loading, router]);
 
   return enabled;
+}
+
+/** School-wide overrides apply to staff, administrators, students and parents alike. */
+export function useSchoolRouteFeatureGuard() {
+  const pathname = usePathname();
+  const router = useRouter();
+  const { role, user } = useAuth();
+  const { isRouteEnabled, loading } = useFeatures();
+  const enabled = isRouteEnabled(pathname);
+  useEffect(() => {
+    if (!user || loading || enabled) return;
+    Toast.show({ type: 'error', text1: 'Feature disabled', text2: 'This feature is turned off for your school.' });
+    const home = role === 'admin' || role === 'principal' ? '/admin/dashboard'
+      : role === 'staff' || role === 'teacher' ? '/staff/dashboard'
+      : role === 'accounts' ? '/accounts/dashboard'
+      : role === 'driver' ? '/driver/dashboard'
+      : role === 'library' || role === 'librarian' ? '/library/dashboard' : '/(tabs)/home';
+    router.replace(home as any);
+  }, [pathname, enabled, loading, router, role, user]);
 }

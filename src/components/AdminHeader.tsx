@@ -1,6 +1,6 @@
 import { AppTourHeaderButton, TourTarget } from '@/src/features/app-tour';
 import React from 'react';
-import { View, Text, StyleSheet, Platform, useWindowDimensions } from 'react-native';
+import { View, Text, StyleSheet, Platform, Pressable, useWindowDimensions } from 'react-native';
 import { Feather, Ionicons } from '@expo/vector-icons';
 import * as Haptics from '../utils/haptics';
 import { usePathname, useRouter } from 'expo-router';
@@ -14,6 +14,8 @@ import { AdminAppSearchIconButton } from './AdminAppSearch';
 import Animated, { SharedValue, useAnimatedStyle, interpolateColor, interpolate, Extrapolation } from 'react-native-reanimated';
 import { useTheme } from '../hooks/useTheme';
 import { useAuth } from '../hooks/useAuth';
+import { getHomeRouteForRole } from '../utils/portalRoutes';
+import { Spacing, Typography } from '../theme/themes';
 
 interface AdminHeaderProps {
     title: string;
@@ -26,10 +28,13 @@ interface AdminHeaderProps {
     hideAppSearch?: boolean;
     rightAction?: {
         icon: keyof typeof Ionicons.glyphMap;
+        accessibilityLabel?: string;
         onPress: () => void;
     };
     scrollY?: SharedValue<number>;
     onMenuPress?: () => void;
+    /** Focused form toolbar with only back and portal navigation. */
+    minimal?: boolean;
 }
 
 const isWeb = Platform.OS === 'web';
@@ -44,13 +49,14 @@ const AdminHeader: React.FC<AdminHeaderProps> = ({
     hideAppSearch = false,
     rightAction,
     scrollY,
-    onMenuPress
+    onMenuPress,
+    minimal = false,
 }) => {
     const router = useRouter();
     const pathname = usePathname();
     const showAppSearch = pathname === '/admin/dashboard' && !hideAppSearch;
     const { user, role } = useAuth();
-    const { isDark } = useTheme();
+    const { theme, isDark } = useTheme();
     const { width: windowWidth } = useWindowDimensions();
     const isWideWeb = isWeb && windowWidth >= 768;
 
@@ -65,9 +71,7 @@ const AdminHeader: React.FC<AdminHeaderProps> = ({
         if (router.canGoBack()) {
             router.back();
         } else {
-            const roleCode = typeof user?.role === 'object' && user?.role !== null ? (user.role as any).code : user?.role;
-            if (roleCode === 'accountant') router.push('/accounts/dashboard');
-            else router.push('/admin/dashboard');
+            router.replace(getHomeRouteForRole(role));
         }
     };
 
@@ -162,6 +166,12 @@ const AdminHeader: React.FC<AdminHeaderProps> = ({
     const showMenu = showMenuButton && (!showBackButton || !!onMenuPress);
     const dualLeftNav = showBack && showMenu;
 
+    if (minimal) return <View style={[styles.minimalHeader, { backgroundColor: theme.colors.card, borderBottomColor: theme.colors.border }]}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Go back" onPress={handleBack} style={({ pressed }) => [styles.minimalAction, { opacity: pressed ? 0.5 : 1 }]}><Ionicons name="arrow-back" size={22} color={theme.colors.textStrong} /></Pressable>
+        <Text accessibilityRole="header" style={[styles.minimalTitle, { color: theme.colors.textStrong }]}>{title}</Text>
+        {showMenu && onMenuPress ? <Pressable accessibilityRole="button" accessibilityLabel="Open accounts menu" onPress={onMenuPress} style={({ pressed }) => [styles.minimalAction, { opacity: pressed ? 0.5 : 1 }]}><Feather name="menu" size={21} color={theme.colors.textStrong} /></Pressable> : <View style={styles.minimalAction} />}
+    </View>;
+
     return (
         <Animated.View style={[
             styles.container,
@@ -188,6 +198,7 @@ const AdminHeader: React.FC<AdminHeaderProps> = ({
                 >
                     {showBack ? (
                         <ClayIconButton
+                            accessibilityLabel="Go back"
                             onPress={() => {
                                 Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
                                 handleBack();
@@ -230,6 +241,7 @@ const AdminHeader: React.FC<AdminHeaderProps> = ({
                     ) : null}
                     {rightAction && (
                         <ClayIconButton
+                            accessibilityLabel={rightAction.accessibilityLabel}
                             onPress={() => {
                                 Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
                                 rightAction.onPress();
@@ -288,6 +300,9 @@ const AdminHeader: React.FC<AdminHeaderProps> = ({
 };
 
 const styles = StyleSheet.create({
+    minimalHeader: { minHeight: 60, paddingHorizontal: Spacing.xs, flexDirection: 'row', alignItems: 'center', borderBottomWidth: StyleSheet.hairlineWidth },
+    minimalAction: { width: 44, minHeight: 44, justifyContent: 'center', alignItems: 'center' },
+    minimalTitle: { ...Typography.title, flex: 1, textAlign: 'center', fontSize: 18 },
     container: {
         backgroundColor: ADMIN_THEME.colors.background.surface,
         borderBottomWidth: 1,

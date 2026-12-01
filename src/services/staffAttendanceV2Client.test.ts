@@ -3,7 +3,7 @@ jest.mock('../constants/school', () => ({ SCHOOL_ID: 12 }));
 jest.mock('expo-application', () => ({ nativeApplicationVersion: '5.1.9' }));
 jest.mock('expo-crypto', () => ({ randomUUID: jest.fn() }));
 jest.mock('expo-location', () => ({
-  requestForegroundPermissionsAsync: jest.fn(), getCurrentPositionAsync: jest.fn(), Accuracy: { High: 4 },
+  requestForegroundPermissionsAsync: jest.fn(), getForegroundPermissionsAsync: jest.fn(), hasServicesEnabledAsync: jest.fn(), watchPositionAsync: jest.fn(), getCurrentPositionAsync: jest.fn(), Accuracy: { High: 4 },
 }));
 jest.mock('expo-secure-store', () => {
   const store = new Map<string, string>();
@@ -48,6 +48,7 @@ beforeEach(() => {
   secure.__store.clear();
   secure.getItemAsync.mockImplementation(async (key: string) => secure.__store.get(key) ?? null);
   secure.setItemAsync.mockImplementation(async (key: string, value: string) => { secure.__store.set(key, value); });
+  secure.deleteItemAsync.mockImplementation(async (key: string) => { secure.__store.delete(key); });
   Object.defineProperty(Platform, 'OS', { value: 'android', configurable: true });
   let sequence = 0;
   crypto.randomUUID.mockImplementation(() => `uuid-${++sequence}`);
@@ -55,6 +56,9 @@ beforeEach(() => {
   challenge = { challengeId: 'challenge-1', challenge: 'nonce', action: 'check_in', registrationId: 'reg-1',
     policy: { campusId: 'campus-1', policyVersion: 'v1', maxLocationAgeSeconds: 30, maxAccuracyMeters: 50 } };
   fix = { coords: { latitude: 17.385, longitude: 78.486, accuracy: 10 }, timestamp: Date.now(), mocked: false };
+  location.getForegroundPermissionsAsync.mockResolvedValue({ status: 'undetermined', canAskAgain: true });
+  location.hasServicesEnabledAsync.mockResolvedValue(true);
+  location.watchPositionAsync.mockImplementation(async (_options: unknown, listener: (fix: any) => void) => { listener(fix); return { remove: jest.fn() }; });
   location.requestForegroundPermissionsAsync.mockResolvedValue({ status: 'granted' });
   location.getCurrentPositionAsync.mockImplementation(async () => fix);
   native.checkBiometricCapability.mockResolvedValue({ isAvailable: true, hasStrongBiometrics: true, enrolled: true });
@@ -199,13 +203,17 @@ describe('signed attendance protocol', () => {
     expect(post).not.toHaveBeenCalled();
   });
   it('fails on GPS acquisition error without requesting a challenge', async () => {
-    await approve(); location.getCurrentPositionAsync.mockRejectedValue(new Error('GPS off'));
+    await approve(); location.watchPositionAsync.mockRejectedValue(new Error('GPS off'));
     await expect(client.performCheckIn()).rejects.toMatchObject({ code: 'GPS_UNAVAILABLE' });
     expect(post).not.toHaveBeenCalled();
   });
   it.each([null, undefined, 0, -1, NaN, Infinity])('rejects unusable GPS accuracy %s', async accuracy => {
     await approve(); fix.coords.accuracy = accuracy;
-    await expect(client.performCheckIn()).rejects.toMatchObject({ code: 'GPS_ACCURACY_UNAVAILABLE' });
+    jest.useFakeTimers();
+    const result = expect(client.performCheckIn()).rejects.toMatchObject({ code: 'GPS_ACCURACY_UNAVAILABLE' });
+    await jest.advanceTimersByTimeAsync(20_000);
+    await result;
+    jest.useRealTimers();
     expect(post).not.toHaveBeenCalled();
   });
   it('blocks web attendance even with previously stored approval', async () => {
@@ -245,7 +253,7 @@ describe('production failure recovery', () => {
     await approve();
     jest.useFakeTimers();
     try {
-      location.getCurrentPositionAsync.mockReturnValue(new Promise(() => {}));
+      location.watchPositionAsync.mockReturnValue(new Promise(() => {}));
       const result = client.performCheckIn();
       const assertion = expect(result).rejects.toMatchObject({ code: 'GPS_UNAVAILABLE' });
       await jest.advanceTimersByTimeAsync(20_001);
@@ -260,4 +268,91 @@ describe('production failure recovery', () => {
     await client.getTodayStatus();
     expect(secure.setItemAsync).not.toHaveBeenCalled();
   });
+});
+
+
+describe('durable confirmation and serialization', () => {
+  it('recovers a lost response after a second call without signing another punch', async () => {
+    await approve();
+    post.mockImplementation(async (path: string) => {
+      if (path.endsWith('/challenge')) return challenge;
+      throw new APIError('Network unavailable', 0);
+    });
+    await expect(client.performCheckIn()).rejects.toThrow('Network unavailable');
+    const saved = await client.getPendingRequest();
+    expect(saved?.payload.action).toBe('check_in');
+    post.mockResolvedValue(receipt);
+    jest.clearAllMocks();
+    await expect(client.performCheckOut()).resolves.toBe(receipt);
+    expect(post).toHaveBeenCalledWith('/attendance/v2/verify', saved);
+    expect(native.signWithBiometric).not.toHaveBeenCalled();
+    expect(await client.getPendingRequest()).toBeNull();
+  });
+  it('does not transmit an operation if secure recovery storage fails', async () => {
+    await approve();
+    secure.setItemAsync.mockRejectedValue(new Error('Secure storage unavailable'));
+    await expect(client.performCheckIn()).rejects.toThrow('Secure storage unavailable');
+    expect(post.mock.calls.some(([path]) => path.endsWith('/verify'))).toBe(false);
+  });
+  it('rejects another operation while a punch is preparing, then releases its lock', async () => {
+    await approve();
+    let release!: (value: any) => void;
+    location.watchPositionAsync.mockReturnValueOnce(new Promise(resolve => { release = resolve; }));
+    const controller = new AbortController();
+    const first = client.performAttendanceAction('check_in', undefined, { signal: controller.signal });
+    const cancelled = expect(first).rejects.toThrow('cancelled');
+    await expect(client.performCheckOut()).rejects.toMatchObject({ code: 'ATTENDANCE_BUSY' });
+    await new Promise(resolve => setTimeout(resolve, 0)); controller.abort(); await cancelled;
+    release({ remove: jest.fn() });
+    await expect(client.performCheckIn()).resolves.toBe(receipt);
+  });
+  it('does not submit a fix that expired while the biometric prompt was open', async () => {
+    await approve();
+    native.signWithBiometric.mockImplementation(async () => { fix.timestamp = Date.now() - 31_000; return { signature: 'attendance-signature' }; });
+    const now = jest.spyOn(Date, 'now'); const start = Date.now();
+    native.signWithBiometric.mockImplementation(async () => { now.mockReturnValue(start + 31_000); return { signature: 'attendance-signature' }; });
+    try {
+      await expect(client.performCheckIn()).rejects.toMatchObject({ code: 'LOCATION_TOO_OLD' });
+      expect(post.mock.calls.some(([path]) => path.endsWith('/verify'))).toBe(false);
+    } finally { now.mockRestore(); }
+  });
+});
+
+
+it('retrieves an authoritative receipt after device revocation without signing or resubmitting', async () => {
+  await approve();
+  post.mockImplementation(async (path: string) => { if (path.endsWith('/challenge')) return challenge; throw new APIError('Lost response', 0); });
+  await expect(client.performCheckIn()).rejects.toThrow('Lost response');
+  status.device_registration_status = 'revoked';
+  get.mockImplementation(async (path: string) => path.includes('/receipt/') ? { state: 'confirmed', receipt } : { ...status });
+  jest.clearAllMocks();
+  await expect(client.performCheckIn()).resolves.toBe(receipt);
+  expect(native.signWithBiometric).not.toHaveBeenCalled(); expect(post).not.toHaveBeenCalled();
+  expect(await client.getPendingRequest()).toBeNull();
+});
+it('clears an expired uncommitted request only after the server says it was not recorded', async () => {
+  await approve();
+  post.mockImplementation(async (path: string) => { if (path.endsWith('/challenge')) return challenge; throw new APIError('Lost response', 0); });
+  await expect(client.performCheckIn()).rejects.toThrow('Lost response');
+  get.mockImplementation(async (path: string) => path.includes('/receipt/') ? { state: 'not_recorded' } : { ...status });
+  await expect(client.performCheckIn()).rejects.toMatchObject({ code: 'CHALLENGE_EXPIRED' });
+  expect(await client.getPendingRequest()).toBeNull();
+});
+
+it('cancels enrollment after an account switch during key generation and cleans the unused keys', async () => {
+  let changed = false;
+  native.signWithDeviceSessionKey.mockImplementation(async () => { changed = true; return { signature: 'proof' }; });
+  await expect(client.enrollDevice('staff-1', { assertIdentity: () => { if (changed) throw new Error('Account changed'); } })).rejects.toThrow('Account changed');
+  expect(post).not.toHaveBeenCalled(); expect(native.deleteKeys).toHaveBeenCalledTimes(1);
+});
+it('binds enrollment, challenge, verification and exceptions to the captured request identity', async () => {
+  const transportIdentity = { authUserId: 'user-1', contextId: 'ctx-1' };
+  await client.enrollDevice('staff-1', { transportIdentity });
+  expect(post).toHaveBeenCalledWith('/attendance/v2/device/register', expect.any(Object), { transportIdentity });
+  await client.getTodayStatus({ transportIdentity });
+  await client.performAttendanceAction('check_in', undefined, { transportIdentity });
+  await client.submitException('2026-11-17', 'check_out', 'GPS issue', { transportIdentity });
+  for (const path of ['/attendance/v2/challenge','/attendance/v2/verify','/attendance/v2/exceptions']) {
+    expect(post).toHaveBeenCalledWith(path, expect.any(Object), { transportIdentity });
+  }
 });

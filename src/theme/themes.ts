@@ -307,3 +307,77 @@ export const PremiumGradients = {
 // Re-export SchoolTheme types for backward compatibility
 export type { SchoolTheme } from './types';
 export { defaultLightTheme, defaultDarkTheme } from './types';
+
+// ─── Design Tokens & Semantic Color Psychology ────────────────────────────────
+
+export const SettingsDesign = {
+    brand: {
+        primary: '#7138D8',         // Royal violet (primary brand)
+        primaryHover: '#5D2CB8',    // Deep violet
+        primaryLight: '#F3EEFD',    // Ultra-light violet background
+        primaryBorder: '#DDD6FE',   // Subtle violet border
+        primaryGlow: 'rgba(113, 56, 216, 0.12)',
+
+        secondary: '#505CC8',       // Indigo, AA on its light badge surface
+        secondaryLight: '#EEF0FD',
+        onDark: '#BDA0FF',
+        secondaryOnDark: '#ADB7FF',
+        secondaryBorder: '#C7CEFA',
+    },
+    semantic: {
+        success: '#087862',         // Elegant teal
+        successLight: '#E6F6F2',
+        successOnDark: '#60D6B5',
+        successBorder: '#A7E5D7',
+
+        info: '#2869B8',            // Refined blue
+        infoLight: '#EDF4FC',
+        infoOnDark: '#8CBFFF',
+        infoBorder: '#BBD8F6',
+
+        warning: '#936016',         // Warm amber
+        warningLight: '#FDF6EB',
+        warningOnDark: '#E9BC70',
+        warningBorder: '#F5DCB3',
+
+        danger: '#BE354D',          // Soft coral red
+        dangerHover: '#C23D51',
+        dangerLight: '#FDEEF0',
+        dangerOnDark: '#FDA4AF',
+        dangerBorder: '#F7C6CD',
+    },
+    surfaces: {
+        bgLight: '#FAFAFD',         // Soft white
+        cardLight: '#FFFFFF',
+        selectedLight: '#FAF8FF',       // Pure white card
+        borderLight: '#E9E6F0',     // Subtle lavender-grey border
+        borderSubtleLight: '#F1EFF7',
+
+        bgDark: '#0B0F19',          // Deep navy-black
+        cardDark: '#151B2B',        // Professional dark surface
+        cardElevatedDark: '#1C2438',
+        borderDark: '#232D42',
+        borderSubtleDark: '#1A2234',
+    },
+    text: {
+        primaryLight: '#1D1B27',    // Deep charcoal
+        secondaryLight: '#686575',  // Muted slate
+        tertiaryLight: '#716D7E',
+
+        primaryDark: '#F8FAFC',
+        secondaryDark: '#94A3B8',
+        tertiaryDark: '#64748B',
+    },
+    spacing: Spacing,
+    typography: Typography,
+    shadow: Elevation.level1,
+    motion: { duration: 180, entrance: 240 },
+    inverse: '#FFFFFF',
+    radii: {
+        sm: 10,
+        md: 16,
+        lg: 22,
+        xl: 28,
+        full: 9999,
+    },
+};

@@ -9,6 +9,7 @@ import * as accountVault from './accountVault';
 import type { VaultAccount } from './accountVault';
 import type { AccessContext, PortalContextsPayload } from '../types/context';
 import { refreshAccessTokenStandalone } from './pushFanout';
+import { fetchPortalContexts } from './contextService';
 import { staffBiometricService } from './staffBiometricService';
 import { clearStaffPortalSession, getStaffPortalSession } from './staffPortalSession';
 
@@ -116,6 +117,37 @@ async function persistSessionFromRefresh(
     // Vault sync is best-effort — never block session persistence.
   }
   return authSession;
+}
+
+/** Refresh server-owned profile/context URLs without rotating a valid token. */
+async function refreshCachedProfile(prior: AuthSession, revision: number): Promise<AuthSession | null> {
+  let validated: ValidatedUser | null = null;
+  try {
+    validated = await api.post<ValidatedUser>('/auth/validate-school-user', {}, {
+      headers: { Authorization: `Bearer ${prior.supabaseSession.access_token}` }, silent: true,
+    });
+  } catch (error) {
+    if (revision !== authStateRevision) return null;
+    if (shouldForceSignOutOnValidateError(error)) {
+      await AuthService.signOut();
+      return null;
+    }
+    // An offline resume preserves the remembered identity and current tokens.
+  }
+  const latest = await readPersistedAuthSession();
+  if (revision !== authStateRevision || !latest?.validatedUser
+    || latest.validatedUser.userId !== prior.validatedUser.userId
+    || latest.validatedUser.schoolId !== prior.validatedUser.schoolId
+    || latest.validatedUser.portalContexts?.activeContextId !== prior.validatedUser.portalContexts?.activeContextId) return null;
+  if (!validated || !validatedUserMatchesLiveSession(latest.supabaseSession, validated)
+    || Number(validated.schoolId) !== Number(SCHOOL_ID)) return latest;
+  // A completed local upload/removal can be newer than this response. Preserve
+  // that change, and never write an earlier access/refresh token back to disk.
+  if (latest.validatedUser.photoUrl !== prior.validatedUser.photoUrl) validated = { ...validated, photoUrl: latest.validatedUser.photoUrl };
+  if (JSON.stringify(latest.validatedUser.portalContexts) !== JSON.stringify(prior.validatedUser.portalContexts)) {
+    validated = { ...validated, portalContexts: latest.validatedUser.portalContexts };
+  }
+  return persistSessionFromRefresh(latest.supabaseSession, validated);
 }
 
 /**
@@ -1001,9 +1033,27 @@ export const AuthService = {
     }
     if (!parsed?.validatedUser) return null;
 
+    // Reload server-derived contexts: guardian child photos are distinct from
+    // the account owner's photo and must never be patched by URL coincidence.
+    let portalContexts: PortalContextsPayload | undefined;
+    try {
+      portalContexts = await fetchPortalContexts();
+    } catch {
+      // The photo write already succeeded; a transient context fetch can retry
+      // on the next refresh without discarding the successful upload.
+    }
+    // Context fetching can overlap a token refresh, sign-out, or account switch.
+    // Re-read instead of writing the earlier session and its stale tokens back.
+    const latestRaw = await getSecureItem(STORAGE_KEY);
+    if (!latestRaw) return null;
+    let latest: AuthSession;
+    try { latest = JSON.parse(latestRaw) as AuthSession; } catch { return null; }
+    if (!latest?.validatedUser || latest.validatedUser.userId !== parsed.validatedUser.userId
+      || latest.validatedUser.schoolId !== parsed.validatedUser.schoolId
+      || latest.validatedUser.portalContexts?.activeContextId !== parsed.validatedUser.portalContexts?.activeContextId) return null;
     const updated: AuthSession = {
-      ...parsed,
-      validatedUser: { ...parsed.validatedUser, photoUrl },
+      ...latest,
+      validatedUser: { ...latest.validatedUser, photoUrl, portalContexts: portalContexts ?? latest.validatedUser.portalContexts },
     };
 
     await setSecureItem(STORAGE_KEY, JSON.stringify(updated));
@@ -1272,7 +1322,8 @@ export const AuthService = {
     ) {
       return null;
     }
-    return persistSessionFromRefresh(refreshed, prior.validatedUser);
+    const remembered = await persistSessionFromRefresh(refreshed, prior.validatedUser);
+    return refreshSessionInFlight ? remembered : refreshCachedProfile(remembered, revision);
   },
 
   refreshSession: async (options?: { force?: boolean }): Promise<AuthSession | null> => {
@@ -1288,7 +1339,7 @@ export const AuthService = {
         const restored = await AuthService.restorePersistedSession();
         if (restored?.supabaseSession.expires_at &&
             restored.supabaseSession.expires_at > Math.floor(Date.now() / 1000) + TOKEN_SKEW_SECONDS) {
-          return restored;
+          return refreshCachedProfile(restored, revision);
         }
       }
 

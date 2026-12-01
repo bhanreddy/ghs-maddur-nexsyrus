@@ -1,4 +1,5 @@
 import { TourTarget, TourScrollView } from '@/src/features/app-tour';
+import { useRouter } from 'expo-router';
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import AppTextInput from '@/src/components/AppTextInput';
 import { styles as ds } from '@/src/theme/styles';
@@ -13,6 +14,7 @@ import {
   useWindowDimensions,
   Platform,
   Linking,
+  TouchableOpacity,
 } from 'react-native';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -121,6 +123,7 @@ function topicAccent(courseTitle: string): string {
 }
 
 export default function LMSPage() {
+  const router=useRouter();
   const { theme, isDark } = useTheme();
   const { width: winW } = useWindowDimensions();
   const isWide = winW >= TABLET_MIN_W;
@@ -484,6 +487,7 @@ export default function LMSPage() {
         />
       )}
 
+      <TouchableOpacity accessibilityRole="button" accessibilityLabel="Scan NEX MAXX learning code" onPress={()=>router.push("/learning/scan" as never)} style={{padding:16,alignItems:"center"}}><Text style={{color:theme.colors.primary,fontWeight:"700"}}>Scan your NEX MAXX book</Text></TouchableOpacity>
       <LMSVideoModal
         visible={videoModalVisible}
         material={activeVideo}

@@ -1,11 +1,35 @@
-import * as Location from 'expo-location';
 import * as Crypto from 'expo-crypto';
 import * as Application from 'expo-application';
 import { Platform } from 'react-native';
-import { api, APIError } from './apiClient';
+import { api, APIError, type APIOptions } from './apiClient';
 import { staffBiometricService } from './staffBiometricService';
 import { AttendanceSigningPayload } from './canonicalPayload';
 import { SCHOOL_ID } from '../constants/school';
+import { acquireAttendanceLocation, assessAttendanceLocation, AttendanceLocationPolicy } from './attendanceLocation';
+import { attendancePendingRequest, AttendancePendingIdentity, AttendanceVerificationBody } from './attendancePendingRequest';
+import type { AttendancePayloadLocation } from './canonicalPayload';
+
+export interface AttendanceActionOptions { transportIdentity?: APIOptions['transportIdentity']; signal?: AbortSignal; assertIdentity?: () => void; onLocation?: (fix: AttendancePayloadLocation) => void }
+function attendancePost<T>(endpoint: string, body: unknown, options: AttendanceActionOptions): Promise<T> {
+  options.assertIdentity?.();
+  return options.transportIdentity ? api.post<T>(endpoint, body, { transportIdentity: options.transportIdentity }) : api.post<T>(endpoint, body);
+}
+function attendanceGet<T>(endpoint: string, params: Record<string, unknown> | undefined, options: AttendanceActionOptions): Promise<T> {
+  options.assertIdentity?.();
+  return options.transportIdentity ? api.get<T>(endpoint, params, { transportIdentity: options.transportIdentity }) : params ? api.get<T>(endpoint, params) : api.get<T>(endpoint);
+}
+let attendanceBusy = false;
+async function serializedAttendance<T>(operation: () => Promise<T>): Promise<T> {
+  if (attendanceBusy) throw new APIError('An attendance operation is already in progress.', 409, undefined, undefined, 'ATTENDANCE_BUSY');
+  attendanceBusy = true;
+  try { return await operation(); } finally { attendanceBusy = false; }
+}
+export function locationPolicyForStatus(status: AuthoritativeTodayStatus): AttendanceLocationPolicy | null {
+  const campus = typeof status.campus === 'object' ? status.campus : null;
+  if (!campus?.configured || campus.latitude == null || campus.longitude == null || campus.radius_meters == null || !status.location_policy) return null;
+  return { latitude: campus.latitude, longitude: campus.longitude, radius: campus.radius_meters,
+    maxAgeSeconds: status.location_policy.max_age_seconds, maxAccuracyMeters: status.location_policy.max_accuracy_meters };
+}
 
 export interface AuthoritativeTodayStatus {
   attendance_date: string;
@@ -16,7 +40,12 @@ export interface AuthoritativeTodayStatus {
   verification_source?: string | null;
   is_verified: boolean;
   is_finalized: boolean;
-  campus: { name?: string } | string;
+  campus: { name?: string; id?: string | null; configured?: boolean; latitude?: number | null; longitude?: number | null; radius_meters?: number | null } | string;
+  location_policy?: { max_age_seconds: number; max_accuracy_meters: number; version: string };
+  school_timezone?: string;
+  server_time?: string;
+  attendance_windows?: { check_in_start: string; check_in_end: string; check_out_start: string; check_out_end: string };
+  blocking_reasons?: string[];
   can_check_in: boolean;
   can_check_out: boolean;
   device_registration_status: 'none' | 'unregistered' | 'pending' | 'approved' | 'rejected' | 'revoked' | 'replaced' | 'invalidated';
@@ -47,8 +76,9 @@ export const staffAttendanceV2Client = {
   /**
    * Fetch today's authoritative attendance status from backend.
    */
-  async getTodayStatus(): Promise<AuthoritativeTodayStatus> {
-    const status = await api.get<AuthoritativeTodayStatus>('/attendance/v2/status/today');
+  async getTodayStatus(options: AttendanceActionOptions = {}): Promise<AuthoritativeTodayStatus> {
+    const status = await attendanceGet<AuthoritativeTodayStatus>('/attendance/v2/status/today', undefined, options);
+    options.assertIdentity?.();
     const local = await staffBiometricService.getStoredRegistration();
     if (local.registrationId === status.device_registration_id && local.status === 'invalidated' &&
         status.device_registration_status === 'approved') {
@@ -72,7 +102,14 @@ export const staffAttendanceV2Client = {
   /**
    * Register this mobile device for staff attendance.
    */
-  async enrollDevice(staffId: string): Promise<any> {
+  async enrollDevice(staffId: string, options: AttendanceActionOptions = {}): Promise<any> {
+    return serializedAttendance(async () => {
+      if (await this.getPendingRequest()) throw new Error('Confirm pending attendance before registering or replacing this phone.');
+      return this.executeDeviceEnrollment(staffId, options);
+    });
+  },
+
+  async executeDeviceEnrollment(staffId: string, options: AttendanceActionOptions = {}): Promise<any> {
     if (Platform.OS === 'web') {
       throw new Error('Biometric device registration is not available on web or desktop');
     }
@@ -91,6 +128,7 @@ export const staffAttendanceV2Client = {
     }
 
     // Generate keys in native hardware keystore
+    options.assertIdentity?.();
     const keys = await staffBiometricService.generateKeysForEnrollment(staffId);
 
     let registration: any;
@@ -110,7 +148,8 @@ export const staffAttendanceV2Client = {
         proof_signature: proofSignature,
       };
 
-      registration = await api.post<any>('/attendance/v2/device/register', payload);
+      registration = await attendancePost<any>('/attendance/v2/device/register', payload, options);
+      options.assertIdentity?.();
     } catch (error) {
       await staffBiometricService.deleteKeysForAlias(keys.keyAlias).catch(() => {});
       throw error;
@@ -138,9 +177,10 @@ export const staffAttendanceV2Client = {
    * 4. Authenticate & sign with native hardware biometric key.
    * 5. Submit to server and await authoritative confirmation.
    */
-  async performAttendanceAction(
+  async executeAttendanceAction(
     action: 'check_in' | 'check_out',
-    onProgress?: (step: string) => void
+    onProgress?: (step: string) => void,
+    options: AttendanceActionOptions = {}
   ): Promise<AttendanceVerificationResult> {
     if (Platform.OS === 'web') {
       throw new APIError(
@@ -153,77 +193,66 @@ export const staffAttendanceV2Client = {
     }
 
     // Check device registration state
-    const today = await this.getTodayStatus();
+    const today = await this.getTodayStatus(options);
+    const stored = await staffBiometricService.getStoredRegistration();
+    options.assertIdentity?.();
+    if (!stored.staffId || !stored.personId || !stored.registrationId) throw new APIError('Register this phone to enable attendance.', 403, undefined, undefined, 'DEVICE_NOT_APPROVED');
+    const pendingIdentity: AttendancePendingIdentity = { schoolId: Number(SCHOOL_ID), personId: stored.personId, staffId: stored.staffId, registrationId: stored.registrationId };
+    const pending = await attendancePendingRequest.read(pendingIdentity);
+    if (pending) {
+      onProgress?.('Confirming your earlier attendance request…');
+      const result = await attendanceGet<{ state: 'confirmed' | 'not_recorded' | 'pending'; receipt?: AttendanceVerificationResult }>(
+        `/attendance/v2/receipt/${encodeURIComponent(pending.idempotency_key)}`, { challenge_id: pending.challenge_id }, options)
+        .catch((error: APIError) => {
+          if (error.code === 'FEATURE_DISABLED' || (error.statusCode === 404 && !error.code)) return { state: 'pending' as const, receipt: undefined };
+          throw error;
+        });
+      options.assertIdentity?.();
+      if (result.state === 'confirmed' && result.receipt?.success === true && result.receipt.action === pending.payload.action && result.receipt.verificationStatus === 'verified') {
+        await attendancePendingRequest.clear(pendingIdentity);
+        return result.receipt;
+      }
+      if (result.state === 'not_recorded') {
+        await attendancePendingRequest.clear(pendingIdentity);
+        throw new APIError('Your previous request was not recorded and has expired. Start a new punch with a fresh location.', 409, undefined, undefined, 'CHALLENGE_EXPIRED');
+      }
+      if (!stored.keyAlias || stored.status !== 'approved' || today.device_registration_status !== 'approved' ||
+        today.device_registration_id !== stored.registrationId || pending.payload.registration_id !== stored.registrationId) {
+        throw new APIError('The original request is still being reconciled. Keep this phone’s data and contact your school administrator.', 403, undefined, undefined, 'DEVICE_NOT_APPROVED');
+      }
+      return this.submitPendingRequest(pendingIdentity, pending, onProgress, options);
+    }
+    if (!stored.keyAlias || stored.status !== 'approved' || today.device_registration_status !== 'approved' || today.device_registration_id !== stored.registrationId) {
+      throw new APIError('This phone needs administrator approval before attendance can be marked.', 403, undefined, undefined, 'DEVICE_NOT_APPROVED');
+    }
     if (today.enforcement_mode === 'disabled') {
       throw new APIError('Mobile staff attendance is not enabled for this school.', 403, undefined, undefined, 'ATTENDANCE_V2_DISABLED');
     }
-    const stored = await staffBiometricService.getStoredRegistration();
-    if (!stored.keyAlias || !stored.staffId || !stored.registrationId || stored.status !== 'approved' ||
-        today.device_registration_status !== 'approved' || today.device_registration_id !== stored.registrationId) {
-      throw new APIError(
-        stored.status === 'pending'
-          ? 'Device registration is pending administrator approval.'
-          : 'This device is not approved for biometric attendance.',
-        403,
-        undefined,
-        undefined,
-        'DEVICE_NOT_APPROVED'
-      );
-    }
-
-    onProgress?.('Acquiring verified campus GPS fix...');
-
-    // 1. Check & request foreground location permission
-    const { status: permStatus } = await Location.requestForegroundPermissionsAsync();
-    if (permStatus !== 'granted') {
-      throw new APIError(
-        'Location permission is required to verify campus presence.',
-        403,
-        undefined,
-        undefined,
-        'LOCATION_PERMISSION_DENIED'
-      );
-    }
-
-    // Capture fresh foreground location
-    let locationFix: Location.LocationObject;
-    let gpsTimeout: ReturnType<typeof setTimeout> | undefined;
+    const policy = locationPolicyForStatus(today);
+    onProgress?.('Finding your campus location…');
+    let fix: AttendancePayloadLocation;
     try {
-      locationFix = await Promise.race([
-        Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High }),
-        new Promise<never>((_, reject) => {
-          gpsTimeout = setTimeout(() => reject(new Error('GPS timed out')), 20_000);
-        }),
-      ]);
-    } catch {
-      throw new APIError(
-        'Unable to acquire GPS reading. Please ensure GPS is enabled and step outside.',
-        422,
-        undefined,
-        undefined,
-        'GPS_UNAVAILABLE'
-      );
-    } finally {
-      if (gpsTimeout) clearTimeout(gpsTimeout);
+      fix = await acquireAttendanceLocation({ requestPermission: true, signal: options.signal, maxAccuracyMeters: policy?.maxAccuracyMeters });
+    } catch (error: any) {
+      const codes: Record<string, string> = { permission_denied: 'LOCATION_PERMISSION_DENIED', permission_blocked: 'LOCATION_PERMISSION_BLOCKED',
+        services_disabled: 'LOCATION_SERVICES_DISABLED', unavailable: 'GPS_UNAVAILABLE' };
+      throw new APIError(error.message, 422, undefined, undefined, codes[error.code] || 'LOCATION_CANCELLED');
     }
-
-    const { latitude, longitude, accuracy } = locationFix.coords;
-    const locationTimestamp = locationFix.timestamp;
-    const isMocked = Boolean(locationFix.mocked);
-    if (typeof accuracy !== 'number' || !Number.isFinite(accuracy) || accuracy <= 0) {
-      throw new APIError(
-        'The phone did not provide a reliable GPS accuracy reading. Move to an open area and try again.',
-        422,
-        undefined,
-        undefined,
-        'GPS_ACCURACY_UNAVAILABLE'
-      );
+    options.assertIdentity?.();
+    options.onLocation?.(fix);
+    if (!Number.isFinite(fix.accuracy) || fix.accuracy <= 0) throw new APIError('A reliable GPS accuracy reading is required.', 422, undefined, undefined, 'GPS_ACCURACY_UNAVAILABLE');
+    if (policy) {
+      const assessment = assessAttendanceLocation(fix, policy);
+      if (assessment.state !== 'inside') throw new APIError(assessment.state === 'outside' ? 'Move inside the school attendance boundary and retry.' : 'GPS cannot verify campus presence. Move further inside the campus or request an exception.', 422, undefined, undefined, assessment.state.toUpperCase());
     }
+    const { latitude, longitude, accuracy } = fix;
+    const locationTimestamp = fix.timestamp;
+    const isMocked = fix.mocked;
 
     onProgress?.('Requesting secure single-use challenge...');
 
     // 2. Request single-use challenge from server
-    const challengeRes = await api.post<{
+    const challengeRes = await attendancePost<{
       challengeId: string;
       challenge: string;
       action: 'check_in' | 'check_out';
@@ -236,7 +265,7 @@ export const staffAttendanceV2Client = {
         policyVersion: string;
       };
       registrationId: string;
-    }>('/attendance/v2/challenge', { action });
+    }>('/attendance/v2/challenge', { action }, options);
 
     if (challengeRes.action !== action || challengeRes.registrationId !== stored.registrationId) {
       throw new APIError('The challenge does not match this device and action. Refresh and try again.',
@@ -244,6 +273,9 @@ export const staffAttendanceV2Client = {
     }
 
     onProgress?.('Authenticating with biometrics...');
+
+    options.assertIdentity?.();
+    if (options.signal?.aborted) throw new Error('Attendance preparation cancelled.');
 
     // 3. Construct signing payload
     const idempotencyKey = Crypto.randomUUID();
@@ -295,31 +327,59 @@ export const staffAttendanceV2Client = {
       throw bioErr;
     }
 
-    onProgress?.('Verifying with school attendance server...');
-
-    // 5. Submit verification payload to backend
-    const verificationBody = {
-      challenge_id: challengeRes.challengeId,
-      payload: signingPayload,
-      signature: signatureResult.signature,
-      idempotency_key: idempotencyKey,
+    options.assertIdentity?.();
+    if (Date.now() - locationTimestamp > challengeRes.policy.maxLocationAgeSeconds * 1000) {
+      throw new APIError('Your location expired during authentication. Please try again for a fresh reading.', 422, undefined, undefined, 'LOCATION_TOO_OLD');
+    }
+    if (options.signal?.aborted) throw new Error('Attendance preparation cancelled.');
+    const verificationBody: AttendanceVerificationBody = {
+      challenge_id: challengeRes.challengeId, payload: signingPayload,
+      signature: signatureResult.signature, idempotency_key: idempotencyKey,
     };
+    // Refuse to transmit unless recovery evidence is durably saved first.
+    await attendancePendingRequest.save(pendingIdentity, verificationBody);
+    options.assertIdentity?.();
+    return this.submitPendingRequest(pendingIdentity, verificationBody, onProgress, options);
+  },
+
+  async submitPendingRequest(identity: AttendancePendingIdentity, body: AttendanceVerificationBody,
+    onProgress?: (step: string) => void, options: AttendanceActionOptions = {}): Promise<AttendanceVerificationResult> {
+    onProgress?.('Confirming with your school…');
     let verification: AttendanceVerificationResult;
     try {
-      verification = await api.post<AttendanceVerificationResult>('/attendance/v2/verify', verificationBody);
+      options.assertIdentity?.();
+      try {
+        verification = await attendancePost<AttendanceVerificationResult>('/attendance/v2/verify', body, options);
+      } catch (error: any) {
+        if (![0, 408, 500, 502, 503, 504].includes(error?.statusCode)) throw error;
+        options.assertIdentity?.();
+        onProgress?.('Confirming your attendance request…');
+        verification = await attendancePost<AttendanceVerificationResult>('/attendance/v2/verify', body, options);
+      }
     } catch (error: any) {
-      // The first request may have committed even if its response was lost.
-      // Retry only this signed request; never generate another challenge/key.
-      if (![0, 408, 500, 502, 503, 504].includes(error?.statusCode)) throw error;
-      onProgress?.('Confirming attendance with the server...');
-      verification = await api.post<AttendanceVerificationResult>('/attendance/v2/verify', verificationBody);
+      // Only a known protocol rejection proves this request cannot commit.
+      const terminal = ['CHALLENGE_EXPIRED', 'CHALLENGE_ALREADY_USED', 'INVALID_SIGNATURE', 'PAYLOAD_CONTEXT_MISMATCH',
+        'OUTSIDE_CAMPUS', 'LOCATION_UNCERTAIN_AT_BOUNDARY', 'POOR_GPS_ACCURACY', 'LOCATION_TOO_OLD', 'MOCK_LOCATION_DETECTED',
+        'ATTENDANCE_FINALIZED', 'ALREADY_CHECKED_IN', 'ALREADY_CHECKED_OUT', 'CHECK_IN_REQUIRED', 'POLICY_CHANGED', 'INVALID_PAYLOAD', 'ATTENDANCE_V2_DISABLED'];
+      if (terminal.includes(error?.code)) await attendancePendingRequest.clear(identity);
+      throw error;
     }
-    if (verification?.success !== true || verification.action !== action || verification.verificationStatus !== 'verified') {
-      throw new APIError('The server did not confirm attendance. Refresh your attendance status before trying again.',
-        502, undefined, undefined, 'ATTENDANCE_NOT_CONFIRMED');
+    if (verification?.success !== true || verification.action !== body.payload.action || verification.verificationStatus !== 'verified') {
+      throw new APIError('Confirmation is pending. Retry confirmation before starting another attendance action.', 502, undefined, undefined, 'ATTENDANCE_NOT_CONFIRMED');
     }
-
+    await attendancePendingRequest.clear(identity);
     return verification;
+  },
+
+  async getPendingRequest(expectedPersonId?: string | null) {
+    const stored = await staffBiometricService.getStoredRegistration();
+    if (expectedPersonId && stored.personId !== expectedPersonId) return null;
+    if (Platform.OS === 'web' || !stored.staffId || !stored.personId || !stored.registrationId) return null;
+    return attendancePendingRequest.read({ schoolId: Number(SCHOOL_ID), personId: stored.personId, staffId: stored.staffId, registrationId: stored.registrationId });
+  },
+
+  async performAttendanceAction(action: 'check_in' | 'check_out', onProgress?: (step: string) => void, options: AttendanceActionOptions = {}): Promise<AttendanceVerificationResult> {
+    return serializedAttendance(() => this.executeAttendanceAction(action, onProgress, options));
   },
 
   async performCheckIn(onProgress?: (step: string) => void): Promise<AttendanceVerificationResult> {
@@ -330,12 +390,12 @@ export const staffAttendanceV2Client = {
     return this.performAttendanceAction('check_out', onProgress);
   },
 
-  async registerThisDevice(staffId?: string): Promise<any> {
-    return this.enrollDevice(staffId || 'me');
+  async registerThisDevice(staffId?: string, options: AttendanceActionOptions = {}): Promise<any> {
+    return this.enrollDevice(staffId || 'me', options);
   },
 
-  async replaceDevice(staffId?: string): Promise<any> {
-    return this.enrollDevice(staffId || 'me');
+  async replaceDevice(staffId?: string, options: AttendanceActionOptions = {}): Promise<any> {
+    return this.enrollDevice(staffId || 'me', options);
   },
 
   /**
@@ -344,13 +404,14 @@ export const staffAttendanceV2Client = {
   async submitException(
     attendanceDate: string,
     action: 'check_in' | 'check_out',
-    reason: string
+    reason: string,
+    options: AttendanceActionOptions = {}
   ): Promise<any> {
-    return await api.post('/attendance/v2/exceptions', {
+    return await attendancePost('/attendance/v2/exceptions', {
       attendance_date: attendanceDate,
       action,
       reason,
-    });
+    }, options);
   },
 };
 
