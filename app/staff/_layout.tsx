@@ -80,6 +80,7 @@ export default function StaffLayout() {
             <MaterialTopTabs.Screen name="student-portfolio" options={hiddenScreenOptions} />
             <MaterialTopTabs.Screen name="roll-numbers" options={{ ...hiddenScreenOptions, title: 'Roll Numbers' } as any} />
             <MaterialTopTabs.Screen name="progress-card-assistant" options={{ ...hiddenScreenOptions, title: 'Progress Cards' } as any} />
+            <MaterialTopTabs.Screen name="marks-analysis" options={{ ...hiddenScreenOptions, title: 'Marks Analysis' }} />
             <MaterialTopTabs.Screen name="anecdotes" options={{ ...hiddenScreenOptions, title: 'Anecdotes', headerShown: false } as any} />
             <MaterialTopTabs.Screen name="student-intelligence" options={{ ...hiddenScreenOptions, title: 'Student Intelligence', headerShown: false } as any} />
             <MaterialTopTabs.Screen name="admissions" options={{ ...hiddenScreenOptions, title: 'Admissions', headerShown: false } as any} />

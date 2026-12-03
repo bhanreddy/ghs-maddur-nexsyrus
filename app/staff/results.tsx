@@ -1,5 +1,6 @@
 import { TourTarget } from '@/src/features/app-tour';
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import { useRouter, type Href } from 'expo-router';
 import AppTextInput from '@/src/components/AppTextInput';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
@@ -1256,6 +1257,7 @@ function getUniqueClassSections(
 // ─────────────────────────────────────────────────────────────────────────────
 
 export default function UploadMarks() {
+  const router = useRouter();
   const { theme, isDark } = useTheme();
   const { isViewingAsAdmin, viewAsName } = useEffectiveStaffId();
   const { width: viewportWidth } = useWindowDimensions();
@@ -2045,6 +2047,19 @@ export default function UploadMarks() {
           </View>
         ) : null}
       </View>
+
+      <PressScale accessibilityLabel="Open Marks Analysis" onPress={() => router.push('/staff/marks-analysis' as Href)}>
+        <View style={[styles.headerSection, { minHeight: 0, alignItems: 'center' }]}>
+          <View style={styles.heroIcon}>
+            <Ionicons name="stats-chart-outline" size={24} color={theme.colors.primary} />
+          </View>
+          <View style={styles.heroCopy}>
+            <Text style={styles.sectionTitle}>Marks Analysis</Text>
+            <Text style={styles.pageSubtitle}>Compare exam results and see how each student is progressing in your subject.</Text>
+          </View>
+          <Ionicons name="chevron-forward" size={20} color={theme.colors.primary} />
+        </View>
+      </PressScale>
 
       <View style={styles.sectionHeading}>
         <Text style={styles.sectionTitle}>Assessment categories</Text>

@@ -4,7 +4,7 @@ export interface StaffDestination {
   title: string;
   subtitle: string;
   route: string;
-  icon: 'checkbox-outline' | 'book-outline' | 'calendar-outline' | 'school-outline' | 'cloud-upload-outline' | 'eye-outline' | 'id-card-outline' | 'sparkles-outline' | 'list-outline' | 'scan-outline' | 'checkmark-circle-outline' | 'key-outline' | 'document-text-outline' | 'chatbubbles-outline' | 'megaphone-outline' | 'notifications-outline' | 'images-outline' | 'sunny-outline' | 'people-outline' | 'flag-outline' | 'cash-outline' | 'time-outline' | 'leaf-outline' | 'wallet-outline' | 'person-outline';
+  icon: 'checkbox-outline' | 'book-outline' | 'calendar-outline' | 'school-outline' | 'cloud-upload-outline' | 'eye-outline' | 'id-card-outline' | 'sparkles-outline' | 'list-outline' | 'scan-outline' | 'checkmark-circle-outline' | 'key-outline' | 'document-text-outline' | 'chatbubbles-outline' | 'megaphone-outline' | 'notifications-outline' | 'images-outline' | 'sunny-outline' | 'people-outline' | 'flag-outline' | 'cash-outline' | 'time-outline' | 'leaf-outline' | 'wallet-outline' | 'person-outline' | 'stats-chart-outline';
   group: 'Teaching' | 'Communication' | 'School operations' | 'My employment';
   quick?: boolean;
 }
@@ -14,6 +14,7 @@ export const STAFF_DESTINATIONS: readonly StaffDestination[] = [
   { key: 'diary', title: 'Diary', subtitle: 'Share homework', route: '/staff/diary', icon: 'book-outline', group: 'Teaching', quick: true },
   { key: 'timetable', title: 'Timetable', subtitle: 'Your class schedule', route: '/staff/timetable', icon: 'calendar-outline', group: 'Teaching', quick: true },
   { key: 'results', title: 'Results', subtitle: 'Enter and review marks', route: '/staff/results', icon: 'school-outline', group: 'Teaching', quick: true },
+  { key: 'marksAnalysis', title: 'Marks Analysis', subtitle: 'Compare subject marks and student progress', route: '/staff/marks-analysis', icon: 'stats-chart-outline', group: 'Teaching' },
   { key: 'academic', title: 'Academics Workspace', subtitle: 'Curriculum, plan and progress', route: '/staff/academics', icon: 'book-outline', group: 'Teaching' },
   { key: 'paperTemplates', title: 'Paper Templates', subtitle: 'Submit a question paper scope and format', route: '/staff/paper-templates', icon: 'document-text-outline', group: 'Teaching' },
   { key: 'questionBank', title: 'Question Bank', subtitle: 'Select assigned questions and figures', route: '/learning/question-bank', icon: 'document-text-outline', group: 'Teaching' },

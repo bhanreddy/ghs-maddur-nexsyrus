@@ -13,7 +13,7 @@ export default function AccountsMarksFilterSelect({ label, value, options, onCha
       <select aria-labelledby={id} value={value} disabled={disabled} onChange={event => onChange(event.target.value)} style={{
         width: '100%', minWidth: 0, height: 44, padding: '0 36px 0 12px', appearance: 'none',
         border: `1px solid ${theme.colors.border}`, borderRadius: 10, backgroundColor: theme.colors.card,
-        color: theme.colors.textStrong, fontSize: 13, fontWeight: 600, fontFamily: 'inherit',
+        color: theme.colors.textStrong, fontSize: 13, fontWeight: 600, fontFamily: 'system-ui, sans-serif',
         cursor: disabled ? 'default' : 'pointer', opacity: disabled ? .5 : 1, colorScheme: isDark ? 'dark' : 'light',
       }}>
         {options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
