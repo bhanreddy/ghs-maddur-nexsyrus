@@ -28,6 +28,17 @@ describe('accounts marks print requests', () => {
     expect(api.get).toHaveBeenCalledWith('/results/accounts/exams/exam-1/marks/export?result_status=pass&section_id=section-a&format=print', undefined, { silent: true });
   });
 
+  it.each([
+    [{ pdfOrder: 'rank_asc' }, '&pdf_order=rank_asc'],
+    [{ pdfLayout: 'combined' }, '&pdf_layout=combined'],
+    [{ pdfOrder: 'rank_asc', pdfLayout: 'combined' }, '&pdf_order=rank_asc&pdf_layout=combined'],
+  ] as const)('sends independent Special Exam PDF options %o', async (options, suffix) => {
+    await AccountsMarksService.getPrintDocument({ ...exam, exam_type: 'special' }, {
+      classId: 'class-4', resultStatus: 'pass', ...options,
+    });
+    expect(api.get).toHaveBeenLastCalledWith(`/results/accounts/exams/exam-1/marks/export?result_status=pass&class_id=class-4&format=print${suffix}`, undefined, { silent: true });
+  });
+
   it('applies the selected print mode locally and can switch back to original', async () => {
     await AccountsMarksService.getPrintDocument(exam, { resultStatus: 'all', marksMode: 'passing_criteria' });
     expect(api.get).toHaveBeenLastCalledWith('/results/accounts/exams/exam-1/marks/export?result_status=all&format=print&renderer=client', undefined, { silent: true });
