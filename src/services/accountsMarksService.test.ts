@@ -20,6 +20,14 @@ describe('accounts marks print requests', () => {
     expect(api.downloadFile).toHaveBeenCalledWith('/results/accounts/exams/exam-1/marks/export?result_status=all', 'FA-1-filtered-marks.xlsx');
   });
 
+  it('uses the ranked Special Exam print document with the selected filters', async () => {
+    const report = { html: '<html>Special marks</html>', page_count: 1, student_count: 1 };
+    (api.get as jest.Mock).mockResolvedValueOnce(report);
+    await expect(AccountsMarksService.getPrintDocument({ ...exam, exam_type: 'special' },
+      { sectionId: 'section-a', resultStatus: 'pass' })).resolves.toBe(report);
+    expect(api.get).toHaveBeenCalledWith('/results/accounts/exams/exam-1/marks/export?result_status=pass&section_id=section-a&format=print', undefined, { silent: true });
+  });
+
   it('applies the selected print mode locally and can switch back to original', async () => {
     await AccountsMarksService.getPrintDocument(exam, { resultStatus: 'all', marksMode: 'passing_criteria' });
     expect(api.get).toHaveBeenLastCalledWith('/results/accounts/exams/exam-1/marks/export?result_status=all&format=print&renderer=client', undefined, { silent: true });

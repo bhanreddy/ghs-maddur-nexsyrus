@@ -15,7 +15,7 @@ import { Ionicons } from '@expo/vector-icons';
 import AdminHeader from '../../src/components/AdminHeader';
 import HtmlPreview from '../../src/components/HtmlPreview';
 import AccountsMarksFilterSelect from '../../src/components/accounts/AccountsMarksFilterSelect';
-import { printAssessmentMarks } from '../../src/utils/assessmentMarksPrint';
+import { downloadSpecialMarksPdf, printAssessmentMarks } from '../../src/utils/assessmentMarksPrint';
 import { useAccountsWebChrome } from '../../src/contexts/AccountsWebChromeContext';
 import { useTheme } from '../../src/hooks/useTheme';
 import type { Theme } from '../../src/theme/themes';
@@ -65,6 +65,7 @@ export default function AccountsMarksExportScreen() {
   const [rankingMethod, setRankingMethod] = useState<keyof typeof rankingLabels>('competition');
   const [loading, setLoading] = useState(true);
   const [downloading, setDownloading] = useState(false);
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
   const [preparingPrint, setPreparingPrint] = useState(false);
   const [printMarksMode, setPrintMarksMode] = useState<AccountsMarksPrintMode>('original');
   const [printing, setPrinting] = useState(false);
@@ -110,6 +111,7 @@ export default function AccountsMarksExportScreen() {
   const selectedResultLabel = resultFilters.find((option) => option.value === resultFilter)?.label || 'All students';
   const hasActiveFilters = Boolean(selectedClassId || selectedSectionId || resultFilter !== 'all');
   const canPrintAssessment = selectedExam?.exam_type === 'fa_results' || selectedExam?.exam_type === 'sa_results';
+  const isSpecialExam = selectedExam?.exam_type === 'special';
 
   useEffect(() => {
     if (selectedClassId && !classOptions.some((option) => option.id === selectedClassId)) {
@@ -142,6 +144,24 @@ export default function AccountsMarksExportScreen() {
       alertCompat('Download failed', requestError?.message || 'Could not create the school marks workbook.');
     } finally {
       setDownloading(false);
+    }
+  }, [resultFilter, selectedClassId, selectedExam, selectedSectionId]);
+
+  const downloadPdf = useCallback(async () => {
+    if (selectedExam?.exam_type !== 'special') return;
+    try {
+      setDownloadingPdf(true);
+      const report = await AccountsMarksService.getPrintDocument(selectedExam, {
+        classId: selectedClassId || undefined,
+        sectionId: selectedSectionId || undefined,
+        resultStatus: resultFilter,
+      });
+      const name = selectedExam.name.replace(/[^A-Za-z0-9_-]+/g, '-');
+      await downloadSpecialMarksPdf(report.html, `${name || 'special-exam'}-marks.pdf`);
+    } catch (requestError: any) {
+      alertCompat('Download failed', requestError?.message || 'Could not create the marks PDF.');
+    } finally {
+      setDownloadingPdf(false);
     }
   }, [resultFilter, selectedClassId, selectedExam, selectedSectionId]);
 
@@ -225,6 +245,14 @@ export default function AccountsMarksExportScreen() {
             <Text style={styles.rankingText}>{rankingLabels[rankingMethod]}</Text>
           </View>
           <View style={styles.actionGrid}>
+            {isSpecialExam && <View style={styles.printCard}>
+              <View style={styles.actionHeading}><Ionicons name="document-outline" size={19} color="#047857" /><Text style={styles.filtersTitle}>PDF marks list</Text></View>
+              <Text style={[styles.actionHint, styles.modeNote]}>A4 landscape marks list for the selected classes and sections.</Text>
+              <TouchableOpacity accessibilityRole="button" disabled={downloadingPdf} style={[styles.printButton, downloadingPdf && styles.disabled]} onPress={downloadPdf}>
+                {downloadingPdf ? <ActivityIndicator color="#FFFFFF" /> : <Ionicons name="download-outline" size={20} color="#FFFFFF" />}
+                <Text style={styles.downloadText}>{downloadingPdf ? 'Creating marks PDF…' : 'Download PDF'}</Text>
+              </TouchableOpacity>
+            </View>}
             {canPrintAssessment && <View style={styles.printCard}>
               <View style={styles.actionHeading}><Ionicons name="print-outline" size={19} color="#047857" /><Text style={styles.filtersTitle}>Assessment marks list</Text></View>
               <Text style={styles.actionHint}>{selectedExam.exam_type === 'sa_results'
@@ -244,7 +272,7 @@ export default function AccountsMarksExportScreen() {
             <View style={styles.exportCard}>
               <View style={styles.actionHeading}><Ionicons name="download-outline" size={19} color="#2563EB" /><Text style={styles.filtersTitle}>Excel workbook</Text></View>
               <Text style={styles.actionHint}>{selectedExam.exam_type === 'special'
-                ? 'Includes marks, CCE grades, percentages and GPA by subject. CGPA averages the subject GPAs once results are complete.'
+                ? 'Subject marks and GPA, total marks, total percentage, total GPA, verdict, and both section and complete class ranks.'
                 : 'One workbook for the selected classes and sections, including marks, grades, totals, percentages and original class ranks.'}</Text>
               <View style={styles.modeNote}>
                 <Text style={styles.modeTitle}>Original marks</Text>

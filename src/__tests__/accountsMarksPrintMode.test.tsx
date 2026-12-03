@@ -3,7 +3,7 @@ import React from 'react';
 import { Text, TouchableOpacity } from 'react-native';
 import AccountsMarksExportScreen from '../../app/accounts/marks';
 import { AccountsMarksService } from '../services/accountsMarksService';
-import { printAssessmentMarks } from '../utils/assessmentMarksPrint';
+import { downloadSpecialMarksPdf, printAssessmentMarks } from '../utils/assessmentMarksPrint';
 const { create, act } = require('react-test-renderer');
 
 jest.mock('../features/app-tour', () => {
@@ -16,7 +16,9 @@ jest.mock('../components/AdminHeader', () => ({ __esModule: true, default: () =>
 jest.mock('../components/HtmlPreview', () => ({ __esModule: true, default: 'HtmlPreview' }));
 jest.mock('@expo/vector-icons', () => ({ Ionicons: 'Icon' }));
 jest.mock('../utils/crossPlatformAlert', () => ({ alertCompat: jest.fn() }));
-jest.mock('../utils/assessmentMarksPrint', () => ({ printAssessmentMarks: jest.fn().mockResolvedValue(undefined) }));
+jest.mock('../utils/assessmentMarksPrint', () => ({
+  printAssessmentMarks: jest.fn().mockResolvedValue(undefined), downloadSpecialMarksPdf: jest.fn().mockResolvedValue(undefined),
+}));
 jest.mock('../services/accountsMarksService', () => ({ AccountsMarksService: { getContext: jest.fn(), getPrintDocument: jest.fn(), exportSchoolMarks: jest.fn().mockResolvedValue(undefined) } }));
 
 let tree: any;
@@ -97,13 +99,23 @@ it('uses dropdown filters for print and Excel and clears dependent filters when 
   expect(tree.root.findAllByType(TouchableOpacity).some((node: any) => node.props.accessibilityLabel === 'Printed marks: Original marks')).toBe(true);
   await selectOption('Exam', 'W-4 · 2026–27');
   expect(button('Preview & print marks list')).toBeUndefined();
+  expect(button('Download PDF')).toBeUndefined();
   expect(tree.root.findAllByType(TouchableOpacity).some((node: any) => node.props.accessibilityLabel?.startsWith('Printed marks: '))).toBe(false);
   expect(button('Download all classes & sections')).toBeDefined();
   await selectOption('Exam', 'Scholarship Test · 2026–27');
-  expect(textOf(tree.root)).toContain('CGPA averages the subject GPAs once results are complete.');
+  expect(textOf(tree.root)).toContain('total percentage, total GPA, verdict');
   await act(async () => { button('Download all classes & sections').props.onPress(); });
   expect(AccountsMarksService.exportSchoolMarks).toHaveBeenLastCalledWith(
     expect.objectContaining({ id: 'special', exam_type: 'special' }),
     { classId: undefined, sectionId: undefined, resultStatus: 'all' },
   );
+  await selectOption('Class', '2');
+  await selectOption('Section', 'A');
+  await selectOption('Result status', 'Pass');
+  (AccountsMarksService.getPrintDocument as jest.Mock).mockResolvedValueOnce({ html: '<html>Special report</html>' });
+  await act(async () => { await button('Download PDF').props.onPress(); });
+  expect(AccountsMarksService.getPrintDocument).toHaveBeenLastCalledWith(
+    expect.objectContaining({ id: 'special' }), { classId: 'class-2', sectionId: 'section-a', resultStatus: 'pass' },
+  );
+  expect(downloadSpecialMarksPdf).toHaveBeenCalledWith('<html>Special report</html>', 'Scholarship-Test-marks.pdf');
 });

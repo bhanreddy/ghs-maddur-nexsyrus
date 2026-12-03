@@ -70,6 +70,11 @@ export const AccountsMarksService = {
   ): Promise<AccountsMarksPrintDocument> => {
     const params = exportParams(filters);
     params.set('format', 'print');
+    if (exam.exam_type === 'special') {
+      return api.get<AccountsMarksPrintDocument>(
+        `/results/accounts/exams/${exam.id}/marks/export?${params.toString()}`, undefined, { silent: true },
+      );
+    }
     params.set('renderer', 'client');
     const data = await api.get<AccountsAssessmentPrintData>(
       `/results/accounts/exams/${exam.id}/marks/export?${params.toString()}`, undefined, { silent: true },
