@@ -11,11 +11,14 @@ export async function printAssessmentMarks(html: string): Promise<void> {
   await Print.printAsync({ html, orientation: Print.Orientation.landscape });
 }
 
-export async function downloadSpecialMarksPdf(html: string, filename: string): Promise<void> {
+export type MarksPdfOrientation = 'portrait' | 'landscape';
+
+export async function downloadSpecialMarksPdf(html: string, filename: string, orientation: MarksPdfOrientation = 'landscape'): Promise<void> {
+  const portrait = orientation === 'portrait';
   if (Platform.OS === 'web') {
     const [{ jsPDF }, { default: html2canvas }] = await Promise.all([import('jspdf'), import('html2canvas')]);
     const frame = document.createElement('iframe');
-    frame.style.cssText = 'position:fixed;left:-12000px;top:0;width:1123px;height:794px;border:0;pointer-events:none';
+    frame.style.cssText = `position:fixed;left:-12000px;top:0;width:${portrait ? 794 : 1123}px;height:${portrait ? 1123 : 794}px;border:0;pointer-events:none`;
     frame.setAttribute('aria-hidden', 'true');
     frame.tabIndex = -1;
     const loaded = new Promise<void>((resolve) => { frame.onload = () => resolve(); });
@@ -26,10 +29,10 @@ export async function downloadSpecialMarksPdf(html: string, filename: string): P
       await frame.contentDocument?.fonts?.ready;
       const pages = Array.from(frame.contentDocument?.querySelectorAll<HTMLElement>('.sheet') ?? []);
       if (pages.length === 0) throw new Error('The marks PDF has no pages.');
-      const pdf = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4', compress: true });
+      const pdf = new jsPDF({ orientation, unit: 'mm', format: 'a4', compress: true });
       for (const [index, page] of pages.entries()) {
         const canvas = await html2canvas(page, { scale: 2, backgroundColor: '#fff', logging: false });
-        if (index > 0) pdf.addPage('a4', 'landscape');
+        if (index > 0) pdf.addPage('a4', orientation);
         const width = pdf.internal.pageSize.getWidth();
         const height = pdf.internal.pageSize.getHeight();
         const scale = Math.min(width / canvas.width, height / canvas.height);
@@ -46,7 +49,7 @@ export async function downloadSpecialMarksPdf(html: string, filename: string): P
 
   const [fs, sharing] = await Promise.all([import('expo-file-system/legacy'), import('expo-sharing')]);
   if (!fs.cacheDirectory || !await sharing.isAvailableAsync()) throw new Error('PDF sharing is unavailable on this device.');
-  const { uri } = await Print.printToFileAsync({ html, width: 842, height: 595, useMarkupFormatter: false });
+  const { uri } = await Print.printToFileAsync({ html, width: portrait ? 595 : 842, height: portrait ? 842 : 595, useMarkupFormatter: false });
   const target = `${fs.cacheDirectory}${filename}`;
   try {
     await fs.copyAsync({ from: uri, to: target });

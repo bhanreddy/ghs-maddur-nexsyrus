@@ -1,6 +1,7 @@
 import { api } from './apiClient';
 import { buildAccountsAssessmentPrint, type AccountsAssessmentPrintData } from '../utils/assessmentPrint';
 import type { ResultRankingMethod } from '../utils/assessmentGrading';
+import type { MarksPdfOrientation } from '../utils/assessmentMarksPrint';
 
 export interface AccountsMarksExam {
   id: string;
@@ -51,6 +52,7 @@ export interface AccountsMarksPrintDocument {
   page_count: number;
   student_count: number;
   marks_mode?: AccountsMarksPrintMode;
+  pdf_orientation?: MarksPdfOrientation;
 }
 
 const exportParams = (filters: AccountsMarksExportFilters) => {

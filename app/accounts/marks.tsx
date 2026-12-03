@@ -157,7 +157,7 @@ export default function AccountsMarksExportScreen() {
         resultStatus: resultFilter,
       });
       const name = selectedExam.name.replace(/[^A-Za-z0-9_-]+/g, '-');
-      await downloadSpecialMarksPdf(report.html, `${name || 'special-exam'}-marks.pdf`);
+      await downloadSpecialMarksPdf(report.html, `${name || 'special-exam'}-marks.pdf`, report.pdf_orientation);
     } catch (requestError: any) {
       alertCompat('Download failed', requestError?.message || 'Could not create the marks PDF.');
     } finally {
@@ -247,7 +247,7 @@ export default function AccountsMarksExportScreen() {
           <View style={styles.actionGrid}>
             {isSpecialExam && <View style={styles.printCard}>
               <View style={styles.actionHeading}><Ionicons name="document-outline" size={19} color="#047857" /><Text style={styles.filtersTitle}>PDF marks list</Text></View>
-              <Text style={[styles.actionHint, styles.modeNote]}>A4 landscape marks list for the selected classes and sections.</Text>
+              <Text style={[styles.actionHint, styles.modeNote]}>A4 portrait marks register for the selected classes and sections.</Text>
               <TouchableOpacity accessibilityRole="button" disabled={downloadingPdf} style={[styles.printButton, downloadingPdf && styles.disabled]} onPress={downloadPdf}>
                 {downloadingPdf ? <ActivityIndicator color="#FFFFFF" /> : <Ionicons name="download-outline" size={20} color="#FFFFFF" />}
                 <Text style={styles.downloadText}>{downloadingPdf ? 'Creating marks PDF…' : 'Download PDF'}</Text>

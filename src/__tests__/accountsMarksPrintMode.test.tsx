@@ -112,10 +112,10 @@ it('uses dropdown filters for print and Excel and clears dependent filters when 
   await selectOption('Class', '2');
   await selectOption('Section', 'A');
   await selectOption('Result status', 'Pass');
-  (AccountsMarksService.getPrintDocument as jest.Mock).mockResolvedValueOnce({ html: '<html>Special report</html>' });
+  (AccountsMarksService.getPrintDocument as jest.Mock).mockResolvedValueOnce({ html: '<html>Special report</html>', pdf_orientation: 'portrait' });
   await act(async () => { await button('Download PDF').props.onPress(); });
   expect(AccountsMarksService.getPrintDocument).toHaveBeenLastCalledWith(
     expect.objectContaining({ id: 'special' }), { classId: 'class-2', sectionId: 'section-a', resultStatus: 'pass' },
   );
-  expect(downloadSpecialMarksPdf).toHaveBeenCalledWith('<html>Special report</html>', 'Scholarship-Test-marks.pdf');
+  expect(downloadSpecialMarksPdf).toHaveBeenCalledWith('<html>Special report</html>', 'Scholarship-Test-marks.pdf', 'portrait');
 });
