@@ -35,9 +35,13 @@ import { AcademicYearService } from '../../src/services/academicYearService';
 import { alertCompat } from '../../src/utils/crossPlatformAlert';
 import { APIError } from '../../src/services/apiClient';
 import { generateUUID } from './fees/collect';
+import { accountsPalette } from '../../src/styles/clayTokens';
+import { DASHBOARD_SIDEBAR_COLLAPSED, DASHBOARD_SIDEBAR_EXPANDED } from '../../src/components/DashboardWebSidebar';
+import { accountsCardHover } from '../../src/components/accounts/AccountsHoverStyles';
+import { dashboardData } from '../../src/components/admin-dashboard/DashboardInteractions';
 
 /* ------------------------------------------------------------------ *
- * Constants & palette (light theme only — never default to dark)
+ * Constants & palette
  * ------------------------------------------------------------------ */
 const fmtINR = (n: number) => `₹${Number(n || 0).toLocaleString('en-IN')}`;
 const BILLING_CYCLES: TransportBillingCycle[] = ['term', 'monthly', 'quarterly', 'annual'];
@@ -47,33 +51,31 @@ const PAYMENT_MODES = [
   { id: 'cheque' as const, label: 'Cheque', icon: 'document-text-outline' as const },
 ];
 
-const C = {
-  accent: '#0891B2',
-  accentDark: '#0E7490',
-  accentSoft: '#ECFEFF',
-  accentSoft2: '#E0F2FE',
-  ink: '#0F172A',
-  body: '#334155',
-  sub: '#64748B',
-  faint: '#94A3B8',
-  line: '#E2E8F0',
-  hairline: '#F1F5F9',
-  surface: '#FFFFFF',
-  canvas: '#FAFBFC',
-  ok: '#059669',
-  okSoft: '#ECFDF5',
-  okSoft2: '#D1FAE5',
-  warn: '#B45309',
-  warnDeep: '#92400E',
-  warnSoft: '#FFFBEB',
-  warnSoft2: '#FEF3C7',
-  warnLine: '#FDE68A',
-  danger: '#DC2626',
-  dangerSoft: '#FEF2F2',
-  indigo: '#4F46E5',
-  indigoDark: '#4338CA',
-  indigoSoft: '#EEF2FF',
-};
+const webCursor = Platform.OS === 'web' ? { cursor: 'pointer' } as const : undefined;
+const getColors = (dark: boolean) => ({
+  accent: accountsPalette.primary,
+  accentDark: dark ? '#E1C6F4' : accountsPalette.plum,
+  accentSoft: dark ? accountsPalette.nightSelected : accountsPalette.selected,
+  ink: dark ? '#FBF6FE' : '#1C1423',
+  body: dark ? '#F2EAF7' : '#302638',
+  sub: dark ? accountsPalette.nightMuted : accountsPalette.muted,
+  faint: dark ? accountsPalette.nightMuted : accountsPalette.muted,
+  line: dark ? accountsPalette.nightBorder : accountsPalette.border,
+  hairline: dark ? accountsPalette.nightBorder : '#ECE5F0',
+  surface: dark ? accountsPalette.nightPanel : '#FFFFFF',
+  canvas: dark ? accountsPalette.nightCanvas : accountsPalette.canvas,
+  ok: dark ? '#8DE8C0' : '#087856',
+  okSoft: dark ? '#203B34' : '#EAF8F0',
+  warn: dark ? '#FFD58C' : '#884909',
+  warnDeep: dark ? '#FFE6BB' : '#713A0B',
+  warnSoft: dark ? '#37291E' : '#FFF7E8',
+  warnSoft2: dark ? '#48331E' : '#F9EDCE',
+  warnLine: dark ? '#664725' : '#F2D79D',
+  danger: dark ? '#FEB6C1' : '#AD253E',
+  dangerSoft: dark ? '#422733' : '#FCEEF1',
+});
+type TransportColors = ReturnType<typeof getColors>;
+type TransportStyles = ReturnType<typeof getStyles>;
 
 type Tab = 'routes' | 'students';
 
@@ -86,20 +88,22 @@ function StatCard({
   icon,
   color,
   bg,
+  st,
 }: {
   label: string;
   value: string | number;
   icon: keyof typeof Ionicons.glyphMap;
   color: string;
   bg: string;
+  st: TransportStyles;
 }) {
   return (
     <View style={[st.statCard, { backgroundColor: bg }]}>
       <View style={[st.statIconWrap, { backgroundColor: color + '1A' }]}>
         <Ionicons name={icon} size={15} color={color} />
       </View>
-      <View style={{ flex: 1, minWidth: 0, paddingLeft: 4 }}>
-        <Text style={[st.statValue, { color }]} numberOfLines={1}>{value}</Text>
+      <View style={st.statCopy}>
+        <Text style={[st.statValue, { color }]} numberOfLines={Platform.OS === 'web' ? undefined : 1} adjustsFontSizeToFit>{value}</Text>
         <Text style={st.statLabel} numberOfLines={1}>{label}</Text>
       </View>
     </View>
@@ -112,13 +116,15 @@ function YearChip({
   label,
   active,
   onPress,
+  st,
 }: {
   label: string;
   active: boolean;
   onPress: () => void;
+  st: TransportStyles;
 }) {
   return (
-    <Pressable onPress={onPress} style={[st.yearChip, active && st.yearChipActive]} hitSlop={6}>
+    <Pressable onPress={onPress} accessibilityRole="button" accessibilityState={{ selected: active }} style={[st.yearChip, active && st.yearChipActive, webCursor]}>
       <Text style={[st.yearChipText, active && st.yearChipTextActive]} numberOfLines={1}>
         {label}
       </Text>
@@ -131,11 +137,15 @@ function Segment({
   icon,
   label,
   onPress,
+  st,
+  C,
 }: {
   active: boolean;
   icon: keyof typeof Ionicons.glyphMap;
   label: string;
   onPress: () => void;
+  st: TransportStyles;
+  C: TransportColors;
 }) {
   return (
     <Pressable
@@ -143,6 +153,7 @@ function Segment({
       accessibilityState={{ selected: active }}
       style={({ pressed }) => [
         st.segBtn,
+        webCursor,
         active && st.segBtnActive,
         pressed && !active && st.segBtnPressed,
       ]}
@@ -156,7 +167,9 @@ function Segment({
   );
 }
 
-function StopRow({ stop, onEdit }: { stop: TransportStopFee; onEdit: () => void }) {
+function StopRow({ stop, onEdit, compact, st, C }: {
+  stop: TransportStopFee; onEdit: () => void; compact: boolean; st: TransportStyles; C: TransportColors;
+}) {
   return (
     <View style={st.stopRow}>
       <View style={st.stopOrderBadge}>
@@ -179,7 +192,7 @@ function StopRow({ stop, onEdit }: { stop: TransportStopFee; onEdit: () => void 
           )}
         </View>
       </View>
-      <View style={st.stopRight}>
+      <View style={[st.stopRight, compact && st.stopRightCompact]}>
         {stop.fee_not_set ? (
           <View style={st.notSetBadge}>
             <Ionicons name="alert-circle" size={11} color={C.warn} />
@@ -188,11 +201,17 @@ function StopRow({ stop, onEdit }: { stop: TransportStopFee; onEdit: () => void 
         ) : (
           <Text style={st.stopFee}>{fmtINR(stop.fee!.fee_amount)}</Text>
         )}
-        <Pressable style={[st.editBtn, stop.fee_not_set && st.editBtnWarn]} onPress={onEdit}>
+        <Pressable
+          {...accountsCardHover}
+          accessibilityRole="button"
+          accessibilityLabel={`${stop.fee_not_set ? 'Set fee' : 'Edit fee'} for ${stop.stop_name}`}
+          style={[st.editBtn, stop.fee_not_set && st.editBtnWarn, webCursor]}
+          onPress={onEdit}
+        >
           <Ionicons
             name={stop.fee_not_set ? 'add-circle-outline' : 'create-outline'}
             size={14}
-            color={stop.fee_not_set ? C.warn : C.indigoDark}
+            color={stop.fee_not_set ? C.warn : C.accentDark}
           />
           <Text style={[st.editBtnText, stop.fee_not_set && st.editBtnTextWarn]}>
             {stop.fee_not_set ? 'Set fee' : 'Edit'}
@@ -207,11 +226,16 @@ function StopRow({ stop, onEdit }: { stop: TransportStopFee; onEdit: () => void 
  * Screen
  * ------------------------------------------------------------------ */
 export default function TransportFeesScreen() {
-  const { theme } = useTheme();
-  const { shellActive } = useAccountsWebChrome();
-  const { width } = useWindowDimensions();
-  const isWide = width >= 768;
-  const contentMaxW = isWide ? Math.min(1120, width - 64) : width;
+  const { isDark } = useTheme();
+  const C = useMemo(() => getColors(isDark), [isDark]);
+  const st = useMemo(() => getStyles(C), [C]);
+  const { shellActive, sidebarCollapsed } = useAccountsWebChrome();
+  const { width, height } = useWindowDimensions();
+  const sidebarWidth = sidebarCollapsed ? DASHBOARD_SIDEBAR_COLLAPSED : DASHBOARD_SIDEBAR_EXPANDED;
+  const contentWidth = shellActive ? width - sidebarWidth : width;
+  const isWide = contentWidth >= 720;
+  const compact = contentWidth < 520;
+  const sheetScroll = { maxHeight: Math.max(160, height - 100) };
 
   const [tab, setTab] = useState<Tab>('routes');
   const [loading, setLoading] = useState(true); // first paint / route loads
@@ -266,6 +290,7 @@ export default function TransportFeesScreen() {
         setYearOptions(years);
         setClasses(classList || []);
         setAcademicYear((prev) => prev || years[years.length - 1] || '');
+        if (!years.length) setLoading(false);
       } catch (err) {
         handleErr(err, 'Failed to load setup data');
         setLoading(false);
@@ -450,58 +475,48 @@ export default function TransportFeesScreen() {
     }
   };
 
-  /* ---- toolbar (sticky part) ---- */
   const renderStickyHeader = () => (
-    <View style={[st.toolbar, { maxWidth: contentMaxW }]}>
-      <View style={st.toolbarHead}>
-        <View style={st.titleBlock}>
-          <Text style={st.pageTitle}>Transport Fees</Text>
-          <Text style={st.pageSub}>Set stop-wise fees and collect payments</Text>
-        </View>
-
+    <View style={st.toolbar}>
+      <LinearGradient
+        colors={[accountsPalette.ink, accountsPalette.plum, accountsPalette.primary]}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 1, y: 0 }}
+        style={[st.toolbarHead, !isWide && st.toolbarHeadCompact]}
+      >
         <View style={st.yearBar}>
-          <Ionicons name="calendar-clear-outline" size={14} color={C.accent} />
+          <Ionicons name="calendar-outline" size={15} color={accountsPalette.gold} />
+          <Text style={st.yearBarLabel}>Academic year</Text>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={st.yearScroll}>
             {yearOptions.map((y) => (
-              <YearChip key={y} label={y} active={academicYear === y} onPress={() => setAcademicYear(y)} />
+              <YearChip key={y} st={st} label={y} active={academicYear === y} onPress={() => setAcademicYear(y)} />
             ))}
           </ScrollView>
         </View>
-      </View>
-
-      <View style={st.segmented}>
-        <Segment active={tab === 'routes'} icon="bus-outline" label="Routes & Stops" onPress={() => setTab('routes')} />
-        <Segment
-          active={tab === 'students'}
-          icon="people-outline"
-          label={`Students${stats.collectable > 0 ? ` (${stats.collectable})` : ''}`}
-          onPress={() => setTab('students')}
-        />
-      </View>
+        <View style={[st.segmented, !isWide && st.segmentedCompact]} accessibilityRole="tablist">
+          <Segment st={st} C={C} active={tab === 'routes'} icon="bus-outline" label="Routes & Stops" onPress={() => setTab('routes')} />
+          <Segment st={st} C={C} active={tab === 'students'} icon="people-outline"
+            label={`Students${stats.collectable > 0 ? ` (${stats.collectable} payable)` : ''}`}
+            onPress={() => setTab('students')}
+          />
+        </View>
+      </LinearGradient>
     </View>
   );
 
-  /* ---- stats & warnings (scrollable part) ---- */
   const renderScrollableStats = () => (
     <View style={st.scrollableStatsBox}>
       <View style={st.statsRow}>
-        <StatCard label="Routes" value={stats.routes} icon="bus" color="#4F46E5" bg="#EEF2FF" />
-        <StatCard
-          label="Stops set"
-          value={`${stats.configuredStops}/${stats.totalStops}`}
-          icon="location"
-          color="#10B981"
-          bg="#ECFDF5"
-        />
-        <StatCard label="Students" value={stats.students} icon="people" color="#0EA5E9" bg="#F0F9FF" />
-        <StatCard label="Due" value={fmtINR(stats.totalDue)} icon="wallet" color="#F43F5E" bg="#FFF1F2" />
+        <StatCard st={st} label="Routes" value={stats.routes} icon="bus-outline" color={C.accentDark} bg={C.surface} />
+        <StatCard st={st} label="Stops configured" value={`${stats.configuredStops}/${stats.totalStops}`} icon="location-outline" color={C.ok} bg={C.okSoft} />
+        <StatCard st={st} label={debouncedSearch || classFilter ? 'Students shown' : 'Students'} value={stats.students} icon="people-outline" color={C.accentDark} bg={C.surface} />
+        <StatCard st={st} label={debouncedSearch || classFilter ? 'Due for results' : 'Total due'} value={fmtINR(stats.totalDue)} icon="wallet-outline" color={C.danger} bg={C.dangerSoft} />
       </View>
-
       {stats.unsetStops > 0 && tab === 'routes' && (
         <View style={st.warnBanner}>
-          <Ionicons name="warning" size={18} color="#D97706" />
+          <Ionicons name="alert-circle-outline" size={17} color={C.warn} />
           <Text style={st.warnText}>
-            <Text style={{ fontWeight: '700' }}>{stats.unsetStops} stop{stats.unsetStops === 1 ? '' : 's'} missing a fee</Text> for {academicYear} — students at those stops cannot be billed.
+            <Text style={st.warnStrong}>{stats.unsetStops} stop{stats.unsetStops === 1 ? '' : 's'} missing a fee.</Text>{' '}
+            Use Set fee beside each stop to make its students eligible for billing.
           </Text>
         </View>
       )}
@@ -514,43 +529,42 @@ export default function TransportFeesScreen() {
 
   /* ------------------------------------------------------------------ */
   return (
-    <TourTarget id="screen.accounts-transport-fees.overview" native><View style={[st.root, { backgroundColor: theme.colors.background }]}>
+    <TourTarget id="screen.accounts-transport-fees.overview" native><View style={st.root}>
       {!shellActive && <AdminHeader title="Transport Fees" showBackButton />}
 
-      <TourTarget id="screen.accounts-transport-fees.workspace" native><View style={[st.contentWrap, isWide && st.contentWrapWide]}>
-        <View style={{ width: '100%', maxWidth: contentMaxW, alignSelf: 'center' }}>{renderStickyHeader()}</View>
+      <TourTarget id="screen.accounts-transport-fees.workspace" native><View style={st.contentWrap}>
+        {renderStickyHeader()}
 
         {loading ? (
           <LogoLoader />
         ) : tab === 'routes' ? (
           routes.length === 0 ? (
             <View style={st.empty}>
-              <LinearGradient colors={[C.accentSoft, '#F0FDFA']} style={st.emptyIconBg}>
-                <Ionicons name="bus-outline" size={40} color={C.accent} />
+              <LinearGradient colors={[C.accentSoft, C.canvas]} style={st.emptyIconBg}>
+                <Ionicons name="bus-outline" size={26} color={C.accentDark} />
               </LinearGradient>
-              <Text style={st.emptyTitle}>No routes configured</Text>
+              <Text style={st.emptyTitle}>{academicYear ? 'No routes configured' : 'No academic years available'}</Text>
               <Text style={st.emptyText}>
-                Create bus routes and stops in Admin → Transport, then return here to set per-stop fees.
+                {academicYear ? 'Create routes and stops in Admin → Transport before setting fees.' : 'Set up an academic year to view routes and stop fees.'}
               </Text>
             </View>
           ) : (
             <FlatList
-              style={[st.list, { maxWidth: contentMaxW }]}
+              style={st.list}
               data={routes}
               keyExtractor={(r) => r.id}
               refreshControl={refreshControl}
               contentContainerStyle={st.listPad}
+              keyboardShouldPersistTaps="handled"
               ListHeaderComponent={
                 <View>
                   {renderScrollableStats()}
                   <View style={st.listHeader}>
                     <View>
                       <Text style={st.listHeaderTitle}>Route fee setup</Text>
-                      <Text style={st.listHeaderText}>
-                        {routes.length} route{routes.length === 1 ? '' : 's'} · {stats.configuredStops}/{stats.totalStops} stops configured
-                      </Text>
+
                     </View>
-                    <Pressable style={st.expandAllBtn} onPress={toggleAll} hitSlop={6}>
+                    <Pressable {...accountsCardHover} accessibilityRole="button" style={[st.expandAllBtn, webCursor]} onPress={toggleAll}>
                       <Ionicons
                         name={allExpanded ? 'contract-outline' : 'expand-outline'}
                         size={13}
@@ -569,15 +583,16 @@ export default function TransportFeesScreen() {
                 return (
                   <Animated.View style={st.listItem} entering={FadeInDown.delay(Math.min(index, 8) * 35).duration(320)}>
                     <View style={st.routeCard}>
-                      <LinearGradient
-                        colors={[C.accent, '#06B6D4']}
-                        start={{ x: 0, y: 0 }}
-                        end={{ x: 1, y: 0 }}
-                        style={st.routeAccent}
-                      />
-                      <Pressable style={st.routeHeader} onPress={() => toggleRoute(item.id)}>
+                      <Pressable
+                        {...dashboardData({ accountsSweep: isDark ? 'dark-panel' : 'light-panel' })}
+                        accessibilityRole="button"
+                        accessibilityLabel={item.name}
+                        accessibilityState={{ expanded }}
+                        style={[st.routeHeader, webCursor]}
+                        onPress={() => toggleRoute(item.id)}
+                      >
                         <View style={st.routeIconWrap}>
-                          <Ionicons name="bus" size={18} color={C.accent} />
+                          <Ionicons name="bus-outline" size={18} color={C.accentDark} />
                         </View>
                         <View style={{ flex: 1, minWidth: 0 }}>
                           <Text style={st.routeName} numberOfLines={1}>
@@ -601,19 +616,14 @@ export default function TransportFeesScreen() {
                               />
                             </View>
                             <Text style={[st.routeCoverage, unset > 0 && st.routeCoverageWarn]}>
-                              {coverage}% ready
+                              {configured}/{item.stops.length} configured
                             </Text>
                           </View>
                         </View>
                         <View style={st.routeBadges}>
-                          {configured > 0 && (
-                            <View style={st.badgeOk}>
-                              <Text style={st.badgeOkText}>{configured} set</Text>
-                            </View>
-                          )}
                           {unset > 0 && (
                             <View style={st.badgeWarn}>
-                              <Text style={st.badgeWarnText}>{unset} unset</Text>
+                              <Text style={st.badgeWarnText}>{unset} missing</Text>
                             </View>
                           )}
                         </View>
@@ -628,6 +638,9 @@ export default function TransportFeesScreen() {
                               <StopRow
                                 key={stop.stop_id}
                                 stop={stop}
+                                compact={compact}
+                                st={st}
+                                C={C}
                                 onEdit={() => openFeeModal(item.id, stop)}
                               />
                             ))
@@ -642,21 +655,23 @@ export default function TransportFeesScreen() {
           )
         ) : (
           <FlatList
-              style={[st.list, { maxWidth: contentMaxW }]}
+              style={st.list}
               data={students}
               keyExtractor={(s) => s.student_id}
               refreshControl={refreshControl}
               contentContainerStyle={st.listPad}
+              keyboardShouldPersistTaps="handled"
               ListHeaderComponent={
                 <View>
                   {renderScrollableStats()}
-                  <View style={{ paddingHorizontal: 16, paddingBottom: 16 }}>
-                    <View style={[st.searchWrap, ds.searchBarWrapper]}>
+                  <View style={st.studentFilters}>
+                    <View style={st.searchWrap}>
                       <Ionicons name="search-outline" size={18} color={C.faint} />
                       <AppTextInput
                         style={[ds.inputInChrome, st.searchInput]}
                         placeholder="Search name or admission no…"
                         placeholderTextColor={C.faint}
+                        accessibilityLabel="Search transport students"
                         value={search}
                         onChangeText={setSearch}
                       />
@@ -664,7 +679,7 @@ export default function TransportFeesScreen() {
                         <ActivityIndicator size="small" color={C.accent} />
                       ) : (
                         search.length > 0 && (
-                          <Pressable onPress={() => setSearch('')} hitSlop={6}>
+                          <Pressable onPress={() => setSearch('')} hitSlop={6} accessibilityRole="button" accessibilityLabel="Clear search">
                             <Ionicons name="close-circle" size={18} color={C.faint} />
                           </Pressable>
                         )
@@ -673,6 +688,8 @@ export default function TransportFeesScreen() {
                     <TourScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={st.filterRow}>
                       <Pressable
                         style={[st.filterChip, !classFilter && st.filterActive]}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: !classFilter }}
                         onPress={() => setClassFilter('')}
                       >
                         <Text style={[st.filterText, !classFilter && st.filterTextActive]}>All classes</Text>
@@ -681,6 +698,8 @@ export default function TransportFeesScreen() {
                         <Pressable
                           key={c.id}
                           style={[st.filterChip, classFilter === c.id && st.filterActive]}
+                          accessibilityRole="button"
+                          accessibilityState={{ selected: classFilter === c.id }}
                           onPress={() => setClassFilter(classFilter === c.id ? '' : c.id)}
                         >
                           <Text style={[st.filterText, classFilter === c.id && st.filterTextActive]}>{c.name}</Text>
@@ -692,24 +711,29 @@ export default function TransportFeesScreen() {
               }
               ListEmptyComponent={
                 <View style={st.empty}>
-                  <LinearGradient colors={[C.indigoSoft, '#F5F3FF']} style={st.emptyIconBg}>
-                    <Ionicons name="people-outline" size={40} color={C.indigo} />
+                  <LinearGradient colors={[C.accentSoft, C.canvas]} style={st.emptyIconBg}>
+                    <Ionicons name="people-outline" size={26} color={C.accentDark} />
                   </LinearGradient>
                   <Text style={st.emptyTitle}>
-                    {debouncedSearch || classFilter ? 'No matching students' : 'No transport students'}
+                    {studentsLoading ? 'Loading students…' : debouncedSearch || classFilter ? 'No matching students' : 'No transport students'}
                   </Text>
-                  <Text style={st.emptyText}>
+                  {!studentsLoading && <Text style={st.emptyText}>
                     {debouncedSearch || classFilter
                       ? 'Try clearing the search or class filter.'
-                      : `Assign students to routes in Admin → Transport for ${academicYear}.`}
-                  </Text>
+                      : academicYear ? `Assign students to routes in Admin → Transport for ${academicYear}.` : 'Set up an academic year to view transport students.'}
+                  </Text>}
+                  {!studentsLoading && (debouncedSearch || classFilter) && (
+                    <Pressable {...accountsCardHover} accessibilityRole="button" style={[st.expandAllBtn, st.clearFilters, webCursor]} onPress={() => { setSearch(''); setClassFilter(''); }}>
+                      <Text style={st.expandAllText}>Clear filters</Text>
+                    </Pressable>
+                  )}
                 </View>
               }
               renderItem={({ item, index }) => (
                 <Animated.View style={st.listItem} entering={FadeInDown.delay(Math.min(index, 8) * 35).duration(320)}>
                   <View style={st.studentCard}>
                     <View
-                      style={[st.studentAccent, { backgroundColor: item.fee_not_set ? '#F59E0B' : C.ok }]}
+                      style={[st.studentAccent, { backgroundColor: item.fee_not_set ? C.warn : item.can_collect ? C.accent : C.ok }]}
                     />
                     <View style={st.studentBody}>
                       <View style={{ flex: 1, minWidth: 0 }}>
@@ -722,7 +746,7 @@ export default function TransportFeesScreen() {
                           {item.section_name ? ` ${item.section_name}` : ''}
                         </Text>
                         <View style={st.routePill}>
-                          <Ionicons name="bus-outline" size={11} color={C.accent} />
+                          <Ionicons name="bus-outline" size={11} color={C.accentDark} />
                           <Text style={st.routePillText} numberOfLines={1}>
                             {item.route_name} → {item.stop_name || 'No stop'}
                           </Text>
@@ -735,14 +759,14 @@ export default function TransportFeesScreen() {
                           </View>
                         ) : (
                           <>
-                            <Text style={st.studentDue}>{fmtINR(item.balance_due ?? 0)}</Text>
+                            <Text style={[st.studentDue, !Number(item.balance_due) && st.studentPaid]}>{fmtINR(item.balance_due ?? 0)} due</Text>
                             <Text style={st.studentDueLabel}>
-                              {item.paid_amount > 0 ? `Paid ${fmtINR(item.paid_amount)}` : 'due'}
+                              {item.paid_amount > 0 ? `Paid ${fmtINR(item.paid_amount)}` : 'No payment recorded'}
                             </Text>
                           </>
                         )}
                         {item.can_collect && (
-                          <Pressable style={st.collectBtn} onPress={() => openCollect(item)}>
+                          <Pressable {...accountsCardHover} accessibilityRole="button" accessibilityLabel={`Collect from ${item.student_name}`} style={[st.collectBtn, webCursor]} onPress={() => openCollect(item)}>
                             <Ionicons name="cash-outline" size={13} color="#fff" />
                             <Text style={st.collectBtnText}>Collect</Text>
                           </Pressable>
@@ -757,117 +781,133 @@ export default function TransportFeesScreen() {
       </View></TourTarget>
 
       {/* Fee modal */}
-      <Modal visible={!!feeModal} transparent animationType="slide">
-        <Pressable style={st.overlay} onPress={() => setFeeModal(null)}>
+      <Modal visible={!!feeModal} transparent animationType={isWide ? 'fade' : 'slide'} onRequestClose={() => setFeeModal(null)}>
+        <Pressable style={[st.overlay, isWide && st.overlayWide]} onPress={() => setFeeModal(null)}>
           <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={st.sheetKv}>
-            <Pressable style={st.sheet} onPress={() => {}}>
-              <View style={st.sheetHandle} />
-              <View style={st.sheetHeader}>
-                <LinearGradient colors={[C.accent, '#06B6D4']} style={st.sheetIconBg}>
-                  <Ionicons name="location" size={20} color="#fff" />
-                </LinearGradient>
-                <View style={{ flex: 1, minWidth: 0 }}>
-                  <Text style={st.sheetTitle} numberOfLines={1}>
-                    {feeModal?.existingFeeId ? 'Edit stop fee' : 'Set stop fee'}
-                  </Text>
-                  <Text style={st.sheetSub} numberOfLines={1}>
-                    {feeModal?.stop.stop_name} · {academicYear}
-                  </Text>
-                </View>
-              </View>
-              <Text style={st.fieldLabel}>Fee amount (₹)</Text>
-              <AppTextInput
-                style={st.fieldInput}
-                keyboardType="numeric"
-                placeholder="e.g. 900"
-                placeholderTextColor={C.faint}
-                value={feeModal?.amount ?? ''}
-                onChangeText={(v) => feeModal && setFeeModal({ ...feeModal, amount: v })}
-              />
-              <Text style={st.fieldLabel}>Billing cycle</Text>
-              <View style={st.cycleRow}>
-                {BILLING_CYCLES.map((c) => (
-                  <Pressable
-                    key={c}
-                    style={[st.filterChip, feeModal?.cycle === c && st.filterActive]}
-                    onPress={() => feeModal && setFeeModal({ ...feeModal, cycle: c })}
-                  >
-                    <Text style={[st.filterText, feeModal?.cycle === c && st.filterTextActive]}>
-                      {c.charAt(0).toUpperCase() + c.slice(1)}
+            <Pressable accessibilityViewIsModal style={[st.sheet, isWide && st.sheetWide]} onPress={() => {}}>
+              <TourScrollView style={sheetScroll} keyboardShouldPersistTaps="handled">
+                {!isWide && <View style={st.sheetHandle} />}
+                <View style={st.sheetHeader}>
+                  <LinearGradient colors={[accountsPalette.plum, accountsPalette.primary]} style={st.sheetIconBg}>
+                    <Ionicons name="location" size={20} color={accountsPalette.gold} />
+                  </LinearGradient>
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={st.sheetTitle} numberOfLines={1}>
+                      {feeModal?.existingFeeId ? 'Edit stop fee' : 'Set stop fee'}
                     </Text>
+                    <Text style={st.sheetSub} numberOfLines={1}>
+                      {feeModal?.stop.stop_name} · {academicYear}
+                    </Text>
+                  </View>
+                  <Pressable accessibilityRole="button" accessibilityLabel="Close dialog" onPress={() => setFeeModal(null)} style={[st.closeBtn, webCursor]}>
+                    <Ionicons name="close" size={19} color={C.accentDark} />
                   </Pressable>
-                ))}
-              </View>
-              <Pressable style={st.primaryBtn} onPress={saveFee} disabled={submitting}>
-                {submitting ? <ActivityIndicator color="#fff" /> : <Text style={st.primaryBtnText}>Save fee</Text>}
-              </Pressable>
+                </View>
+                <Text style={st.fieldLabel}>Fee amount (₹)</Text>
+                <AppTextInput
+                  style={st.fieldInput}
+                  accessibilityLabel="Fee amount"
+                  keyboardType="numeric"
+                  placeholder="e.g. 900"
+                  placeholderTextColor={C.faint}
+                  value={feeModal?.amount ?? ''}
+                  onChangeText={(v) => feeModal && setFeeModal({ ...feeModal, amount: v })}
+                />
+                <Text style={st.fieldLabel}>Billing cycle</Text>
+                <View style={st.cycleRow}>
+                  {BILLING_CYCLES.map((c) => (
+                    <Pressable
+                      key={c}
+                      style={[st.filterChip, feeModal?.cycle === c && st.filterActive]}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: feeModal?.cycle === c }}
+                      onPress={() => feeModal && setFeeModal({ ...feeModal, cycle: c })}
+                    >
+                      <Text style={[st.filterText, feeModal?.cycle === c && st.filterTextActive]}>
+                        {c.charAt(0).toUpperCase() + c.slice(1)}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </View>
+                <Pressable {...(!submitting ? accountsCardHover : {})} accessibilityRole="button" style={[st.primaryBtn, webCursor]} onPress={saveFee} disabled={submitting}>
+                  {submitting ? <ActivityIndicator color="#fff" /> : <Text style={st.primaryBtnText}>Save fee</Text>}
+                </Pressable>
+              </TourScrollView>
             </Pressable>
           </KeyboardAvoidingView>
         </Pressable>
       </Modal>
 
       {/* Collect modal */}
-      <Modal visible={!!collectModal} transparent animationType="slide">
-        <Pressable style={st.overlay} onPress={() => setCollectModal(null)}>
+      <Modal visible={!!collectModal} transparent animationType={isWide ? 'fade' : 'slide'} onRequestClose={() => setCollectModal(null)}>
+        <Pressable style={[st.overlay, isWide && st.overlayWide]} onPress={() => setCollectModal(null)}>
           <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={st.sheetKv}>
-            <Pressable style={st.sheet} onPress={() => {}}>
-              <View style={st.sheetHandle} />
-              <TourScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-              <View style={st.sheetHeader}>
-                <LinearGradient colors={[C.ok, '#10B981']} style={st.sheetIconBg}>
-                  <Ionicons name="cash" size={20} color="#fff" />
-                </LinearGradient>
-                <View style={{ flex: 1, minWidth: 0 }}>
-                  <Text style={st.sheetTitle} numberOfLines={1}>
-                    Collect transport fee
-                  </Text>
-                  <Text style={st.sheetSub} numberOfLines={1}>
-                    {collectModal?.student_name} · {collectModal?.stop_name}
-                  </Text>
-                </View>
-              </View>
-              <Text style={st.fieldLabel}>
-                Amount (max {fmtINR(Number(collectModal?.balance_due || 0))})
-              </Text>
-              <AppTextInput
-                style={st.fieldInput}
-                keyboardType="numeric"
-                value={collectAmount}
-                onChangeText={setCollectAmount}
-              />
-              <Text style={st.fieldLabel}>Payment mode</Text>
-              <View style={st.cycleRow}>
-                {PAYMENT_MODES.map((m) => (
-                  <Pressable
-                    key={m.id}
-                    style={[st.payChip, collectMode === m.id && st.payChipActive]}
-                    onPress={() => setCollectMode(m.id)}
-                  >
-                    <Ionicons name={m.icon} size={14} color={collectMode === m.id ? C.ok : C.sub} />
-                    <Text style={[st.filterText, collectMode === m.id && st.payTextActive]}>{m.label}</Text>
+            <Pressable accessibilityViewIsModal style={[st.sheet, isWide && st.sheetWide]} onPress={() => {}}>
+              <TourScrollView style={sheetScroll} keyboardShouldPersistTaps="handled">
+                {!isWide && <View style={st.sheetHandle} />}
+                <View style={st.sheetHeader}>
+                  <LinearGradient colors={[accountsPalette.plum, accountsPalette.primary]} style={st.sheetIconBg}>
+                    <Ionicons name="cash" size={20} color={accountsPalette.gold} />
+                  </LinearGradient>
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={st.sheetTitle} numberOfLines={1}>
+                      Collect transport fee
+                    </Text>
+                    <Text style={st.sheetSub} numberOfLines={1}>
+                      {collectModal?.student_name} · {collectModal?.stop_name}
+                    </Text>
+                  </View>
+                  <Pressable accessibilityRole="button" accessibilityLabel="Close dialog" onPress={() => setCollectModal(null)} style={[st.closeBtn, webCursor]}>
+                    <Ionicons name="close" size={19} color={C.accentDark} />
                   </Pressable>
-                ))}
-              </View>
-              <Text style={st.fieldLabel}>Remarks</Text>
-              <AppTextInput
-                style={st.remarksInput}
-                multiline
-                value={collectRemarks}
-                onChangeText={setCollectRemarks}
-                placeholder="e.g. Partial for April, receipt note…"
-                placeholderTextColor={C.faint}
-              />
-              <Pressable
-                style={[st.primaryBtn, st.collectPrimary]}
-                onPress={handleCollect}
-                disabled={submitting}
-              >
-                {submitting ? (
-                  <ActivityIndicator color="#fff" />
-                ) : (
-                  <Text style={st.primaryBtnText}>Collect & generate receipt</Text>
-                )}
-              </Pressable>
+                </View>
+                <Text style={st.fieldLabel}>
+                  Amount (max {fmtINR(Number(collectModal?.balance_due || 0))})
+                </Text>
+                <AppTextInput
+                  style={st.fieldInput}
+                  accessibilityLabel="Fee amount"
+                  keyboardType="numeric"
+                  value={collectAmount}
+                  onChangeText={setCollectAmount}
+                />
+                <Text style={st.fieldLabel}>Payment mode</Text>
+                <View style={st.cycleRow}>
+                  {PAYMENT_MODES.map((m) => (
+                    <Pressable
+                      key={m.id}
+                      style={[st.payChip, collectMode === m.id && st.payChipActive]}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: collectMode === m.id }}
+                      onPress={() => setCollectMode(m.id)}
+                    >
+                      <Ionicons name={m.icon} size={14} color={collectMode === m.id ? C.ok : C.sub} />
+                      <Text style={[st.filterText, collectMode === m.id && st.payTextActive]}>{m.label}</Text>
+                    </Pressable>
+                  ))}
+                </View>
+                <Text style={st.fieldLabel}>Remarks</Text>
+                <AppTextInput
+                  style={st.remarksInput}
+                  multiline
+                  value={collectRemarks}
+                  onChangeText={setCollectRemarks}
+                  placeholder="e.g. Partial for April, receipt note…"
+                  placeholderTextColor={C.faint}
+                />
+                <Pressable
+                  {...(!submitting ? accountsCardHover : {})}
+                  accessibilityRole="button"
+                  style={[st.primaryBtn, webCursor]}
+                  onPress={handleCollect}
+                  disabled={submitting}
+                >
+                  {submitting ? (
+                    <ActivityIndicator color="#fff" />
+                  ) : (
+                    <Text style={st.primaryBtnText}>Collect & generate receipt</Text>
+                  )}
+                </Pressable>
               </TourScrollView>
             </Pressable>
           </KeyboardAvoidingView>
@@ -880,238 +920,77 @@ export default function TransportFeesScreen() {
 /* ------------------------------------------------------------------ *
  * Styles
  * ------------------------------------------------------------------ */
-const st = StyleSheet.create({
-  root: { flex: 1 },
+const getStyles = (C: TransportColors) => StyleSheet.create({
+  root: { flex: 1, backgroundColor: C.canvas },
   contentWrap: { flex: 1 },
-  contentWrapWide: { alignItems: 'center' },
-
-  toolbar: { width: '100%', paddingHorizontal: 16, paddingTop: 14, paddingBottom: 6 },
+  toolbar: { width: '100%', maxWidth: 1320, alignSelf: 'center', paddingHorizontal: 14, paddingTop: 9 },
   toolbarHead: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
-    gap: 14,
-    marginBottom: 12,
-    flexWrap: 'wrap',
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12,
+    padding: 8, borderRadius: 13, borderTopWidth: 2, borderTopColor: accountsPalette.accent,
   },
-  scrollableStatsBox: {
-    paddingHorizontal: 16,
-    paddingTop: 8,
-  },
-  titleBlock: { flexShrink: 1, minWidth: 220 },
-  pageTitle: { fontSize: 20, fontWeight: '800', color: C.ink, letterSpacing: -0.3 },
-  pageSub: { fontSize: 12, color: C.sub, marginTop: 2 },
-
-  /* compact year selector */
-  yearBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    minHeight: 34,
-    maxWidth: '100%',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 16,
-    backgroundColor: '#F1F5F9', // softer gray for inset clay look
-    borderTopWidth: 2,
-    borderLeftWidth: 2,
-    borderBottomWidth: 1,
-    borderRightWidth: 1,
-    borderTopColor: 'rgba(0,0,0,0.02)',
-    borderLeftColor: 'rgba(0,0,0,0.02)',
-    borderBottomColor: 'rgba(255,255,255,0.8)',
-    borderRightColor: 'rgba(255,255,255,0.8)',
-  },
-  yearBarLabel: { fontSize: 11, fontWeight: '700', color: C.faint, letterSpacing: 0.2 },
-  yearScroll: { gap: 6, alignItems: 'center', paddingRight: 8 },
-  yearChip: {
-    paddingHorizontal: 11,
-    height: 26,
-    minHeight: 26,
-    maxHeight: 26,
-    borderRadius: 13,
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: 'transparent',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.03,
-    shadowRadius: 4,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    ...(Platform.OS === 'web' ? ({ boxSizing: 'border-box' } as object) : {}),
-  },
-  yearChipActive: { backgroundColor: C.accentSoft, borderColor: C.accent },
-  yearChipText: { fontSize: 11.5, lineHeight: 14, fontWeight: '700', color: C.sub, includeFontPadding: false },
-  yearChipTextActive: { color: C.accentDark, fontWeight: '800' },
-
-  /* stats */
-  statsRow: { flexDirection: 'row', gap: 8, marginBottom: 12, flexWrap: 'wrap' },
-  statCard: {
-    flex: 1,
-    minWidth: 140,
-    borderRadius: 18,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    borderTopWidth: 1.5,
-    borderLeftWidth: 1.5,
-    borderBottomWidth: 1,
-    borderRightWidth: 1,
-    borderTopColor: 'rgba(255,255,255,0.8)',
-    borderLeftColor: 'rgba(255,255,255,0.8)',
-    borderBottomColor: 'rgba(0,0,0,0.03)',
-    borderRightColor: 'rgba(0,0,0,0.03)',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.03,
-    shadowRadius: 8,
-    elevation: 3,
-  },
-  statIconWrap: {
-    width: 32,
-    height: 32,
-    borderRadius: 8,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  statValue: { fontSize: 16, fontWeight: '800', lineHeight: 20 },
-  statLabel: { fontSize: 11, color: C.sub, fontWeight: '600', marginTop: 1 },
-
-  /* segmented */
-  segmented: {
-    flexDirection: 'row',
-    backgroundColor: '#F1F5F9',
-    borderRadius: 16,
-    padding: 4,
-    marginBottom: 8,
-    borderTopWidth: 2,
-    borderLeftWidth: 2,
-    borderBottomWidth: 1,
-    borderRightWidth: 1,
-    borderTopColor: 'rgba(0,0,0,0.03)',
-    borderLeftColor: 'rgba(0,0,0,0.03)',
-    borderBottomColor: 'rgba(255,255,255,0.8)',
-    borderRightColor: 'rgba(255,255,255,0.8)',
-  },
+  toolbarHeadCompact: { flexDirection: 'column', alignItems: 'stretch', gap: 6 },
+  yearBar: { flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1, minWidth: 0 },
+  yearBarLabel: { fontSize: 12, fontWeight: '700', color: '#FFF3F9' },
+  yearScroll: { gap: 4, alignItems: 'center' },
+  yearChip: { minHeight: 34, paddingHorizontal: 8, borderRadius: 8, justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.16)' },
+  yearChipActive: { backgroundColor: accountsPalette.gold },
+  yearChipText: { fontSize: 12, fontWeight: '700', color: '#FFFFFF' },
+  yearChipTextActive: { color: accountsPalette.ink },
+  segmented: { flexDirection: 'row', gap: 4, padding: 3, borderRadius: 9, backgroundColor: C.canvas },
+  segmentedCompact: { width: '100%' },
   segBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    minHeight: 34,
-    paddingVertical: 6,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: 'transparent',
+    flexGrow: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
+    gap: 5, minHeight: 36, paddingHorizontal: 9, borderRadius: 7,
   },
-  segBtnActive: {
-    backgroundColor: C.accent,
-    borderTopWidth: 1.5,
-    borderLeftWidth: 1.5,
-    borderBottomWidth: 1,
-    borderRightWidth: 1,
-    borderTopColor: 'rgba(255,255,255,0.3)',
-    borderLeftColor: 'rgba(255,255,255,0.3)',
-    borderBottomColor: 'rgba(0,0,0,0.1)',
-    borderRightColor: 'rgba(0,0,0,0.1)',
-    shadowColor: C.accent,
-    shadowOpacity: 0.3,
-    shadowRadius: 8,
-    shadowOffset: { width: 0, height: 4 },
-    elevation: 4,
+  segBtnActive: { backgroundColor: accountsPalette.plum },
+  segBtnPressed: { backgroundColor: C.accentSoft },
+  segText: { fontSize: 12, fontWeight: '700', color: C.sub },
+  segTextActive: { color: '#FFFFFF' },
+  scrollableStatsBox: { gap: 7, marginBottom: 7 },
+  statsRow: { flexDirection: 'row', gap: 6, flexWrap: 'wrap' },
+  statCard: {
+    flexGrow: 1, flexBasis: '22%', minWidth: 124, flexDirection: 'row', alignItems: 'center',
+    paddingHorizontal: 8, paddingVertical: 6, gap: 7, borderRadius: 10, borderWidth: 1, borderColor: C.line,
   },
-  segBtnPressed: { backgroundColor: C.accentSoft, borderColor: 'transparent' },
-  segText: { fontSize: 13, fontWeight: '700', color: C.faint },
-  segTextActive: { color: '#FFFFFF', fontWeight: '800' },
-  
+  statCopy: { flex: 1, minWidth: 0 },
+  statIconWrap: { width: 27, height: 27, borderRadius: 7, alignItems: 'center', justifyContent: 'center' },
+  statValue: { fontSize: 16, lineHeight: 20, fontWeight: '800', fontVariant: ['tabular-nums'] },
+  statLabel: { fontSize: 11, color: C.sub, fontWeight: '600' },
   warnBanner: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 8,
-    padding: 12,
-    borderRadius: 14,
-    backgroundColor: '#FEF3C7',
-    borderTopWidth: 1.5,
-    borderLeftWidth: 1.5,
-    borderBottomWidth: 1,
-    borderRightWidth: 1,
-    borderTopColor: 'rgba(255,255,255,0.6)',
-    borderLeftColor: 'rgba(255,255,255,0.6)',
-    borderBottomColor: 'rgba(0,0,0,0.02)',
-    borderRightColor: 'rgba(0,0,0,0.02)',
-    shadowColor: '#D97706',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.08,
-    shadowRadius: 4,
-    marginBottom: 8,
+    flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 9, paddingVertical: 7,
+    borderRadius: 9, borderWidth: 1, borderColor: C.warnLine, backgroundColor: C.warnSoft,
   },
   warnText: { flex: 1, fontSize: 12, color: C.warnDeep, lineHeight: 17 },
+  warnStrong: { fontWeight: '800' },
 
   /* list chrome */
-  list: { width: '100%', flex: 1, alignSelf: 'center' },
-  listPad: { width: '100%', paddingHorizontal: 16, paddingBottom: 32 },
+  list: { width: '100%', maxWidth: 1320, flex: 1, alignSelf: 'center' },
+  listPad: { width: '100%', paddingHorizontal: 14, paddingTop: 8, paddingBottom: 24 },
   listItem: { width: '100%' },
-  listHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    borderRadius: 14,
-    backgroundColor: C.surface,
-    borderWidth: 1,
-    borderColor: C.line,
-    gap: 12,
-  },
-  listHeaderTitle: { fontSize: 14, fontWeight: '800', color: C.ink },
-  listHeaderText: { fontSize: 12, fontWeight: '700', color: C.sub },
+  listHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6, gap: 8 },
+  listHeaderTitle: { fontSize: 16, fontWeight: '800', color: C.ink },
   expandAllBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 8,
-    backgroundColor: C.accentSoft,
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5,
+    minHeight: 34, paddingHorizontal: 8, borderRadius: 8, backgroundColor: C.accentSoft,
   },
   expandAllText: { fontSize: 11, fontWeight: '800', color: C.accentDark },
-
-  /* route card */
-  routeCard: {
-    backgroundColor: C.surface,
-    borderRadius: 16,
-    marginBottom: 14,
-    borderWidth: 1,
-    borderColor: 'rgba(0,0,0,0.05)',
-    overflow: 'hidden',
-    shadowColor: '#000',
-    shadowOpacity: 0.04,
-    shadowRadius: 8,
-    shadowOffset: { width: 0, height: 2 },
-    elevation: 2,
-  },
-  routeAccent: { height: 3 },
-  routeHeader: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16 },
+  clearFilters: { marginTop: 9 },
+  routeCard: { backgroundColor: C.surface, borderRadius: 12, marginBottom: 8, borderWidth: 1, borderColor: C.line, overflow: 'hidden' },
+  routeHeader: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 9 },
   routeIconWrap: {
-    width: 40,
-    height: 40,
-    borderRadius: 12,
+    width: 33,
+    height: 33,
+    borderRadius: 8,
     backgroundColor: C.accentSoft,
     alignItems: 'center',
     justifyContent: 'center',
   },
   routeName: { fontSize: 16, fontWeight: '800', color: C.ink },
   routeMeta: { fontSize: 12, color: C.sub, marginTop: 2 },
-  routeProgressRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 9 },
+  routeProgressRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 4 },
   routeProgressTrack: {
     flex: 1,
-    height: 6,
+    height: 4,
     borderRadius: 999,
     backgroundColor: C.hairline,
     overflow: 'hidden',
@@ -1120,8 +999,6 @@ const st = StyleSheet.create({
   routeCoverage: { fontSize: 10, fontWeight: '800', color: C.ok },
   routeCoverageWarn: { color: C.warn },
   routeBadges: { flexDirection: 'row', gap: 6, flexShrink: 0 },
-  badgeOk: { backgroundColor: C.okSoft2, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8 },
-  badgeOkText: { fontSize: 10, fontWeight: '800', color: C.ok },
   badgeWarn: { backgroundColor: C.warnSoft2, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8 },
   badgeWarnText: { fontSize: 10, fontWeight: '800', color: C.warn },
   stopsBox: { borderTopWidth: 1, borderTopColor: C.hairline, backgroundColor: C.canvas },
@@ -1132,8 +1009,8 @@ const st = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    paddingHorizontal: 16,
-    paddingVertical: 13,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
     borderBottomWidth: 1,
     borderBottomColor: C.hairline,
   },
@@ -1141,16 +1018,17 @@ const st = StyleSheet.create({
     width: 26,
     height: 26,
     borderRadius: 13,
-    backgroundColor: C.accentSoft2,
+    backgroundColor: C.accentSoft,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  stopOrderText: { fontSize: 11, fontWeight: '800', color: C.accent },
+  stopOrderText: { fontSize: 11, fontWeight: '800', color: C.accentDark },
   stopName: { fontSize: 14, fontWeight: '700', color: C.body },
   stopMetaRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 3 },
   stopMeta: { fontSize: 11, color: C.faint },
   stopMetaDot: { fontSize: 11, color: '#CBD5E1' },
-  stopRight: { alignItems: 'flex-end', gap: 6 },
+  stopRight: { flexDirection: 'row', alignItems: 'center', gap: 9 },
+  stopRightCompact: { flexDirection: 'column', alignItems: 'flex-end', gap: 3 },
   stopFee: { fontSize: 15, fontWeight: '800', color: C.ok },
   notSetBadge: {
     flexDirection: 'row',
@@ -1166,36 +1044,39 @@ const st = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: C.indigoSoft,
+    backgroundColor: C.accentSoft,
     paddingHorizontal: 10,
-    paddingVertical: 6,
+    minHeight: 35,
     borderRadius: 8,
   },
   editBtnWarn: { backgroundColor: C.warnSoft, borderWidth: 1, borderColor: C.warnLine },
-  editBtnText: { fontSize: 11, fontWeight: '800', color: C.indigoDark },
+  editBtnText: { fontSize: 11, fontWeight: '800', color: C.accentDark },
   editBtnTextWarn: { color: C.warn },
 
   /* search + filters */
+  studentFilters: { padding: 7, marginBottom: 7, borderRadius: 10, backgroundColor: C.surface, borderWidth: 1, borderColor: C.line },
   searchWrap: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    marginBottom: 10,
-    paddingHorizontal: 14,
-    height: 46,
-    borderRadius: 14,
-    backgroundColor: C.surface,
+    marginBottom: 6,
+    paddingHorizontal: 9,
+    minHeight: 42,
+    borderRadius: 8,
+    backgroundColor: C.canvas,
+    borderWidth: 1,
+    borderColor: C.line,
   },
-  searchInput: { flex: 1, fontSize: 15, color: C.ink },
-  filterRow: { gap: 8, marginBottom: 12, paddingRight: 16 },
+  searchInput: { flex: 1, minWidth: 0, fontSize: 14, color: C.ink },
+  filterRow: { gap: 5, paddingRight: 6 },
   filterChip: {
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 20,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 8,
     backgroundColor: C.surface,
     borderWidth: 1,
     borderColor: C.line,
-    height: 36,
+    minHeight: 34,
     justifyContent: 'center',
   },
   filterActive: { backgroundColor: C.accentSoft, borderColor: C.accent },
@@ -1208,11 +1089,11 @@ const st = StyleSheet.create({
     borderRadius: 14,
     marginBottom: 10,
     borderWidth: 1,
-    borderColor: 'rgba(0,0,0,0.05)',
+    borderColor: C.line,
     overflow: 'hidden',
   },
   studentAccent: { height: 3 },
-  studentBody: { flexDirection: 'row', padding: 14, gap: 12 },
+  studentBody: { flexDirection: 'row', alignItems: 'center', padding: 9, gap: 8 },
   studentName: { fontSize: 15, fontWeight: '800', color: C.ink },
   studentMeta: { fontSize: 12, color: C.sub, marginTop: 2 },
   routePill: {
@@ -1229,25 +1110,27 @@ const st = StyleSheet.create({
   },
   routePillText: { fontSize: 11, color: C.accentDark, fontWeight: '600', flexShrink: 1 },
   studentRight: { alignItems: 'flex-end', gap: 6 },
-  studentDue: { fontSize: 17, fontWeight: '800', color: C.danger },
+  studentDue: { fontSize: 14, fontWeight: '800', color: C.danger, fontVariant: ['tabular-nums'] },
+  studentPaid: { color: C.ok },
   studentDueLabel: { fontSize: 10, color: C.faint, fontWeight: '700' },
   collectBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: C.ok,
-    paddingHorizontal: 10,
+    backgroundColor: accountsPalette.plum,
+    minHeight: 34,
+    paddingHorizontal: 8,
     paddingVertical: 7,
     borderRadius: 8,
   },
   collectBtnText: { color: '#fff', fontSize: 11, fontWeight: '800' },
 
   /* empty */
-  empty: { alignItems: 'center', padding: 48 },
+  empty: { alignItems: 'center', padding: 20, margin: 14, borderRadius: 12, borderWidth: 1, borderColor: C.line, backgroundColor: C.surface },
   emptyIconBg: {
-    width: 80,
-    height: 80,
-    borderRadius: 24,
+    width: 52,
+    height: 52,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 16,
@@ -1257,6 +1140,7 @@ const st = StyleSheet.create({
 
   /* modal */
   overlay: { flex: 1, backgroundColor: 'rgba(15,23,42,0.45)', justifyContent: 'flex-end' },
+  overlayWide: { justifyContent: 'center', padding: 16 },
   sheetKv: { width: '100%', maxWidth: 520, alignSelf: 'center' },
   sheet: {
     backgroundColor: C.surface,
@@ -1265,6 +1149,8 @@ const st = StyleSheet.create({
     padding: 20,
     paddingBottom: Platform.OS === 'ios' ? 32 : 20,
   },
+  sheetWide: { borderRadius: 16 },
+  closeBtn: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center', borderRadius: 9, backgroundColor: C.accentSoft },
   sheetHandle: { width: 40, height: 4, borderRadius: 2, backgroundColor: C.line, alignSelf: 'center', marginBottom: 16 },
   sheetHeader: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 8 },
   sheetIconBg: { width: 44, height: 44, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
@@ -1278,7 +1164,7 @@ const st = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 11,
     fontSize: 15,
-    backgroundColor: '#F8FAFC',
+    backgroundColor: C.canvas,
     color: C.ink,
   },
   remarksInput: {
@@ -1288,7 +1174,7 @@ const st = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 11,
     fontSize: 15,
-    backgroundColor: '#F8FAFC',
+    backgroundColor: C.canvas,
     color: C.ink,
     minHeight: 80,
     textAlignVertical: 'top',
@@ -1298,17 +1184,16 @@ const st = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 20,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 8,
     backgroundColor: C.surface,
     borderWidth: 1,
     borderColor: C.line,
-    height: 36,
+    minHeight: 34,
   },
   payChipActive: { backgroundColor: C.okSoft, borderColor: C.ok },
   payTextActive: { color: C.ok, fontWeight: '800' },
-  primaryBtn: { marginTop: 20, backgroundColor: C.accent, borderRadius: 12, paddingVertical: 14, alignItems: 'center' },
-  collectPrimary: { backgroundColor: C.ok },
+  primaryBtn: { marginTop: 16, backgroundColor: accountsPalette.plum, borderRadius: 12, paddingVertical: 14, alignItems: 'center' },
   primaryBtnText: { color: '#fff', fontWeight: '800', fontSize: 15 },
 });

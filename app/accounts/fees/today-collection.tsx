@@ -10,19 +10,14 @@ import {
   Platform,
   RefreshControl,
   ActivityIndicator,
-  ScrollView,
   useWindowDimensions,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import AppTextInput from '@/src/components/AppTextInput';
-import { clay, clayCard, clayInset } from '@/src/theme/clayStyles';
-import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
+import { Ionicons } from '@expo/vector-icons';
 import Animated, {
   FadeIn,
   FadeInDown,
-  useAnimatedStyle,
-  useSharedValue,
-  withSpring,
 } from 'react-native-reanimated';
 import AdminHeader from '../../../src/components/AdminHeader';
 import LogoLoader from '../../../src/components/LogoLoader';
@@ -39,6 +34,9 @@ import { useAccountsWebChrome } from '../../../src/contexts/AccountsWebChromeCon
 import { FeeService } from '../../../src/services/feeService';
 import { FeeTransaction } from '../../../src/types/models';
 import { SCHOOL_NAME } from '../../../src/constants/school';
+import { accountsPalette } from '../../../src/styles/clayTokens';
+import { DASHBOARD_SIDEBAR_COLLAPSED, DASHBOARD_SIDEBAR_EXPANDED } from '../../../src/components/DashboardWebSidebar';
+import { accountsCardHover } from '../../../src/components/accounts/AccountsHoverStyles';
 import { alertCompat } from '../../../src/utils/crossPlatformAlert';
 import {
   PAYMENT_MODES,
@@ -70,11 +68,15 @@ const EMPTY_FILTERS: CollectionFilters = {
   search: '',
 };
 
-const ACCENT = '#0D9488';
-const ACCENT_SOFT = '#CCFBF1';
-const ACCENT_DEEP = '#0F766E';
-const MONEY = '#059669';
-const FONT = Platform.OS === 'ios' ? 'SF Pro Display' : 'System';
+const ACCENT = accountsPalette.primary;
+const ACCENT_SOFT = accountsPalette.selected;
+const ACCENT_DEEP = accountsPalette.plum;
+const MONEY = '#087856';
+const webCursor = Platform.OS === 'web' ? { cursor: 'pointer' } as const : undefined;
+const collectionSurface = (isDark: boolean) => isDark ? accountsPalette.nightPanel : '#FFFFFF';
+const collectionBorder = (isDark: boolean) => isDark ? accountsPalette.nightBorder : accountsPalette.border;
+const collectionMuted = (isDark: boolean) => isDark ? accountsPalette.nightMuted : accountsPalette.muted;
+const collectionAccent = (isDark: boolean) => isDark ? '#DFC2F3' : ACCENT_DEEP;
 
 function applyCollectionFilters(rows: FeeTransaction[], filters: CollectionFilters): FeeTransaction[] {
   let list = rows;
@@ -149,316 +151,203 @@ function formatShortDate(isoDate: string): string {
   });
 }
 
-const PressableScale = ({
-  children,
-  onPress,
-  disabled,
-  style,
-  containerStyle,
-  accessibilityLabel,
+function CollectionButton({
+  children, onPress, disabled, primary = false, accessibilityLabel, expanded, isDark,
 }: {
   children: React.ReactNode;
-  onPress?: () => void;
+  onPress: () => void;
   disabled?: boolean;
-  style?: any;
-  containerStyle?: any;
+  primary?: boolean;
   accessibilityLabel?: string;
-}) => {
-  const scale = useSharedValue(1);
-  const animStyle = useAnimatedStyle(() => ({ transform: [{ scale: scale.value }] }));
-
+  expanded?: boolean;
+  isDark: boolean;
+}) {
   return (
     <Pressable
+      {...(!disabled ? accountsCardHover : {})}
       onPress={onPress}
       disabled={disabled}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
-      accessibilityState={{ disabled: Boolean(disabled) }}
-      focusable
-      style={[
-        containerStyle,
-        Platform.OS === 'web' && {
-          cursor: disabled ? 'not-allowed' : 'pointer',
+      accessibilityState={{ disabled, expanded }}
+      style={({ pressed }) => [
+        buttonStyles.base,
+        webCursor,
+        {
+          borderColor: primary ? ACCENT_DEEP : collectionBorder(isDark),
+          backgroundColor: primary ? ACCENT_DEEP : collectionSurface(isDark),
+          opacity: disabled ? 0.55 : pressed ? 0.85 : 1,
         },
       ]}
-      onPressIn={() => {
-        scale.value = withSpring(0.97, { damping: 16, stiffness: 280 });
-      }}
-      onPressOut={() => {
-        scale.value = withSpring(1, { damping: 16, stiffness: 280 });
-      }}
     >
-      <Animated.View style={[style, animStyle, disabled && { opacity: 0.55 }]}>
-        {children}
-      </Animated.View>
+      {children}
     </Pressable>
   );
-};
+}
+
+const buttonStyles = StyleSheet.create({
+  base: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
+    paddingHorizontal: 10, minWidth: 42, minHeight: 42, gap: 6, borderRadius: 10, borderWidth: 1,
+  },
+  label: { fontSize: 12, fontWeight: '700' },
+});
 
 const TransactionCard = React.memo(function TransactionCard({
-  item,
-  index,
-  isDark,
-  onChanged,
+  item, index, isDark, wide, onChanged,
 }: {
   item: FeeTransaction;
   index: number;
   isDark: boolean;
+  wide: boolean;
   onChanged: () => void | Promise<void>;
 }) {
-  const textPri = isDark ? '#F1F5F9' : '#0F172A';
-  const textSec = isDark ? 'rgba(255,255,255,0.45)' : '#64748B';
-  const enterDelay = Math.min(index, 8) * 45;
+  const text = isDark ? '#FFFFFF' : '#191120';
+  const muted = collectionMuted(isDark);
+  const accent = collectionAccent(isDark);
+  const amount = (
+    <View style={cardStyles.amountBlock}>
+      <Text style={[cardStyles.amount, { color: isDark ? '#A7F3D0' : MONEY }]}>
+        {formatAmount(Number(item.amount || 0))}
+      </Text>
+      <Text style={[cardStyles.time, { color: muted }]}>{formatTime(item.paid_at)}</Text>
+    </View>
+  );
 
   return (
-    <Animated.View entering={FadeInDown.delay(enterDelay).duration(320)}>
-      <View
-        style={[
-          cardStyles.card,
-          clayCard(isDark, 'sm'),
-          { backgroundColor: isDark ? '#1A2332' : '#F8FAFC', borderWidth: 0 },
-        ]}
-      >
-        <View style={[cardStyles.accent, { backgroundColor: MONEY }]} />
-        <View style={cardStyles.inner}>
-          <View style={cardStyles.topRow}>
-            <View style={[cardStyles.avatar, { backgroundColor: isDark ? 'rgba(13,148,136,0.18)' : ACCENT_SOFT }]}>
-              <Text style={[cardStyles.avatarText, { color: ACCENT_DEEP }]}>
-                {(item.student_name ?? '?').charAt(0).toUpperCase()}
-              </Text>
+    <Animated.View entering={Platform.OS === 'android' ? undefined : FadeInDown.delay(Math.min(index, 5) * 30).duration(250)}>
+      <View style={[cardStyles.card, { backgroundColor: collectionSurface(isDark), borderColor: collectionBorder(isDark) }]}>
+        <View style={[cardStyles.main, wide && cardStyles.mainWide]}>
+          <View style={[cardStyles.identity, wide && cardStyles.identityWide]}>
+            <View style={[cardStyles.avatar, { backgroundColor: isDark ? accountsPalette.nightSelected : ACCENT_SOFT }]}>
+              <Text style={[cardStyles.avatarText, { color: accent }]}>{(item.student_name ?? '?').charAt(0).toUpperCase()}</Text>
             </View>
-            <View style={cardStyles.titleBlock}>
-              <Text style={[cardStyles.student, { color: textPri, fontFamily: FONT }]} numberOfLines={1}>
-                {item.student_name ?? '—'}
-              </Text>
-              {item.father_name ? (
-                <Text style={[cardStyles.father, { color: textSec, fontFamily: FONT }]} numberOfLines={1}>
-                  {item.father_name}
-                </Text>
-              ) : null}
+            <View style={cardStyles.name}>
+              <Text style={[cardStyles.student, { color: text }]} numberOfLines={1}>{item.student_name ?? '—'}</Text>
+              {item.father_name ? <Text style={[cardStyles.father, { color: muted }]} numberOfLines={1}>{item.father_name}</Text> : null}
             </View>
-            <View style={cardStyles.amountBlock}>
-              <Text style={[cardStyles.amount, { color: MONEY, fontFamily: FONT }]}>
-                {formatAmount(Number(item.amount || 0))}
-              </Text>
-              <Text style={[cardStyles.timeHint, { color: textSec, fontFamily: FONT }]}>
-                {formatTime(item.paid_at)}
-              </Text>
+            {!wide && amount}
+          </View>
+          <View style={[cardStyles.payment, wide && cardStyles.paymentWide]}>
+            <View style={cardStyles.metaRow}>
+              <MetaChip label={item.fee_type ?? 'Fee'} isDark={isDark} />
+              <MetaChip label={formatPaymentMethod(item.payment_method)} isDark={isDark} emphasis />
+              <MetaChip label={formatClassSection(item.class_name, item.section_name)} isDark={isDark} />
+            </View>
+            <View style={cardStyles.detailRow}>
+              <DetailCell label="Adm no." value={item.admission_no ?? '—'} color={muted} />
+              {item.receipt_no != null && <DetailCell label="Receipt" value={String(item.receipt_no)} color={muted} />}
+              <DetailCell label="Ref" value={item.transaction_ref ?? '—'} color={muted} />
             </View>
           </View>
-
-          <View style={cardStyles.metaRow}>
-            <MetaChip label={item.fee_type ?? 'Fee'} isDark={isDark} />
-            <MetaChip label={formatPaymentMethod(item.payment_method)} isDark={isDark} accent={ACCENT} />
-            <MetaChip
-              label={formatClassSection(item.class_name, item.section_name)}
-              isDark={isDark}
-            />
-          </View>
-
-          <View style={[cardStyles.detailRow, { borderTopColor: isDark ? 'rgba(255,255,255,0.06)' : 'rgba(15,23,42,0.06)' }]}>
-            <DetailCell label="Adm no" value={item.admission_no ?? '—'} color={textSec} />
-            <DetailCell label="Ref" value={item.transaction_ref ?? '—'} color={textSec} flex />
-          </View>
-          <PaymentDeletionActions transaction={item} isDark={isDark} onChanged={onChanged} />
+          {wide && amount}
         </View>
+        <PaymentDeletionActions transaction={item} isDark={isDark} onChanged={onChanged} />
       </View>
     </Animated.View>
   );
 });
 
-function MetaChip({ label, isDark, accent }: { label: string; isDark: boolean; accent?: string }) {
+function MetaChip({ label, isDark, emphasis = false }: { label: string; isDark: boolean; emphasis?: boolean }) {
+  const backgroundColor = emphasis
+    ? (isDark ? accountsPalette.nightSelected : ACCENT_SOFT)
+    : (isDark ? accountsPalette.nightCanvas : accountsPalette.canvas);
   return (
-    <View
-      style={[
-        cardStyles.chip,
-        {
-          backgroundColor: accent
-            ? `${accent}14`
-            : isDark
-              ? 'rgba(255,255,255,0.06)'
-              : '#EEF2F7',
-        },
-      ]}
-    >
-      <Text
-        style={[
-          cardStyles.chipText,
-          { color: accent ?? (isDark ? 'rgba(255,255,255,0.65)' : '#475569'), fontFamily: FONT },
-        ]}
-        numberOfLines={1}
-      >
+    <View style={[cardStyles.chip, { backgroundColor }]}>
+      <Text style={[cardStyles.chipText, { color: emphasis ? collectionAccent(isDark) : collectionMuted(isDark) }]} numberOfLines={1}>
         {label}
       </Text>
     </View>
   );
 }
 
-function DetailCell({
-  label,
-  value,
-  color,
-  flex,
-}: {
-  label: string;
-  value: string;
-  color: string;
-  flex?: boolean;
-}) {
+function DetailCell({ label, value, color }: { label: string; value: string; color: string }) {
   return (
-    <View style={[cardStyles.detailCell, flex ? { flex: 1 } : undefined]}>
-      <Text style={[cardStyles.detailLabel, { color, fontFamily: FONT }]}>{label}</Text>
-      <Text style={[cardStyles.detailValue, { color, fontFamily: FONT }]} numberOfLines={1}>
-        {value}
-      </Text>
+    <View style={cardStyles.detailCell}>
+      <Text style={[cardStyles.detailLabel, { color }]}>{label}</Text>
+      <Text style={[cardStyles.detailValue, { color }]}>{value}</Text>
     </View>
   );
 }
 
 function SummaryStrip({
-  totals,
-  isDark,
+  totals, isDark, wide, name, date, filtered,
 }: {
   totals: ReturnType<typeof computeCollectionTotals>;
   isDark: boolean;
+  wide: boolean;
+  name: string;
+  date: string;
+  filtered: boolean;
 }) {
-  const modeChips = PAYMENT_MODES.map((mode) => {
+  const modeChips = PAYMENT_MODES.flatMap((mode) => {
     const bucket = totals.byMode[mode];
-    if (!bucket || bucket.count === 0) return null;
-    return (
-      <View
-        key={mode}
-        style={[
-          sumStyles.modeChip,
-          {
-            backgroundColor: isDark ? 'rgba(255,255,255,0.05)' : '#FFFFFF',
-            borderColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.05)',
-          },
-        ]}
-      >
-        <Text style={[sumStyles.modeLabel, { color: isDark ? 'rgba(255,255,255,0.45)' : '#64748B', fontFamily: FONT }]}>
-          {formatPaymentMethod(mode)}
-        </Text>
-        <Text style={[sumStyles.modeValue, { color: isDark ? '#F8FAFC' : '#0F172A', fontFamily: FONT }]}>
-          {formatAmount(bucket.total)}
-        </Text>
-        <Text style={[sumStyles.modeCount, { color: isDark ? 'rgba(255,255,255,0.35)' : '#94A3B8', fontFamily: FONT }]}>
-          {bucket.count} txn
-        </Text>
+    return bucket?.count ? (
+      <View key={mode} style={[sumStyles.modeChip, { borderColor: collectionBorder(isDark), backgroundColor: collectionSurface(isDark) }]}>
+        <Text style={[sumStyles.modeLabel, { color: collectionMuted(isDark) }]}>{formatPaymentMethod(mode)}</Text>
+        <Text style={[sumStyles.modeValue, { color: collectionAccent(isDark) }]}>{formatAmount(bucket.total)}</Text>
+        <Text style={[sumStyles.modeLabel, { color: collectionMuted(isDark) }]}>· {bucket.count}</Text>
       </View>
-    );
-  }).filter(Boolean);
+    ) : [];
+  });
 
   return (
-    <Animated.View entering={FadeInDown.delay(60).duration(360)} style={sumStyles.wrap}>
-      <View style={sumStyles.statRow}>
-        <View
-          style={[
-            sumStyles.statCard,
-            clayCard(isDark, 'md'),
-            { backgroundColor: isDark ? '#1A2332' : '#F4F7FB', borderWidth: 0 },
-          ]}
-        >
-          <View style={[sumStyles.statIcon, { backgroundColor: isDark ? 'rgba(13,148,136,0.2)' : ACCENT_SOFT }]}>
-            <Ionicons name="receipt-outline" size={18} color={ACCENT} />
+    <View style={sumStyles.wrap}>
+      <LinearGradient
+        colors={[accountsPalette.ink, ACCENT_DEEP, ACCENT]}
+        start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}
+        style={[sumStyles.banner, wide && sumStyles.bannerWide]}
+      >
+        <View style={sumStyles.identity}>
+          <Text style={sumStyles.scope}>Collected by {name}</Text>
+          <View style={sumStyles.date}>
+            <Ionicons name="calendar-outline" size={13} color={accountsPalette.gold} />
+            <Text style={sumStyles.dateLabel}>{formatShortDate(date)}</Text>
           </View>
-          <Text style={[sumStyles.statLabel, { color: isDark ? 'rgba(255,255,255,0.45)' : '#64748B', fontFamily: FONT }]}>
-            Transactions
-          </Text>
-          <Text style={[sumStyles.statValue, { color: isDark ? '#F8FAFC' : '#0F172A', fontFamily: FONT }]}>
-            {totals.count}
-          </Text>
         </View>
-
-        <View
-          style={[
-            sumStyles.statCard,
-            clayCard(isDark, 'md'),
-            { backgroundColor: isDark ? '#1A2332' : '#F4F7FB', borderWidth: 0, overflow: 'hidden' },
-          ]}
-        >
-          <LinearGradient
-            colors={isDark ? ['rgba(16,185,129,0.18)', 'rgba(16,185,129,0)'] : ['rgba(204,251,241,0.9)', 'rgba(244,247,251,0)']}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 1 }}
-            style={StyleSheet.absoluteFill}
-            pointerEvents="none"
-          />
-          <View style={[sumStyles.statIcon, { backgroundColor: isDark ? 'rgba(16,185,129,0.2)' : '#D1FAE5' }]}>
-            <Ionicons name="wallet-outline" size={18} color={MONEY} />
+        <View style={sumStyles.stats}>
+          <View style={sumStyles.statCell}>
+            <Text style={sumStyles.statLabel}>Transactions</Text>
+            <Text style={sumStyles.statValue}>{totals.count}</Text>
           </View>
-          <Text style={[sumStyles.statLabel, { color: isDark ? 'rgba(255,255,255,0.45)' : '#64748B', fontFamily: FONT }]}>
-            Grand total
-          </Text>
-          <Text style={[sumStyles.statValueMoney, { color: MONEY, fontFamily: FONT }]} numberOfLines={1}>
-            {formatAmount(totals.grandTotal)}
-          </Text>
+          <View style={sumStyles.statCell}>
+            <Text style={sumStyles.statLabel}>{filtered ? 'Filtered total' : 'Grand total'}</Text>
+            <Text style={[sumStyles.statValue, sumStyles.money]}>{formatAmount(totals.grandTotal)}</Text>
+          </View>
         </View>
-      </View>
-
-      {modeChips.length > 0 ? (
-        <View style={sumStyles.modeRow}>{modeChips}</View>
-      ) : null}
-    </Animated.View>
+      </LinearGradient>
+      {modeChips.length > 0 && <View style={sumStyles.modeRow}>{modeChips}</View>}
+    </View>
   );
 }
 
 function FilterChip({
-  label,
-  active,
-  onPress,
-  isDark,
-  count,
+  label, active, onPress, isDark, count,
 }: {
   label: string;
   active: boolean;
   onPress: () => void;
   isDark: boolean;
-  count?: number;
+  count: number;
 }) {
-  const idleText = isDark ? 'rgba(255,255,255,0.5)' : '#64748B';
-
   return (
-    <PressableScale onPress={onPress}>
-      <View
-        style={[
-          filterStyles.chip,
-          active
-            ? {
-                backgroundColor: ACCENT,
-                ...clay(isDark, 'sm'),
-                borderWidth: 0,
-              }
-            : {
-                backgroundColor: isDark ? '#151C28' : '#EEF2F7',
-                ...(clayInset(isDark) as any),
-                borderWidth: 0,
-              },
-        ]}
-      >
-        <Text style={[filterStyles.chipText, { color: active ? '#fff' : idleText, fontFamily: FONT }]}>
-          {label}
-        </Text>
-        {count !== undefined && count > 0 ? (
-          <View
-            style={[
-              filterStyles.chipBadge,
-              {
-                backgroundColor: active
-                  ? 'rgba(255,255,255,0.22)'
-                  : isDark
-                    ? 'rgba(255,255,255,0.1)'
-                    : 'rgba(15,23,42,0.08)',
-              },
-            ]}
-          >
-            <Text style={[filterStyles.chipBadgeText, { color: active ? '#fff' : idleText, fontFamily: FONT }]}>
-              {count}
-            </Text>
-          </View>
-        ) : null}
-      </View>
-    </PressableScale>
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ selected: active }}
+      onPress={onPress}
+      style={[
+        filterStyles.chip,
+        webCursor,
+        {
+          backgroundColor: active ? ACCENT_DEEP : collectionSurface(isDark),
+          borderColor: active ? ACCENT_DEEP : collectionBorder(isDark),
+        },
+      ]}
+    >
+      <Text style={[filterStyles.chipText, { color: active ? '#FFFFFF' : collectionMuted(isDark) }]}>
+        {label}{count > 0 ? `  ${count}` : ''}
+      </Text>
+    </Pressable>
   );
 }
 
@@ -481,7 +370,8 @@ function CollectionFiltersPanel({
   feeTypes: string[];
   allRows: FeeTransaction[];
 }) {
-  const chipText = isDark ? 'rgba(255,255,255,0.55)' : '#64748B';
+  const chipText = collectionMuted(isDark);
+  const refinementCount = Number(filters.paymentMode !== 'all') + Number(filters.feeType !== 'all');
   const active = hasActiveCollectionFilters(filters);
   const [searchFocused, setSearchFocused] = useState(false);
 
@@ -502,120 +392,58 @@ function CollectionFiltersPanel({
   }, [allRows, feeTypes]);
 
   return (
-    <Animated.View entering={FadeInDown.delay(100).duration(360)} style={filterStyles.wrap}>
-      {/* Always-visible search */}
-      <View style={[filterStyles.searchOuter, clayCard(isDark, 'sm'), { backgroundColor: isDark ? '#1A2332' : '#F4F7FB', borderWidth: 0 }]}>
-        <View style={[filterStyles.searchInner, clayInset(isDark, searchFocused) as any]}>
-          <Ionicons
-            name="search"
-            size={16}
-            color={searchFocused ? ACCENT : isDark ? '#64748B' : '#94A3B8'}
-          />
+    <View style={filterStyles.wrap}>
+      <View style={filterStyles.toolbar}>
+        <View style={[filterStyles.searchInner, {
+          backgroundColor: collectionSurface(isDark),
+          borderColor: searchFocused ? collectionAccent(isDark) : collectionBorder(isDark),
+        }]}>
+          <Ionicons name="search-outline" size={17} color={chipText} />
           <AppTextInput
-            style={[
-              filterStyles.searchInput,
-              {
-                color: isDark ? '#F8FAFC' : '#0F172A',
-                fontFamily: FONT,
-                backgroundColor: 'transparent',
-                borderWidth: 0,
-                ...(Platform.OS === 'web' ? { outlineStyle: 'none' } : {}),
-              } as any,
-            ]}
-            placeholder="Search name, admission no, ref…"
-            placeholderTextColor={isDark ? 'rgba(255,255,255,0.28)' : '#94A3B8'}
+            style={[filterStyles.searchInput, {
+              color: isDark ? '#FFFFFF' : '#17111D',
+              backgroundColor: 'transparent',
+              borderWidth: 0,
+              ...(Platform.OS === 'web' ? { outlineStyle: 'none' } : {}),
+            } as any]}
+            placeholder="Name, admission no. or receipt"
+            placeholderTextColor={chipText}
             accessibilityLabel="Search collection transactions"
             value={filters.search}
             onChangeText={(search) => onChange({ search })}
             onFocus={() => setSearchFocused(true)}
             onBlur={() => setSearchFocused(false)}
           />
-          {filters.search.trim().length > 0 ? (
-            <Pressable
-              onPress={() => onChange({ search: '' })}
-              hitSlop={8}
-              accessibilityRole="button"
-              accessibilityLabel="Clear search"
-              style={Platform.OS === 'web' ? ({ cursor: 'pointer' } as any) : undefined}
-            >
-              <Ionicons name="close-circle" size={18} color={isDark ? '#64748B' : '#94A3B8'} />
+          {filters.search.trim().length > 0 && (
+            <Pressable onPress={() => onChange({ search: '' })} hitSlop={8} accessibilityRole="button" accessibilityLabel="Clear search" style={webCursor}>
+              <Ionicons name="close-circle" size={18} color={chipText} />
             </Pressable>
-          ) : null}
+          )}
         </View>
+        <CollectionButton onPress={onToggle} isDark={isDark} expanded={expanded}>
+          <Ionicons name="options-outline" size={16} color={collectionAccent(isDark)} />
+          <Text style={[buttonStyles.label, { color: collectionAccent(isDark) }]}>Filters{refinementCount > 0 ? ` (${refinementCount})` : ''}</Text>
+          <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={13} color={collectionAccent(isDark)} />
+        </CollectionButton>
       </View>
-
-      <PressableScale onPress={onToggle}>
-        <View
-          style={[
-            filterStyles.toggleRow,
-            clayCard(isDark, 'sm'),
-            {
-              backgroundColor: isDark ? '#1A2332' : '#F4F7FB',
-              borderWidth: 0,
-            },
-          ]}
-        >
-          <View style={filterStyles.toggleLeft}>
-            <View
-              style={[
-                filterStyles.filterIconWrap,
-                { backgroundColor: active ? (isDark ? 'rgba(13,148,136,0.2)' : ACCENT_SOFT) : isDark ? 'rgba(255,255,255,0.06)' : '#E8EEF6' },
-              ]}
-            >
-              <Ionicons name="options-outline" size={15} color={active ? ACCENT : chipText} />
-            </View>
-            <Text style={[filterStyles.toggleText, { color: active ? ACCENT : chipText, fontFamily: FONT }]}>
-              {active ? 'Filters active' : 'More filters'}
-            </Text>
-            {active ? (
-              <View style={[filterStyles.activeDot, { backgroundColor: ACCENT }]} />
-            ) : null}
-          </View>
-          <View style={filterStyles.toggleRight}>
-            {active ? (
-              <Pressable
-                onPress={(e) => {
-                  e.stopPropagation?.();
-                  onClear();
-                }}
-                hitSlop={8}
-                accessibilityRole="button"
-                accessibilityLabel="Clear all filters"
-                style={[
-                  filterStyles.clearButton,
-                  {
-                    backgroundColor: isDark ? 'rgba(13,148,136,0.18)' : ACCENT_SOFT,
-                  },
-                  Platform.OS === 'web' && ({ cursor: 'pointer' } as any),
-                ]}
-              >
-                <Ionicons name="close" size={13} color={isDark ? '#5EEAD4' : ACCENT_DEEP} />
-                <Text
-                  style={[
-                    filterStyles.clearText,
-                    { color: isDark ? '#5EEAD4' : ACCENT_DEEP, fontFamily: FONT },
-                  ]}
-                >
-                  Clear
-                </Text>
-              </Pressable>
-            ) : null}
-            <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={16} color={chipText} />
-          </View>
+      {active && (
+        <View style={filterStyles.activeRow}>
+          <Text style={[filterStyles.activeSummary, { color: chipText }]}>{buildFilterNote(filters)}</Text>
+          <Pressable onPress={onClear} hitSlop={8} accessibilityRole="button" accessibilityLabel="Clear all filters" style={webCursor}>
+            <Text style={[filterStyles.clearText, { color: collectionAccent(isDark) }]}>Clear all</Text>
+          </Pressable>
         </View>
-      </PressableScale>
-
+      )}
       {expanded ? (
         <Animated.View
           entering={FadeIn.duration(220)}
           style={[
             filterStyles.panel,
-            clayCard(isDark, 'sm'),
-            { backgroundColor: isDark ? '#1A2332' : '#F8FAFC', borderWidth: 0 },
+            { backgroundColor: collectionSurface(isDark), borderColor: collectionBorder(isDark) },
           ]}
         >
-          <Text style={[filterStyles.label, { color: chipText, fontFamily: FONT }]}>Payment mode</Text>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={filterStyles.chipRow}>
+          <Text style={[filterStyles.label, { color: chipText }]}>Payment mode</Text>
+          <View style={filterStyles.chipRow}>
             <FilterChip
               label="All modes"
               active={filters.paymentMode === 'all'}
@@ -637,10 +465,10 @@ function CollectionFiltersPanel({
                 />
               );
             })}
-          </ScrollView>
+          </View>
 
-          <Text style={[filterStyles.label, { color: chipText, fontFamily: FONT, marginTop: 4 }]}>Fee type</Text>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={filterStyles.chipRow}>
+          <Text style={[filterStyles.label, { color: chipText, marginTop: 4 }]}>Fee type</Text>
+          <View style={filterStyles.chipRow}>
             <FilterChip
               label="All fees"
               active={filters.feeType === 'all'}
@@ -658,20 +486,24 @@ function CollectionFiltersPanel({
                 count={feeTypeCounts[ft] ?? 0}
               />
             ))}
-          </ScrollView>
+          </View>
         </Animated.View>
       ) : null}
-    </Animated.View>
+    </View>
   );
 }
 
 export default function TodayCollectionScreen() {
   const { user } = useAuth();
-  const { theme, isDark } = useTheme();
-  const { shellActive } = useAccountsWebChrome();
+  const { isDark } = useTheme();
+  const { shellActive, sidebarCollapsed } = useAccountsWebChrome();
   const { width: viewportWidth } = useWindowDimensions();
-  const isCompact = viewportWidth < 720;
-  const styles = useMemo(() => getStyles(theme, isDark), [theme, isDark]);
+  const sidebarWidth = sidebarCollapsed ? DASHBOARD_SIDEBAR_COLLAPSED : DASHBOARD_SIDEBAR_EXPANDED;
+  const contentWidth = shellActive ? viewportWidth - sidebarWidth : viewportWidth;
+  const wide = contentWidth >= 940;
+  const wideRows = contentWidth >= 700;
+  const shortActionLabels = contentWidth < 480;
+  const styles = useMemo(() => getStyles(isDark), [isDark]);
 
   const [allRows, setAllRows] = useState<FeeTransaction[]>([]);
   const [loading, setLoading] = useState(true);
@@ -679,6 +511,7 @@ export default function TodayCollectionScreen() {
   const [exporting, setExporting] = useState(false);
   const [printing, setPrinting] = useState(false);
   const [filtersExpanded, setFiltersExpanded] = useState(false);
+  const [reportSettingsOpen, setReportSettingsOpen] = useState(false);
   const [filters, setFilters] = useState<CollectionFilters>(EMPTY_FILTERS);
   const [schoolFeeTypes, setSchoolFeeTypes] = useState<string[]>([]);
 
@@ -841,7 +674,7 @@ export default function TodayCollectionScreen() {
           'Cash count does not match',
           `Counted denominations are ${formatAmount(counted)} but cash collections are ${formatAmount(cashTotal)} (${difference > 0 ? 'excess' : 'short'} ${formatAmount(Math.abs(difference))}). Print anyway?`,
           [
-            { text: 'Edit counts', style: 'cancel' },
+            { text: 'Edit counts', style: 'cancel', onPress: () => setReportSettingsOpen(true) },
             { text: 'Print anyway', onPress: () => { void runPrint(); } },
           ],
         );
@@ -866,234 +699,124 @@ export default function TodayCollectionScreen() {
 
   const renderItem = useCallback(
     ({ item, index }: { item: FeeTransaction; index: number }) => (
-      <TransactionCard item={item} index={index} isDark={isDark} onChanged={handleRefresh} />
+      <TransactionCard item={item} index={index} isDark={isDark} wide={wideRows} onChanged={handleRefresh} />
     ),
-    [handleRefresh, isDark],
+    [handleRefresh, isDark, wideRows],
   );
 
+  const actionColor = collectionAccent(isDark);
+  const settingsError = reportColumnsSaveError || denominationsSaveError;
   const ListHeader = (
-    <View>
-      <Animated.View entering={FadeInDown.duration(360)} style={styles.hero}>
-        <View style={styles.heroTop}>
-          <View style={styles.heroCopy}>
-            <Text style={[styles.heroEyebrow, { color: isDark ? 'rgba(255,255,255,0.4)' : '#94A3B8', fontFamily: FONT }]}>
-              Daily audit · yours only
-            </Text>
-            <Text style={[styles.heroTitle, { color: isDark ? '#F8FAFC' : '#0F172A', fontFamily: FONT }]}>
-              Today&apos;s Collection
-            </Text>
-          </View>
-          <View
-            style={[
-              styles.datePill,
-              clayCard(isDark, 'sm'),
-              { backgroundColor: isDark ? '#1A2332' : '#F4F7FB', borderWidth: 0 },
-            ]}
-          >
-            <View style={[styles.liveDot, { backgroundColor: MONEY }]} />
-            <Text style={[styles.datePillText, { color: isDark ? '#CBD5E1' : '#475569', fontFamily: FONT }]}>
-              {formatShortDate(reportDate)}
-            </Text>
-          </View>
-        </View>
-
-        <View style={styles.heroMetaRow}>
-          <View style={[styles.collectorChip, { backgroundColor: isDark ? 'rgba(13,148,136,0.15)' : ACCENT_SOFT }]}>
-            <Ionicons name="person" size={12} color={ACCENT_DEEP} />
-            <Text style={[styles.collectorText, { color: ACCENT_DEEP, fontFamily: FONT }]} numberOfLines={1}>
-              {accountantName}
-            </Text>
-          </View>
-          <Text style={[styles.scopeNote, { color: isDark ? 'rgba(255,255,255,0.35)' : '#94A3B8', fontFamily: FONT }]}>
-            Fees you collected today
-          </Text>
-        </View>
-      </Animated.View>
-
-      <SummaryStrip totals={totals} isDark={isDark} />
-
-      <CollectionFiltersPanel
-        expanded={filtersExpanded}
-        onToggle={() => setFiltersExpanded((prev) => !prev)}
+    <View style={styles.listHeader}>
+      <SummaryStrip
+        totals={totals}
         isDark={isDark}
-        filters={filters}
-        onChange={(patch) => setFilters((prev) => ({ ...prev, ...patch }))}
-        onClear={clearFilters}
-        feeTypes={feeTypes}
-        allRows={allRows}
+        wide={wideRows}
+        name={accountantName}
+        date={reportDate}
+        filtered={filtersActive}
       />
 
-      <CollectionReportColumnSelector
-        columns={reportColumns}
-        hydrated={reportColumnsHydrated}
-        isDark={isDark}
-        onToggle={toggleReportColumn}
-        saveError={reportColumnsSaveError || denominationsSaveError}
-        accentColor={ACCENT}
-        includeDenominations={includeDenominations}
-        denominationsHydrated={denominationsHydrated}
-        onToggleDenominations={toggleDenominations}
-      />
-
-      {includeDenominations ? (
-        <CashDenominationCalculator
-          cashTotal={cashTotal}
-          pieces={denominationPieces}
-          onChange={setDenominationPieces}
-          isDark={isDark}
-          accentColor={ACCENT}
-        />
-      ) : null}
-
-      <Animated.View
-        entering={FadeInDown.delay(140).duration(360)}
-        style={[
-          styles.reportToolbar,
-          isCompact && styles.reportToolbarCompact,
-          {
-            backgroundColor: isDark ? '#18212F' : '#FFFFFF',
-            borderColor: isDark ? 'rgba(255,255,255,0.09)' : '#D9E2EC',
-          },
-        ]}
-      >
-        <View style={styles.reportToolbarCopy}>
-          <Text style={[styles.reportToolbarTitle, { color: isDark ? '#F8FAFC' : '#0F172A', fontFamily: FONT }]}>
-            Report actions
-          </Text>
-          <Text style={[styles.reportToolbarHint, { color: isDark ? '#94A3B8' : '#64748B', fontFamily: FONT }]}>
-            {filtersActive ? `Uses ${totals.count} filtered transaction${totals.count === 1 ? '' : 's'}` : 'Uses all transactions shown above'}
-          </Text>
+      <View style={[styles.workspaceToolbar, wide && styles.workspaceToolbarWide]}>
+        <View style={styles.filtersSlot}>
+          <CollectionFiltersPanel
+            expanded={filtersExpanded}
+            onToggle={() => setFiltersExpanded((prev) => !prev)}
+            isDark={isDark}
+            filters={filters}
+            onChange={(patch) => setFilters((prev) => ({ ...prev, ...patch }))}
+            onClear={clearFilters}
+            feeTypes={feeTypes}
+            allRows={allRows}
+          />
         </View>
-
-        <View style={[styles.actionRow, isCompact && styles.actionRowCompact]}>
-          <PressableScale
-            onPress={handleRefresh}
-            disabled={refreshing || loading}
-            accessibilityLabel="Refresh today's collection"
-            containerStyle={[styles.actionBtnSlot, isCompact && styles.actionBtnSlotCompact]}
-            style={[
-              styles.actionBtn,
-              styles.refreshBtn,
-              {
-                backgroundColor: isDark ? '#111827' : '#F8FAFC',
-                borderColor: isDark ? '#334155' : '#CBD5E1',
-              },
-            ]}
-          >
+        <View style={styles.actionRow}>
+          <CollectionButton isDark={isDark} onPress={handleRefresh} disabled={refreshing || loading} accessibilityLabel="Refresh today's collection">
             {refreshing ? (
-              <ActivityIndicator size="small" color={isDark ? '#CBD5E1' : '#475569'} />
+              <ActivityIndicator size="small" color={actionColor} />
             ) : (
-              <Ionicons name="refresh" size={18} color={isDark ? '#CBD5E1' : '#475569'} />
+              <Ionicons name="refresh-outline" size={17} color={actionColor} />
             )}
-            <Text style={[styles.refreshBtnText, { color: isDark ? '#E2E8F0' : '#334155', fontFamily: FONT }]}>
-              {refreshing ? 'Refreshing…' : 'Refresh'}
-            </Text>
-          </PressableScale>
-
-          <PressableScale
-            onPress={handleExport}
-            disabled={exporting || loading || !reportColumnsHydrated}
-            accessibilityLabel="Export current collection as CSV"
-            containerStyle={[styles.actionBtnSlot, isCompact && styles.actionBtnSlotCompact]}
-            style={[
-              styles.actionBtn,
-              styles.exportBtn,
-              {
-                backgroundColor: isDark ? 'rgba(13,148,136,0.12)' : '#F0FDFA',
-                borderColor: isDark ? '#2DD4BF' : ACCENT_DEEP,
-              },
-            ]}
-          >
-            {exporting ? (
-              <ActivityIndicator size="small" color={isDark ? '#5EEAD4' : ACCENT_DEEP} />
-            ) : (
-              <Ionicons name="download-outline" size={18} color={isDark ? '#5EEAD4' : ACCENT_DEEP} />
-            )}
-            <Text style={[styles.actionBtnTextSecondary, { color: isDark ? '#5EEAD4' : ACCENT_DEEP, fontFamily: FONT }]}>
-              {exporting ? 'Exporting…' : 'Export CSV'}
-            </Text>
-          </PressableScale>
-
-          <PressableScale
+          </CollectionButton>
+          <CollectionButton isDark={isDark} onPress={() => setReportSettingsOpen((open) => !open)} expanded={reportSettingsOpen} accessibilityLabel={shortActionLabels ? 'Report setup' : 'Report settings'}>
+            <Ionicons name="settings-outline" size={15} color={actionColor} />
+            <Text style={[buttonStyles.label, { color: actionColor }]}>{shortActionLabels ? 'Report setup' : 'Report settings'}</Text>
+          </CollectionButton>
+          <CollectionButton isDark={isDark} onPress={handleExport} disabled={exporting || loading || !reportColumnsHydrated} accessibilityLabel="Export current collection as CSV">
+            {exporting ? <ActivityIndicator size="small" color={actionColor} /> : <Ionicons name="download-outline" size={15} color={actionColor} />}
+            <Text style={[buttonStyles.label, { color: actionColor }]}>{exporting ? 'Exporting…' : shortActionLabels ? 'CSV' : 'Export CSV'}</Text>
+          </CollectionButton>
+          <CollectionButton
+            isDark={isDark}
+            primary
             onPress={handlePrint}
             disabled={printing || loading || !reportColumnsHydrated || !denominationsHydrated}
             accessibilityLabel="Print current collection report"
-            containerStyle={[styles.actionBtnSlot, styles.primaryActionSlot, isCompact && styles.actionBtnSlotCompact]}
-            style={[
-              styles.actionBtn,
-              styles.printBtn,
-              {
-                backgroundColor: ACCENT_DEEP,
-                borderColor: isDark ? '#5EEAD4' : ACCENT_DEEP,
-                ...clay(isDark, 'sm'),
-                overflow: 'hidden',
-              },
-            ]}
           >
-            <LinearGradient
-              colors={['rgba(255,255,255,0.22)', 'rgba(255,255,255,0)']}
-              start={{ x: 0, y: 0 }}
-              end={{ x: 0.7, y: 1 }}
-              style={StyleSheet.absoluteFill}
-              pointerEvents="none"
-            />
-            {printing ? (
-              <ActivityIndicator size="small" color="#fff" style={{ zIndex: 2 }} />
-            ) : (
-              <Ionicons name="print-outline" size={18} color="#fff" style={{ zIndex: 2 }} />
-            )}
-            <Text style={[styles.actionBtnText, { fontFamily: FONT, zIndex: 2 }]}>
-              {printing ? 'Preparing…' : 'Print report'}
-            </Text>
-          </PressableScale>
+            {printing ? <ActivityIndicator size="small" color="#FFFFFF" /> : <Ionicons name="print-outline" size={15} color={accountsPalette.gold} />}
+            <Text style={[buttonStyles.label, { color: '#FFFFFF' }]}>{printing ? 'Preparing…' : shortActionLabels ? 'Print' : 'Print report'}</Text>
+          </CollectionButton>
         </View>
-      </Animated.View>
+      </View>
+
+      {reportSettingsOpen ? (
+        <View>
+          <CollectionReportColumnSelector
+            columns={reportColumns}
+            hydrated={reportColumnsHydrated}
+            isDark={isDark}
+            onToggle={toggleReportColumn}
+            saveError={settingsError}
+            accentColor={ACCENT}
+            description="Numbers show export order. Turn a column off and back on to move it to the end. Changes save automatically."
+            includeDenominations={includeDenominations}
+            denominationsHydrated={denominationsHydrated}
+            onToggleDenominations={toggleDenominations}
+          />
+          {includeDenominations && (
+            <CashDenominationCalculator
+              cashTotal={cashTotal}
+              pieces={denominationPieces}
+              onChange={setDenominationPieces}
+              isDark={isDark}
+              accentColor={ACCENT}
+            />
+          )}
+        </View>
+      ) : settingsError ? <Text accessibilityRole="alert" style={styles.settingsError}>{settingsError}</Text> : null}
 
       <View style={styles.sectionHead}>
-        <Text style={[styles.sectionTitle, { color: isDark ? '#F8FAFC' : '#0F172A', fontFamily: FONT }]}>
-          Transactions
+        <Text accessibilityRole="header" style={styles.sectionTitle}>Transactions</Text>
+        <Text accessibilityLiveRegion="polite" style={styles.sectionMeta}>
+          {filtersActive
+            ? `${totals.count} of ${allRows.length} · Reports use these results`
+            : `${totals.count} ${totals.count === 1 ? 'payment' : 'payments'}`}
         </Text>
-        <View style={[styles.countPill, { backgroundColor: isDark ? 'rgba(13,148,136,0.18)' : ACCENT_SOFT }]}>
-          <Text style={[styles.countPillText, { color: ACCENT_DEEP, fontFamily: FONT }]}>
-            {totals.count}
-            {allRows.length !== totals.count ? ` / ${allRows.length}` : ''}
-          </Text>
-        </View>
       </View>
     </View>
   );
 
   const EmptyState = (
-    <Animated.View entering={FadeInDown.duration(400)} style={styles.emptyWrap}>
-      <View
-        style={[
-          styles.emptyGlow,
-          clayCard(isDark, 'lg'),
-          { backgroundColor: isDark ? '#1A2332' : '#F4F7FB', borderWidth: 0 },
-        ]}
-      >
-        <View style={[styles.emptyIconRing, { backgroundColor: isDark ? 'rgba(13,148,136,0.15)' : ACCENT_SOFT }]}>
-          <MaterialCommunityIcons
-            name={filtersActive ? 'filter-off-outline' : 'wallet-outline'}
-            size={32}
-            color={ACCENT}
-          />
-        </View>
-        <Text style={[styles.emptyTitle, { color: isDark ? '#F8FAFC' : '#0F172A', fontFamily: FONT }]}>
-          {filtersActive ? 'Nothing matches' : 'Quiet day so far'}
-        </Text>
-        <Text style={[styles.emptySub, { color: isDark ? 'rgba(255,255,255,0.45)' : '#64748B', fontFamily: FONT }]}>
-          {filtersActive
-            ? 'Try clearing filters or pick a different payment mode / fee type.'
-            : 'Payments you collect today will land here for a clean end-of-day audit.'}
-        </Text>
-        {filtersActive ? (
-          <PressableScale onPress={clearFilters} style={[styles.emptyCta, { backgroundColor: ACCENT }]}>
-            <Text style={[styles.emptyCtaText, { fontFamily: FONT }]}>Clear filters</Text>
-          </PressableScale>
-        ) : null}
+    <View style={styles.emptyWrap}>
+      <View style={styles.emptyIcon}>
+        <Ionicons name={filtersActive ? 'search-outline' : 'receipt-outline'} size={24} color={actionColor} />
       </View>
-    </Animated.View>
+      <View style={styles.emptyCopy}>
+        <Text accessibilityRole="header" style={styles.emptyTitle}>
+          {filtersActive ? 'No matching payments' : 'No payments recorded today'}
+        </Text>
+        <Text style={styles.emptySub}>
+          {filtersActive ? 'Try another search or clear the filters.' : 'Payments you collect today will appear here.'}
+        </Text>
+        {filtersActive && (
+          <View style={styles.emptyAction}>
+            <CollectionButton isDark={isDark} onPress={clearFilters}>
+              <Text style={[buttonStyles.label, { color: actionColor }]}>Clear filters</Text>
+            </CollectionButton>
+          </View>
+        )}
+      </View>
+    </View>
   );
 
   if (loading) {
@@ -1117,7 +840,7 @@ export default function TodayCollectionScreen() {
         keyExtractor={(item) => item.id}
         renderItem={renderItem}
         contentContainerStyle={styles.listContent}
-        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
         ListHeaderComponent={ListHeader}
         ListEmptyComponent={EmptyState}
         refreshControl={
@@ -1138,369 +861,94 @@ export default function TodayCollectionScreen() {
 }
 
 const cardStyles = StyleSheet.create({
-  card: {
-    flexDirection: 'row',
-    borderRadius: 22,
-    marginBottom: 12,
-    overflow: 'hidden',
-  },
-  accent: { width: 4, alignSelf: 'stretch', borderRadius: 4, marginVertical: 14, marginLeft: 10 },
-  inner: { flex: 1, padding: 14, paddingLeft: 12 },
-  topRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 10 },
-  avatar: {
-    width: 40,
-    height: 40,
-    borderRadius: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  avatarText: { fontSize: 15, fontWeight: '800' },
-  titleBlock: { flex: 1, minWidth: 0 },
+  card: { borderWidth: 1, borderRadius: 13, padding: 11, marginBottom: 7 },
+  main: { gap: 9 },
+  mainWide: { flexDirection: 'row', alignItems: 'center', gap: 16 },
+  identity: { flexDirection: 'row', alignItems: 'center', minWidth: 0, gap: 9 },
+  identityWide: { flex: 1 },
+  avatar: { width: 34, height: 34, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+  avatarText: { fontSize: 14, fontWeight: '800' },
+  name: { flex: 1, minWidth: 0 },
   student: { fontSize: 15, fontWeight: '700', letterSpacing: -0.2 },
-  father: { fontSize: 12, fontWeight: '500', marginTop: 2 },
-  amountBlock: { alignItems: 'flex-end' },
-  amount: { fontSize: 16, fontWeight: '800', letterSpacing: -0.3 },
-  timeHint: { fontSize: 10, fontWeight: '600', marginTop: 2 },
-  metaRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 10 },
-  chip: { paddingHorizontal: 9, paddingVertical: 5, borderRadius: 10, maxWidth: '100%' },
+  father: { fontSize: 12, marginTop: 2 },
+  amountBlock: { alignItems: 'flex-end', flexShrink: 1 },
+  amount: { fontSize: 16, fontWeight: '800', textAlign: 'right', fontVariant: ['tabular-nums'] },
+  time: { fontSize: 11, marginTop: 2 },
+  payment: { gap: 6, minWidth: 0 },
+  paymentWide: { flex: 1.4 },
+  metaRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 4 },
+  chip: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 7, maxWidth: '100%' },
   chipText: { fontSize: 11, fontWeight: '700' },
-  detailRow: {
-    flexDirection: 'row',
-    gap: 12,
-    paddingTop: 10,
-    borderTopWidth: StyleSheet.hairlineWidth,
-  },
-  detailCell: { minWidth: 72 },
-  detailLabel: { fontSize: 9, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.4, marginBottom: 2 },
-  detailValue: { fontSize: 12, fontWeight: '600' },
+  detailRow: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 12, rowGap: 4 },
+  detailCell: { flexDirection: 'row', flexWrap: 'wrap', minWidth: 0, gap: 4 },
+  detailLabel: { fontSize: 11 },
+  detailValue: { flexShrink: 1, fontSize: 11, fontWeight: '700' },
 });
 
 const sumStyles = StyleSheet.create({
-  wrap: {
-    marginBottom: 14,
+  wrap: { gap: 6 },
+  banner: { borderRadius: 14, paddingHorizontal: 12, paddingVertical: 8, gap: 8, borderTopWidth: 2, borderTopColor: accountsPalette.accent },
+  bannerWide: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 16 },
+  identity: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 9, flexShrink: 1 },
+  scope: { color: '#FFFFFF', fontSize: 13, fontWeight: '700' },
+  date: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  dateLabel: { color: '#F2E6FA', fontSize: 12, fontWeight: '600' },
+  stats: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  statCell: {
+    flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6, minWidth: 0,
+    paddingHorizontal: 9, paddingVertical: 5, borderRadius: 8, backgroundColor: 'rgba(255,255,255,0.13)',
   },
-  statRow: {
-    flexDirection: 'row',
-    gap: 12,
-  },
-  statCard: {
-    flex: 1,
-    borderRadius: 22,
-    padding: 16,
-    minHeight: 118,
-  },
-  statIcon: {
-    width: 36,
-    height: 36,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 12,
-  },
-  statLabel: {
-    fontSize: 12,
-    fontWeight: '600',
-    marginBottom: 4,
-  },
-  statValue: {
-    fontSize: 28,
-    fontWeight: '800',
-    letterSpacing: -0.8,
-  },
-  statValueMoney: {
-    fontSize: 22,
-    fontWeight: '800',
-    letterSpacing: -0.6,
-  },
-  modeRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12 },
-  modeChip: {
-    minWidth: '30%',
-    flexGrow: 1,
-    borderRadius: 14,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    borderWidth: 1,
-  },
-  modeLabel: { fontSize: 10, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.3 },
-  modeValue: { fontSize: 14, fontWeight: '800', marginTop: 3, letterSpacing: -0.2 },
-  modeCount: { fontSize: 10, fontWeight: '600', marginTop: 2 },
+  statLabel: { color: '#F2E6FA', fontSize: 11, fontWeight: '600' },
+  statValue: { color: '#FFFFFF', fontSize: 16, fontWeight: '800', fontVariant: ['tabular-nums'] },
+  money: { color: accountsPalette.gold },
+  modeRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 5 },
+  modeChip: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', gap: 5, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 7, borderWidth: 1 },
+  modeLabel: { fontSize: 11, fontWeight: '600' },
+  modeValue: { fontSize: 12, fontWeight: '800', fontVariant: ['tabular-nums'] },
 });
 
 const filterStyles = StyleSheet.create({
-  wrap: { marginBottom: 14, gap: 10 },
-  searchOuter: {
-    borderRadius: 18,
-    padding: 5,
-  },
+  wrap: { gap: 5 },
+  toolbar: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   searchInner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    borderRadius: 14,
-    paddingHorizontal: 12,
-    height: 44,
+    flex: 1, minWidth: 0, minHeight: 42, flexDirection: 'row', alignItems: 'center',
+    paddingHorizontal: 9, gap: 7, borderRadius: 10, borderWidth: 1,
   },
-  searchInput: {
-    flex: 1,
-    fontSize: 14,
-    fontWeight: '500',
-    height: 44,
-    paddingVertical: 0,
-  },
-  toggleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    borderRadius: 16,
-    paddingHorizontal: 12,
-    paddingVertical: 11,
-    minHeight: 48,
-  },
-  toggleLeft: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  filterIconWrap: {
-    width: 28,
-    height: 28,
-    borderRadius: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  toggleText: { fontSize: 13, fontWeight: '700' },
-  activeDot: { width: 6, height: 6, borderRadius: 3 },
-  toggleRight: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  clearButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 3,
-    paddingHorizontal: 9,
-    paddingVertical: 5,
-    borderRadius: 999,
-  },
-  clearText: { fontSize: 11, fontWeight: '800', color: ACCENT_DEEP },
-  panel: {
-    borderRadius: 18,
-    padding: 14,
-    gap: 10,
-  },
-  label: { fontSize: 11, fontWeight: '700', letterSpacing: 0.2, textTransform: 'uppercase' },
-  chipRow: { gap: 8, paddingVertical: 2, paddingRight: 8 },
-  chip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 13,
-    paddingVertical: 9,
-    borderRadius: 14,
-    minHeight: 36,
-  },
+  searchInput: { flex: 1, minWidth: 0, fontSize: 13, fontWeight: '500', height: 40, paddingVertical: 0, paddingHorizontal: 0 },
+  activeRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingHorizontal: 2 },
+  activeSummary: { flex: 1, fontSize: 11, fontWeight: '600' },
+  clearText: { fontSize: 11, fontWeight: '800' },
+  panel: { borderWidth: 1, borderRadius: 11, padding: 9, gap: 5 },
+  label: { fontSize: 11, fontWeight: '700' },
+  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 5 },
+  chip: { borderWidth: 1, borderRadius: 7, paddingHorizontal: 8, paddingVertical: 6, minHeight: 32, justifyContent: 'center' },
   chipText: { fontSize: 12, fontWeight: '700' },
-  chipBadge: { paddingHorizontal: 6, paddingVertical: 2, borderRadius: 8 },
-  chipBadgeText: { fontSize: 10, fontWeight: '800' },
 });
 
-const getStyles = (theme: any, isDark: boolean) =>
+const getStyles = (isDark: boolean) =>
   StyleSheet.create({
-    container: {
-      flex: 1,
-      backgroundColor: theme.colors.background,
-    },
-    listContent: {
-      paddingHorizontal: 16,
-      paddingBottom: 48,
-      paddingTop: 14,
-      width: '100%',
-      maxWidth: 1280,
-      alignSelf: 'center',
-    },
-    hero: {
-      marginBottom: 16,
-      paddingTop: 2,
-    },
-    heroTop: {
-      flexDirection: 'row',
-      alignItems: 'flex-start',
-      justifyContent: 'space-between',
-      gap: 12,
-    },
-    heroCopy: { flex: 1, minWidth: 0 },
-    heroEyebrow: {
-      fontSize: 11,
-      fontWeight: '700',
-      letterSpacing: 0.4,
-      textTransform: 'uppercase',
-      marginBottom: 4,
-    },
-    heroTitle: {
-      fontSize: 26,
-      fontWeight: '800',
-      letterSpacing: -0.7,
-    },
-    datePill: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 7,
-      paddingHorizontal: 12,
-      paddingVertical: 9,
-      borderRadius: 14,
-    },
-    liveDot: {
-      width: 7,
-      height: 7,
-      borderRadius: 4,
-    },
-    datePillText: {
-      fontSize: 12,
-      fontWeight: '700',
-    },
-    heroMetaRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      flexWrap: 'wrap',
-      gap: 10,
-      marginTop: 12,
-    },
-    collectorChip: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 6,
-      paddingHorizontal: 10,
-      paddingVertical: 6,
-      borderRadius: 999,
-      maxWidth: '70%',
-    },
-    collectorText: {
-      fontSize: 12,
-      fontWeight: '700',
-    },
-    scopeNote: {
-      fontSize: 12,
-      fontWeight: '500',
-    },
-    reportToolbar: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      gap: 20,
-      borderWidth: 1,
-      borderRadius: 20,
-      padding: 14,
-      marginBottom: 18,
-      ...Platform.select({
-        web: {
-          boxShadow: isDark
-            ? '0 12px 28px -20px rgba(0,0,0,0.75)'
-            : '0 12px 28px -20px rgba(15,23,42,0.32)',
-        },
-        default: {
-          elevation: 2,
-          shadowColor: '#0F172A',
-          shadowOffset: { width: 0, height: 5 },
-          shadowOpacity: isDark ? 0.28 : 0.1,
-          shadowRadius: 12,
-        },
-      }),
-    },
-    reportToolbarCompact: {
-      alignItems: 'stretch',
-      flexDirection: 'column',
-      gap: 12,
-    },
-    reportToolbarCopy: {
-      flexShrink: 1,
-      minWidth: 150,
-    },
-    reportToolbarTitle: {
-      fontSize: 14,
-      fontWeight: '800',
-      marginBottom: 3,
-    },
-    reportToolbarHint: {
-      fontSize: 11,
-      fontWeight: '500',
-    },
-    actionRow: {
-      flexDirection: 'row',
-      justifyContent: 'flex-end',
-      gap: 10,
-    },
-    actionRowCompact: {
-      flexDirection: 'column',
-      width: '100%',
-    },
-    actionBtnSlot: {
-      width: 144,
-    },
-    primaryActionSlot: {
-      width: 164,
-    },
-    actionBtnSlotCompact: {
-      width: '100%',
-    },
-    actionBtn: {
-      width: '100%',
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'center',
-      gap: 8,
-      height: 48,
-      paddingHorizontal: 16,
-      borderRadius: 14,
-      borderWidth: 1.5,
-    },
-    refreshBtn: {},
-    exportBtn: {},
-    printBtn: { minWidth: 164 },
-    actionBtnText: { color: '#fff', fontSize: 14, fontWeight: '800' },
-    actionBtnTextSecondary: { fontSize: 14, fontWeight: '800' },
-    refreshBtnText: { fontSize: 13, fontWeight: '800' },
-    sectionHead: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 10,
-      marginBottom: 12,
-    },
-    sectionTitle: {
-      fontSize: 16,
-      fontWeight: '800',
-      letterSpacing: -0.3,
-    },
-    countPill: {
-      paddingHorizontal: 9,
-      paddingVertical: 3,
-      borderRadius: 999,
-    },
-    countPillText: {
-      fontSize: 12,
-      fontWeight: '800',
-    },
+    container: { flex: 1, backgroundColor: isDark ? accountsPalette.nightCanvas : accountsPalette.canvas },
+    listContent: { paddingHorizontal: 14, paddingBottom: 32, paddingTop: 10, width: '100%', alignSelf: 'center' },
+    listHeader: { gap: 9, marginBottom: 7 },
+    workspaceToolbar: { gap: 6 },
+    workspaceToolbarWide: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
+    filtersSlot: { flex: 1, minWidth: 0 },
+    actionRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 5 },
+    sectionHead: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', justifyContent: 'space-between', columnGap: 12, rowGap: 4 },
+    sectionTitle: { fontSize: 17, fontWeight: '800', color: isDark ? '#FFFFFF' : accountsPalette.ink },
+    sectionMeta: { fontSize: 12, fontWeight: '600', color: collectionMuted(isDark) },
+    settingsError: { fontSize: 12, color: isDark ? '#FECDD3' : '#A52537' },
     emptyWrap: {
-      alignItems: 'center',
-      paddingVertical: 28,
-      paddingHorizontal: 8,
+      flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 12,
+      borderWidth: 1, borderRadius: 14, paddingHorizontal: 15, paddingVertical: 25,
+      backgroundColor: collectionSurface(isDark), borderColor: collectionBorder(isDark),
     },
-    emptyGlow: {
-      width: '100%',
-      alignItems: 'center',
-      paddingVertical: 36,
-      paddingHorizontal: 28,
-      borderRadius: 28,
+    emptyIcon: {
+      width: 48, height: 48, borderRadius: 13, alignItems: 'center', justifyContent: 'center',
+      backgroundColor: isDark ? accountsPalette.nightSelected : ACCENT_SOFT,
     },
-    emptyIconRing: {
-      width: 72,
-      height: 72,
-      borderRadius: 24,
-      alignItems: 'center',
-      justifyContent: 'center',
-      marginBottom: 16,
-    },
-    emptyTitle: { fontSize: 18, fontWeight: '800', marginBottom: 8, letterSpacing: -0.3 },
-    emptySub: { fontSize: 14, textAlign: 'center', lineHeight: 21, maxWidth: 300 },
-    emptyCta: {
-      marginTop: 18,
-      paddingHorizontal: 18,
-      paddingVertical: 12,
-      borderRadius: 14,
-      minHeight: 44,
-      justifyContent: 'center',
-    },
-    emptyCtaText: { color: '#fff', fontSize: 13, fontWeight: '800' },
+    emptyCopy: { flexShrink: 1, gap: 3 },
+    emptyTitle: { fontSize: 15, fontWeight: '800', color: isDark ? '#FFFFFF' : accountsPalette.ink },
+    emptySub: { fontSize: 13, lineHeight: 18, color: collectionMuted(isDark) },
+    emptyAction: { alignSelf: 'flex-start', marginTop: 5 },
   });

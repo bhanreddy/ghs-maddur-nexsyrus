@@ -1,16 +1,17 @@
 import { TourTarget, TourScrollView } from '@/src/features/app-tour';
 
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import AppTextInput from '@/src/components/AppTextInput';
 import { styles as ds } from '@/src/theme/styles';
 
-import { View, Text, StyleSheet, FlatList, TouchableOpacity, StatusBar, ScrollView, Pressable, ActivityIndicator } from 'react-native';
+import {
+  View, Text, StyleSheet, FlatList, StatusBar, Pressable, ActivityIndicator,
+  Platform, useWindowDimensions, type ScrollViewProps,
+} from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { alertCompat } from '../../src/utils/crossPlatformAlert';
 import { Ionicons } from '@expo/vector-icons';
 import AdminHeader from '../../src/components/AdminHeader';
-import Animated, { FadeInDown, FadeIn } from 'react-native-reanimated';
-import { useTranslation } from 'react-i18next';
 import { FeeCollector, FeeService } from '../../src/services/feeService';
 import { generateReceiptPDF } from '../../src/utils/pdfGenerator';
 import { exportCollectionCsv } from '../../src/utils/collectionReport';
@@ -18,9 +19,16 @@ import { SCHOOL_NAME } from '../../src/constants/school';
 import { useTheme } from '../../src/hooks/useTheme';
 import { useAuth } from '../../src/hooks/useAuth';
 import { useAccountsWebChrome } from '../../src/contexts/AccountsWebChromeContext';
-import { Theme } from '../../src/theme/themes';
 import LogoLoader from '../../src/components/LogoLoader';
 import PaymentDeletionActions from '../../src/components/accounts/PaymentDeletionActions';
+import { accountsPalette } from '../../src/styles/clayTokens';
+import { DASHBOARD_SIDEBAR_COLLAPSED, DASHBOARD_SIDEBAR_EXPANDED } from '../../src/components/DashboardWebSidebar';
+import { accountsCardHover } from '../../src/components/accounts/AccountsHoverStyles';
+import { dashboardData } from '../../src/components/admin-dashboard/DashboardInteractions';
+
+const CATEGORIES = ['All', 'Fees', 'Uniform', 'Transport', 'Other'] as const;
+const webCursor = Platform.OS === 'web' ? { cursor: 'pointer' } as const : undefined;
+const renderReceiptScroll = (props: ScrollViewProps) => <TourScrollView {...props} />;
 
 const toDateInput = (date: Date) => date.toISOString().slice(0, 10);
 
@@ -41,6 +49,10 @@ const monthStart = () => {
 };
 
 const todayInput = () => toDateInput(new Date());
+
+const formatRangeDay = (date: string) => isValidDateInput(date)
+  ? new Date(`${date}T12:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
+  : date;
 
 const isAdminRole = (role?: string | null) => role === 'admin' || role === 'principal';
 
@@ -113,16 +125,21 @@ function feeTypeToFilterCategory(feeType: string | undefined): 'Fees' | 'Uniform
 }
 
 export default function ReceiptsScreen() {
-  const { theme, isDark } = useTheme();
-  const styles = React.useMemo(() => getStyles(theme, isDark), [theme, isDark]);
-  const { shellActive } = useAccountsWebChrome();
+  const { isDark } = useTheme();
+  const styles = useMemo(() => getStyles(isDark), [isDark]);
+  const { shellActive, sidebarCollapsed } = useAccountsWebChrome();
+  const { width } = useWindowDimensions();
+  const sidebarWidth = sidebarCollapsed ? DASHBOARD_SIDEBAR_COLLAPSED : DASHBOARD_SIDEBAR_EXPANDED;
+  const contentWidth = shellActive ? width - sidebarWidth : width;
+  const wide = contentWidth >= 700;
   const { user, role } = useAuth();
-  const { t } = useTranslation();
   const [searchQuery, setSearchQuery] = useState('');
   const [searchFocused, setSearchFocused] = useState(false);
-  const [selectedFilter, setSelectedFilter] = useState('All');
+  const [selectedFilter, setSelectedFilter] = useState<(typeof CATEGORIES)[number]>('All');
   const [receipts, setReceipts] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const listRequest = useRef(0);
   const [collectors, setCollectors] = useState<FeeCollector[]>([]);
   const [fromDate, setFromDate] = useState(monthStart());
   const [toDate, setToDate] = useState(todayInput());
@@ -130,7 +147,6 @@ export default function ReceiptsScreen() {
   const [collectionTotal, setCollectionTotal] = useState<number | null>(null);
   const [filtersExpanded, setFiltersExpanded] = useState(false);
   const [exporting, setExporting] = useState(false);
-  const filters = ['All', 'Fees', 'Uniform', 'Transport', 'Other'];
   const canPickCollector = isAdminRole(role);
   const currentUserId = user?.userId || user?.id || null;
 
@@ -148,12 +164,15 @@ export default function ReceiptsScreen() {
   }, [canPickCollector, currentUserId]);
 
   const loadData = useCallback(async () => {
+    const request = ++listRequest.current;
     // Skip while a date field is mid-edit / invalid so we never send the
     // backend a malformed date (which returns a 500 "Invalid time value").
     if (!isValidDateInput(fromDate) || !isValidDateInput(toDate)) {
+      setLoading(false);
       return;
     }
     setLoading(true);
+    setLoadFailed(false);
     try {
       const receivedBy = selectedCollectorId || (canPickCollector ? undefined : currentUserId || undefined);
       const [txData, summaryData] = await Promise.all([
@@ -169,6 +188,8 @@ export default function ReceiptsScreen() {
           received_by: receivedBy,
         }),
       ]);
+
+      if (request !== listRequest.current) return;
 
       const rows = Array.isArray(txData) ? txData : (txData as any)?.data ?? [];
       const formatted = rows.filter((tx: any) => tx.deletion_status !== 'DELETED').map((tx: any) => ({
@@ -189,15 +210,16 @@ export default function ReceiptsScreen() {
       }));
       setReceipts(formatted);
       setCollectionTotal(Number(summaryData?.total_collected ?? 0));
-    } catch (error) {
-
+    } catch {
+      if (request === listRequest.current) setLoadFailed(true);
     } finally {
-      setLoading(false);
+      if (request === listRequest.current) setLoading(false);
     }
   }, [canPickCollector, currentUserId, fromDate, selectedCollectorId, toDate]);
 
   useEffect(() => {
     if (!user) {
+      ++listRequest.current;
       setLoading(false);
       return;
     }
@@ -227,7 +249,7 @@ export default function ReceiptsScreen() {
     return list;
   }, [receipts, selectedFilter, searchQuery]);
 
-  const handleDownloadExcel = useCallback(async () => {
+  const handleExportCsv = useCallback(async () => {
     if (!isValidDateInput(fromDate) || !isValidDateInput(toDate)) {
       alertCompat('Invalid dates', 'Please enter valid FROM and TO dates (YYYY-MM-DD).');
       return;
@@ -294,7 +316,7 @@ export default function ReceiptsScreen() {
         filterNote: filterParts.length > 0 ? filterParts.join(' · ') : undefined,
       });
     } catch (error) {
-      alertCompat('Error', 'Failed to download the Excel file.');
+      alertCompat('Error', 'Could not export receipts as CSV.');
     } finally {
       setExporting(false);
     }
@@ -323,744 +345,362 @@ export default function ReceiptsScreen() {
     }
   };
 
-  const renderReceiptItem = ({
-    item,
-    index
-  }: { item: any; index: number; }) => {
-    return <Animated.View entering={FadeInDown.delay(index * 60).duration(450)} style={styles.receiptCard}>
-      <View style={[StyleSheet.absoluteFill, { borderRadius: 20, overflow: 'hidden' }]}>
-        <LinearGradient
-          colors={isDark ? ['rgba(255,255,255,0.06)', 'rgba(255,255,255,0)'] : ['rgba(255,255,255,0.45)', 'rgba(255,255,255,0)']}
-          start={{ x: 0, y: 0 }} end={{ x: 0.6, y: 0.9 }}
-          style={StyleSheet.absoluteFill}
-          pointerEvents="none"
-        />
-      </View>
+  const accent = isDark ? '#DFC2F3' : accountsPalette.plum;
+  const muted = isDark ? accountsPalette.nightMuted : accountsPalette.muted;
+  const ready = isValidDateInput(fromDate) && isValidDateInput(toDate);
+  const hasSearchFilters = Boolean(searchQuery.trim() || selectedFilter !== 'All');
+  const scope = collectors.find((collector) => collector.id === selectedCollectorId)?.name
+    || (canPickCollector
+      ? (selectedCollectorId ? 'Selected accountant' : 'All accountants')
+      : user?.displayName || user?.display_name || user?.name || 'My collections');
+  const range = fromDate === toDate
+    ? formatRangeDay(fromDate)
+    : `${formatRangeDay(fromDate)} – ${formatRangeDay(toDate)}`;
 
-      <View style={[styles.receiptLeft, {
-        flex: 1,
-        zIndex: 2
-      }]}>
-        <View style={[styles.iconBox, {
-          backgroundColor: isDark ? '#0A0B12' : '#E2E8F0'
-        }]}>
-          <Ionicons name="receipt" size={20} color={isDark ? 'rgba(255,255,255,0.6)' : '#4B5563'} />
-        </View>
-        <View style={{
-          flex: 1
-        }}>
-          <Text style={styles.studentName} numberOfLines={1}>{item.student}</Text>
-          <Text style={styles.receiptDetails}>
-            {item.receipt_no ? `${item.receipt_no} • ` : ''}
-            {item.admission_no} • {item.classLabel}
-          </Text>
-          <Text style={styles.collectorText}>Collected by {item.collector}</Text>
-          {(role === 'accounts' || role === 'accountant') && item.raw?.received_by_id === currentUserId ? (
-            <PaymentDeletionActions
-              transaction={item.raw}
-              isDark={isDark}
-              onChanged={loadData}
-            />
-          ) : null}
-        </View>
-      </View>
-      <View style={[styles.receiptRight, {
-        flexShrink: 0,
-        marginLeft: 10,
-        zIndex: 2
-      }]}>
-        <Text style={styles.amount}>{item.amount}</Text>
-        <Text style={styles.date}>{item.date}</Text>
-        <View style={{
-          flexDirection: 'row',
-          alignItems: 'center',
-          justifyContent: 'flex-end',
-          gap: 12,
-          marginTop: 6
-        }}>
-          <View style={[
-            styles.typeBadge,
-            {
-              backgroundColor: isDark ? '#0A0B12' : '#E2E8F0',
-              borderWidth: 0,
-              borderTopWidth: 1.2,
-              borderTopColor: isDark ? 'rgba(0,0,0,0.45)' : 'rgba(0,0,0,0.08)',
-              borderBottomWidth: 1,
-              borderBottomColor: isDark ? 'rgba(255,255,255,0.05)' : '#FFFFFF',
-            }
-          ]}>
-            <Text style={{
-              fontSize: 9,
-              fontWeight: '800',
-              color: isDark ? 'rgba(255,255,255,0.65)' : '#4B5563',
-              textTransform: 'uppercase',
-            }}>{item.type}</Text>
-          </View>
-          <TouchableOpacity onPress={() => handlePrint(item.raw)} hitSlop={6}>
-            <Ionicons name="print-outline" size={18} color={isDark ? 'rgba(255,255,255,0.6)' : '#4B5563'} />
-          </TouchableOpacity>
-        </View>
-      </View>
-    </Animated.View>;
+  const clearSearchFilters = () => {
+    setSearchQuery('');
+    setSelectedFilter('All');
   };
 
-  return <TourTarget id="screen.accounts-receipts.overview" native><View style={styles.container}>
-    <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
-    {!shellActive && <AdminHeader title="Receipts" showBackButton={true} />}
-    <View style={styles.content}>
-      <Pressable
-        style={[
-          styles.filterToggle,
-          {
-            backgroundColor: isDark ? '#1F2433' : '#EEF1F8',
-            borderWidth: 0,
-            borderTopWidth: 1.5,
-            borderTopColor: isDark ? 'rgba(255,255,255,0.1)' : 'rgba(255,255,255,0.85)',
-            borderBottomWidth: 3,
-            borderBottomColor: isDark ? 'rgba(0,0,0,0.35)' : 'rgba(76,90,120,0.12)',
-            shadowColor: isDark ? '#000' : '#6B7A99',
-            shadowOffset: { width: 0, height: 4 },
-            shadowOpacity: isDark ? 0.2 : 0.06,
-            shadowRadius: 8,
-            elevation: 2,
-            position: 'relative',
-          }
-        ]}
-        onPress={() => setFiltersExpanded((prev) => !prev)}
-      >
-        <View style={[StyleSheet.absoluteFill, { borderRadius: 12, overflow: 'hidden' }]}>
-          <LinearGradient
-            colors={isDark ? ['rgba(255,255,255,0.06)', 'rgba(255,255,255,0)'] : ['rgba(255,255,255,0.45)', 'rgba(255,255,255,0)']}
-            start={{ x: 0, y: 0 }} end={{ x: 0.6, y: 0.9 }}
-            style={StyleSheet.absoluteFill}
-            pointerEvents="none"
-          />
-        </View>
-        <View style={[styles.filterToggleLeft, { zIndex: 2 }]}>
-          <Ionicons name="calendar-outline" size={16} color={isDark ? 'rgba(255,255,255,0.6)' : '#4B5563'} />
-          <Text style={[styles.filterToggleText, { color: isDark ? '#F9FAFB' : '#374151' }]}>
-            {fromDate} → {toDate}
-            {selectedCollectorId
-              ? ` · ${collectors.find((c) => c.id === selectedCollectorId)?.name || 'Accountant'}`
-              : canPickCollector ? ' · All accountants' : ''}
-          </Text>
-        </View>
-        <Ionicons name={filtersExpanded ? 'chevron-up' : 'chevron-down'} size={16} color={isDark ? 'rgba(255,255,255,0.4)' : '#6B7280'} style={{ zIndex: 2 }} />
-      </Pressable>
-
-      {filtersExpanded ? (
-        <Animated.View
-          entering={FadeIn.duration(250)}
-          style={[
-            styles.filterPanel,
-            {
-              backgroundColor: isDark ? '#1C2030' : '#FFFFFF',
-              borderWidth: 0,
-              borderTopWidth: 1.5,
-              borderTopColor: isDark ? 'rgba(255,255,255,0.1)' : 'rgba(255,255,255,0.85)',
-              borderBottomWidth: 3.5,
-              borderBottomColor: isDark ? 'rgba(0,0,0,0.45)' : 'rgba(76,90,120,0.06)',
-              shadowColor: isDark ? '#000' : '#6B7A99',
-              shadowOffset: { width: 0, height: 6 },
-              shadowOpacity: isDark ? 0.22 : 0.08,
-              shadowRadius: 10,
-              elevation: 3,
-              position: 'relative',
-            }
-          ]}
-        >
-          <View style={[StyleSheet.absoluteFill, { borderRadius: 14, overflow: 'hidden' }]}>
-            <LinearGradient
-              colors={isDark ? ['rgba(255,255,255,0.06)', 'rgba(255,255,255,0)'] : ['rgba(255,255,255,0.45)', 'rgba(255,255,255,0)']}
-              start={{ x: 0, y: 0 }} end={{ x: 0.6, y: 0.9 }}
-              style={StyleSheet.absoluteFill}
-              pointerEvents="none"
-            />
+  const renderReceiptItem = ({ item }: { item: any }) => (
+    <View
+      {...dashboardData({ accountsSweep: isDark ? 'dark-panel' : 'light-panel' })}
+      style={styles.receiptCard}
+    >
+      <View style={[styles.receiptMain, wide && styles.receiptMainWide]}>
+        <View style={[styles.receiptIdentity, !wide && styles.receiptIdentityCompact]}>
+          <View style={styles.iconBox}>
+            <Ionicons name="receipt-outline" size={18} color={accent} />
           </View>
-
-          <View style={[styles.dateRow, { zIndex: 2 }]}>
-            <View style={styles.dateCell}>
-              <Text style={[styles.filterLabel, { color: isDark ? 'rgba(255,255,255,0.5)' : '#6B7280' }]}>FROM</Text>
-              <View style={styles.inputFrame}>
-                <View style={[StyleSheet.absoluteFill, { borderRadius: 14, overflow: 'hidden' }]}>
-                  <LinearGradient
-                    colors={isDark ? ['rgba(255,255,255,0.08)', 'rgba(255,255,255,0)'] : ['rgba(255,255,255,0.45)', 'rgba(255,255,255,0)']}
-                    start={{ x: 0, y: 0 }} end={{ x: 0.6, y: 0.9 }}
-                    style={StyleSheet.absoluteFill}
-                    pointerEvents="none"
-                  />
-                </View>
-                <AppTextInput
-                  style={[
-                    ds.inputInChrome, 
-                    styles.dateInput, 
-                    { 
-                      backgroundColor: isDark ? '#0A0B12' : '#D5E0ED', 
-                      color: isDark ? '#F9FAFB' : '#111827', 
-                      borderWidth: 0,
-                      borderTopWidth: 1.5,
-                      borderTopColor: isDark ? 'rgba(0,0,0,0.4)' : 'rgba(0,0,0,0.08)',
-                      borderBottomWidth: 1,
-                      borderBottomColor: isDark ? 'rgba(255,255,255,0.08)' : '#FFFFFF',
-                      borderRadius: 10,
-                      height: 38,
-                      zIndex: 2,
-                    }
-                  ]}
-                  value={fromDate}
-                  onChangeText={setFromDate}
-                  placeholder="YYYY-MM-DD"
-                  placeholderTextColor={isDark ? 'rgba(255,255,255,0.25)' : '#9CA3AF'}
-                />
-              </View>
-            </View>
-            <View style={styles.dateCell}>
-              <Text style={[styles.filterLabel, { color: isDark ? 'rgba(255,255,255,0.5)' : '#6B7280' }]}>TO</Text>
-              <View style={styles.inputFrame}>
-                <View style={[StyleSheet.absoluteFill, { borderRadius: 14, overflow: 'hidden' }]}>
-                  <LinearGradient
-                    colors={isDark ? ['rgba(255,255,255,0.08)', 'rgba(255,255,255,0)'] : ['rgba(255,255,255,0.45)', 'rgba(255,255,255,0)']}
-                    start={{ x: 0, y: 0 }} end={{ x: 0.6, y: 0.9 }}
-                    style={StyleSheet.absoluteFill}
-                    pointerEvents="none"
-                  />
-                </View>
-                <AppTextInput
-                  style={[
-                    ds.inputInChrome, 
-                    styles.dateInput, 
-                    { 
-                      backgroundColor: isDark ? '#0A0B12' : '#D5E0ED', 
-                      color: isDark ? '#F9FAFB' : '#111827', 
-                      borderWidth: 0,
-                      borderTopWidth: 1.5,
-                      borderTopColor: isDark ? 'rgba(0,0,0,0.4)' : 'rgba(0,0,0,0.08)',
-                      borderBottomWidth: 1,
-                      borderBottomColor: isDark ? 'rgba(255,255,255,0.08)' : '#FFFFFF',
-                      borderRadius: 10,
-                      height: 38,
-                      zIndex: 2,
-                    }
-                  ]}
-                  value={toDate}
-                  onChangeText={setToDate}
-                  placeholder="YYYY-MM-DD"
-                  placeholderTextColor={isDark ? 'rgba(255,255,255,0.25)' : '#9CA3AF'}
-                />
-              </View>
-            </View>
+          <View style={styles.nameBlock}>
+            <Text style={styles.studentName}>{item.student || '—'}</Text>
+            <Text style={styles.metaText}>{[item.admission_no ? `#${item.admission_no}` : null, item.classLabel].filter(Boolean).join(' · ')}</Text>
           </View>
-
-          {canPickCollector ? (
-            <View style={{ zIndex: 2 }}>
-              <Text style={[styles.filterLabel, { color: isDark ? 'rgba(255,255,255,0.5)' : '#6B7280' }]}>ACCOUNTANT</Text>
-              <TourScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
-                <TouchableOpacity
-                  style={[
-                    styles.collectorChip,
-                    !selectedCollectorId ? {
-                      backgroundColor: '#3B82F6',
-                      borderWidth: 0,
-                      borderTopWidth: 1.5,
-                      borderTopColor: 'rgba(255,255,255,0.45)',
-                      borderBottomWidth: 3,
-                      borderBottomColor: 'rgba(29,78,216,0.3)',
-                      shadowColor: '#3B82F6',
-                      shadowOffset: { width: 0, height: 4 },
-                      shadowOpacity: 0.22,
-                      shadowRadius: 6,
-                      elevation: 2,
-                    } : {
-                      backgroundColor: isDark ? '#0A0B12' : '#E2E8F0',
-                      borderWidth: 0,
-                      borderTopWidth: 1.2,
-                      borderTopColor: isDark ? 'rgba(0,0,0,0.45)' : 'rgba(0,0,0,0.08)',
-                      borderBottomWidth: 1,
-                      borderBottomColor: isDark ? 'rgba(255,255,255,0.05)' : '#FFFFFF',
-                    }
-                  ]}
-                  onPress={() => setSelectedCollectorId(null)}
-                >
-                  {!selectedCollectorId && (
-                    <View style={[StyleSheet.absoluteFill, { borderRadius: 18, overflow: 'hidden' }]}>
-                      <LinearGradient
-                        colors={['rgba(255,255,255,0.45)', 'rgba(255,255,255,0)']}
-                        start={{ x: 0, y: 0 }} end={{ x: 0.6, y: 0.9 }}
-                        style={StyleSheet.absoluteFill}
-                        pointerEvents="none"
-                      />
-                    </View>
-                  )}
-                  <Text style={[
-                    styles.collectorChipText,
-                    !selectedCollectorId ? { color: '#FFFFFF', zIndex: 2 } : { color: isDark ? 'rgba(255,255,255,0.6)' : '#4B5563' }
-                  ]}>All</Text>
-                </TouchableOpacity>
-                {collectors.map((collector) => {
-                  const active = selectedCollectorId === collector.id;
-                  return (
-                    <TouchableOpacity
-                      key={collector.id}
-                      style={[
-                        styles.collectorChip,
-                        active ? {
-                          backgroundColor: '#3B82F6',
-                          borderWidth: 0,
-                          borderTopWidth: 1.5,
-                          borderTopColor: 'rgba(255,255,255,0.45)',
-                          borderBottomWidth: 3,
-                          borderBottomColor: 'rgba(29,78,216,0.3)',
-                          shadowColor: '#3B82F6',
-                          shadowOffset: { width: 0, height: 4 },
-                          shadowOpacity: 0.22,
-                          shadowRadius: 6,
-                          elevation: 2,
-                        } : {
-                          backgroundColor: isDark ? '#0A0B12' : '#E2E8F0',
-                          borderWidth: 0,
-                          borderTopWidth: 1.2,
-                          borderTopColor: isDark ? 'rgba(0,0,0,0.45)' : 'rgba(0,0,0,0.08)',
-                          borderBottomWidth: 1,
-                          borderBottomColor: isDark ? 'rgba(255,255,255,0.05)' : '#FFFFFF',
-                        }
-                      ]}
-                      onPress={() => setSelectedCollectorId(active ? null : collector.id)}
-                    >
-                      {active && (
-                        <View style={[StyleSheet.absoluteFill, { borderRadius: 18, overflow: 'hidden' }]}>
-                          <LinearGradient
-                            colors={['rgba(255,255,255,0.45)', 'rgba(255,255,255,0)']}
-                            start={{ x: 0, y: 0 }} end={{ x: 0.6, y: 0.9 }}
-                            style={StyleSheet.absoluteFill}
-                            pointerEvents="none"
-                          />
-                        </View>
-                      )}
-                      <Text style={[
-                        styles.collectorChipText,
-                        active ? { color: '#FFFFFF', zIndex: 2 } : { color: isDark ? 'rgba(255,255,255,0.6)' : '#4B5563' }
-                      ]}>{collector.name}</Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </TourScrollView>
-            </View>
-          ) : (
-            <Text style={[styles.selfCollectorNote, { zIndex: 2, color: isDark ? 'rgba(255,255,255,0.5)' : '#6B7280' }]}>
-              Showing collections recorded by you
-            </Text>
-          )}
-        </Animated.View>
-      ) : null}
-
-      {collectionTotal !== null ? (
-        <View
-          style={[
-            styles.totalBanner,
-            {
-              backgroundColor: isDark ? '#1D2433' : '#10B981',
-              borderWidth: 0,
-              borderTopWidth: 1.5,
-              borderTopColor: isDark ? 'rgba(255,255,255,0.15)' : 'rgba(255,255,255,0.45)',
-              borderBottomWidth: 3.5,
-              borderBottomColor: isDark ? 'rgba(0,0,0,0.5)' : 'rgba(4,120,87,0.3)',
-              shadowColor: isDark ? '#000' : '#10B981',
-              shadowOffset: { width: 0, height: 8 },
-              shadowOpacity: isDark ? 0.35 : 0.25,
-              shadowRadius: 16,
-              elevation: 4,
-              position: 'relative',
-              overflow: 'visible',
-            }
-          ]}
-        >
-          <View style={[StyleSheet.absoluteFill, { borderRadius: 14, overflow: 'hidden' }]}>
-            <LinearGradient
-              colors={isDark ? ['rgba(255,255,255,0.12)', 'rgba(255,255,255,0)'] : ['rgba(255,255,255,0.4)', 'rgba(255,255,255,0)']}
-              start={{ x: 0, y: 0 }} end={{ x: 0.6, y: 0.9 }}
-              style={StyleSheet.absoluteFill}
-              pointerEvents="none"
-            />
+        </View>
+        <View style={styles.receiptMeta}>
+          <View style={styles.receiptTags}>
+            {item.receipt_no ? <Text style={styles.receiptNumber}>{item.receipt_no}</Text> : null}
+            {item.type ? <Text style={styles.typeBadge}>{item.type}</Text> : null}
           </View>
-          <Text style={[styles.totalLabel, { color: isDark ? 'rgba(255,255,255,0.5)' : 'rgba(255,255,255,0.85)', zIndex: 2 }]}>Collected in range</Text>
-          <Text style={[styles.totalValue, { color: '#FFFFFF', zIndex: 2 }]}>₹{collectionTotal.toLocaleString('en-IN')}</Text>
+          <Text style={styles.metaText}>{item.date} · {item.collector}</Text>
         </View>
-      ) : null}
-
-      {/* Download Excel */}
-      <Pressable
-        onPress={handleDownloadExcel}
-        disabled={exporting || loading}
-        style={[
-          styles.downloadBtn,
-          {
-            borderTopWidth: 1.5,
-            borderTopColor: 'rgba(255,255,255,0.45)',
-            borderBottomWidth: 3.5,
-            borderBottomColor: 'rgba(4,120,87,0.25)',
-            shadowColor: '#059669',
-            shadowOffset: { width: 0, height: 6 },
-            shadowOpacity: 0.25,
-            shadowRadius: 10,
-            elevation: 4,
-            position: 'relative',
-            overflow: 'hidden',
-          },
-          (exporting || loading) && { opacity: 0.65 },
-        ]}
-      >
-        <View style={[StyleSheet.absoluteFill, { borderRadius: 14, overflow: 'hidden' }]}>
-          <LinearGradient
-            colors={['rgba(255,255,255,0.45)', 'rgba(255,255,255,0)']}
-            start={{ x: 0, y: 0 }} end={{ x: 0.6, y: 0.9 }}
-            style={StyleSheet.absoluteFill}
-            pointerEvents="none"
-          />
+        <View style={[styles.receiptActions, wide && styles.receiptActionsWide]}>
+          <Text style={styles.amount}>{item.amount}</Text>
+          <Pressable
+            {...accountsCardHover}
+            onPress={() => handlePrint(item.raw)}
+            style={({ pressed }) => [styles.button, styles.printButton, webCursor, pressed && styles.pressed]}
+            accessibilityRole="button"
+            accessibilityLabel={`Print receipt ${item.receipt_no || item.student || ''}`.trim()}
+          >
+            <Ionicons name="print-outline" size={15} color={accent} />
+            <Text style={styles.buttonText}>Print</Text>
+          </Pressable>
         </View>
-        {exporting ? (
-          <ActivityIndicator size="small" color="#fff" style={{ zIndex: 2 }} />
-        ) : (
-          <>
-            <Ionicons name="download-outline" size={16} color="#fff" style={{ zIndex: 2 }} />
-            <Text style={[styles.downloadBtnText, { zIndex: 2 }]}>
-              {fromDate === toDate ? 'Download Excel (this day)' : 'Download Excel'}
-            </Text>
-          </>
-        )}
-      </Pressable>
-
-      {/* Search Bar */}
-      <TourTarget id="screen.accounts-receipts.workspace" native><View
-        style={[
-          styles.searchContainerFrame,
-          searchFocused && styles.searchContainerFrameFocused
-        ]}
-      >
-        <View style={[StyleSheet.absoluteFill, { borderRadius: 24, overflow: 'hidden' }]}>
-          <LinearGradient
-            colors={isDark ? ['rgba(255,255,255,0.12)', 'rgba(255,255,255,0)'] : ['rgba(255,255,255,0.55)', 'rgba(255,255,255,0)']}
-            start={{ x: 0, y: 0 }} end={{ x: 0.6, y: 0.9 }}
-            style={StyleSheet.absoluteFill}
-            pointerEvents="none"
-          />
-        </View>
-
-        <View style={[styles.searchRecessedWell, searchFocused && styles.searchRecessedWellFocused]}>
-          <Ionicons
-            name="search"
-            size={20}
-            color={searchFocused ? '#3B82F6' : (isDark ? 'rgba(255,255,255,0.4)' : '#9CA3AF')}
-            style={styles.searchIcon}
-          />
-          <TourTarget id="accounts.receipts.search" native event="accounts.receipts.search"><AppTextInput
-            style={[ds.inputInChrome, styles.searchInput, { zIndex: 2 }]}
-            placeholder="Search by receipt no, name, or admission no"
-            placeholderTextColor={isDark ? 'rgba(255,255,255,0.25)' : '#9CA3AF'}
-            value={searchQuery}
-            onChangeText={setSearchQuery}
-            onFocus={() => setSearchFocused(true)}
-            onBlur={() => setSearchFocused(false)}
-          /></TourTarget>
-        </View>
-      </View></TourTarget>
-
-      {/* Filters */}
-      <View style={styles.filterContainer}>
-        <TourTarget id="accounts.receipts.filters" native><TourScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 10, paddingVertical: 4 }}>
-          {filters.map((filter, index) => {
-            const active = selectedFilter === filter;
-            return (
-              <TouchableOpacity
-                key={index}
-                onPress={() => setSelectedFilter(filter)}
-                style={[
-                  styles.filterChip,
-                  active ? {
-                    backgroundColor: '#3B82F6',
-                    borderWidth: 0,
-                    borderTopWidth: 1.5,
-                    borderTopColor: 'rgba(255,255,255,0.45)',
-                    borderBottomWidth: 3,
-                    borderBottomColor: 'rgba(29,78,216,0.3)',
-                    shadowColor: '#3B82F6',
-                    shadowOffset: { width: 0, height: 4 },
-                    shadowOpacity: 0.22,
-                    shadowRadius: 6,
-                    elevation: 2,
-                    position: 'relative',
-                    overflow: 'hidden',
-                  } : {
-                    backgroundColor: isDark ? '#0A0B12' : '#E2E8F0',
-                    borderWidth: 0,
-                    borderTopWidth: 1.2,
-                    borderTopColor: isDark ? 'rgba(0,0,0,0.45)' : 'rgba(0,0,0,0.08)',
-                    borderBottomWidth: 1,
-                    borderBottomColor: isDark ? 'rgba(255,255,255,0.05)' : '#FFFFFF',
-                  }
-                ]}
-              >
-                {active && (
-                  <View style={[StyleSheet.absoluteFill, { borderRadius: 20, overflow: 'hidden' }]}>
-                    <LinearGradient
-                      colors={['rgba(255,255,255,0.45)', 'rgba(255,255,255,0)']}
-                      start={{ x: 0, y: 0 }} end={{ x: 0.6, y: 0.9 }}
-                      style={StyleSheet.absoluteFill}
-                      pointerEvents="none"
-                    />
-                  </View>
-                )}
-                <Text
-                  style={[
-                    styles.filterText,
-                    active ? { color: '#FFFFFF', zIndex: 2 } : { color: isDark ? 'rgba(255,255,255,0.5)' : '#6B7280' }
-                  ]}
-                >
-                  {filter}
-                </Text>
-              </TouchableOpacity>
-            );
-          })}
-        </TourScrollView></TourTarget>
       </View>
-
-      {loading ? (
-        <LogoLoader size={60} color="#6B7280" style={{ marginTop: 20 }} />
-      ) : (
-        <FlatList
-          data={filteredReceipts}
-          renderItem={renderReceiptItem}
-          keyExtractor={(item) => item.id}
-          showsVerticalScrollIndicator={false}
-          contentContainerStyle={{ paddingBottom: 40 }}
-          ListEmptyComponent={
-            <Text style={[styles.emptyText, { color: isDark ? 'rgba(255,255,255,0.4)' : '#6B7280' }]}>
-              {receipts.length === 0 ? 'No receipts found' : 'No receipts match your filters'}
-            </Text>
-          }
-        />
+      {(role === 'accounts' || role === 'accountant') && item.raw?.received_by_id === currentUserId && (
+        <PaymentDeletionActions transaction={item.raw} isDark={isDark} onChanged={loadData} />
       )}
     </View>
-  </View></TourTarget>;
+  );
+
+  const header = (
+    <View style={styles.workspaceHeader}>
+      <LinearGradient
+        colors={[accountsPalette.ink, accountsPalette.plum, accountsPalette.primary]}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 1, y: 0 }}
+        style={styles.rangeBanner}
+      >
+        <View style={styles.rangeCopy}>
+          <Ionicons name="calendar-outline" size={18} color={accountsPalette.gold} />
+          <View style={styles.rangeText}>
+            <Text style={styles.rangeTitle}>{ready ? range : 'Choose a date range'}</Text>
+            <Text style={styles.rangeScope}>{scope}</Text>
+          </View>
+        </View>
+        <View style={[styles.rangeActions, !wide && styles.rangeActionsCompact]}>
+          {collectionTotal !== null && ready && !loadFailed && !loading && (
+            <View style={styles.rangeTotal}>
+              <Text style={styles.rangeScope}>Collected in range</Text>
+              <Text style={styles.totalValue}>₹{collectionTotal.toLocaleString('en-IN')}</Text>
+            </View>
+          )}
+          <Pressable
+            {...accountsCardHover}
+            onPress={() => setFiltersExpanded((prev) => !prev)}
+            style={({ pressed }) => [styles.button, styles.dateButton, webCursor, pressed && styles.pressed]}
+            accessibilityRole="button"
+            accessibilityState={{ expanded: filtersExpanded }}
+          >
+            <Text style={styles.dateButtonText}>{canPickCollector && wide ? 'Date & collector' : 'Edit range'}</Text>
+            <Ionicons name={filtersExpanded ? 'chevron-up' : 'chevron-down'} size={14} color={accountsPalette.ink} />
+          </Pressable>
+        </View>
+      </LinearGradient>
+
+      {filtersExpanded && (
+        <View style={styles.rangePanel}>
+          <View style={styles.dateRow}>
+            <View style={styles.dateCell}>
+              <Text style={styles.label}>From date</Text>
+              <AppTextInput
+                style={[ds.inputInChrome, styles.dateInput]}
+                accessibilityLabel="From date"
+                value={fromDate}
+                onChangeText={setFromDate}
+                placeholder="YYYY-MM-DD"
+                placeholderTextColor={muted}
+              />
+            </View>
+            <View style={styles.dateCell}>
+              <Text style={styles.label}>To date</Text>
+              <AppTextInput
+                style={[ds.inputInChrome, styles.dateInput]}
+                accessibilityLabel="To date"
+                value={toDate}
+                onChangeText={setToDate}
+                placeholder="YYYY-MM-DD"
+                placeholderTextColor={muted}
+              />
+            </View>
+          </View>
+          <Text style={styles.metaText}>Use YYYY-MM-DD. Results update when both dates are complete.</Text>
+          {canPickCollector && (
+            <View style={styles.collectorOptions}>
+              <Text style={styles.label}>Collector</Text>
+              <View style={styles.chipRow}>
+                {[{ id: null, name: 'All accountants' }, ...collectors].map((collector) => {
+                  const selected = selectedCollectorId === collector.id;
+                  return (
+                    <Pressable
+                      key={collector.id ?? 'all'}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected }}
+                      onPress={() => setSelectedCollectorId(selected ? null : collector.id)}
+                      style={[styles.chip, selected && styles.chipSelected, webCursor]}
+                    >
+                      <Text style={[styles.chipText, selected && styles.chipTextSelected]}>{collector.name}</Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+          )}
+        </View>
+      )}
+
+      <View style={styles.toolbar}>
+        <TourTarget id="screen.accounts-receipts.workspace" native>
+          <View style={styles.searchRow}>
+            <View style={[styles.search, searchFocused && styles.searchFocused]}>
+              <Ionicons name="search-outline" size={18} color={muted} />
+              <TourTarget id="accounts.receipts.search" native event="accounts.receipts.search">
+                <AppTextInput
+                  style={[ds.inputInChrome, styles.searchInput]}
+                  accessibilityLabel="Search receipts"
+                  placeholder={wide ? 'Receipt no., student name, or admission no.' : 'Receipt, name or admission no.'}
+                  placeholderTextColor={muted}
+                  value={searchQuery}
+                  onChangeText={setSearchQuery}
+                  onFocus={() => setSearchFocused(true)}
+                  onBlur={() => setSearchFocused(false)}
+                  returnKeyType="search"
+                />
+              </TourTarget>
+              {searchQuery.length > 0 && (
+                <Pressable accessibilityRole="button" accessibilityLabel="Clear search" onPress={() => setSearchQuery('')} hitSlop={7} style={webCursor}>
+                  <Ionicons name="close-circle" size={17} color={muted} />
+                </Pressable>
+              )}
+            </View>
+            <Pressable
+              {...(!exporting && !loading && ready ? accountsCardHover : {})}
+              accessibilityRole="button"
+              accessibilityLabel="Export receipts as CSV"
+              accessibilityState={{ busy: exporting }}
+              onPress={handleExportCsv}
+              disabled={exporting || loading || !ready}
+              style={({ pressed }) => [styles.button, styles.primaryButton, webCursor, (exporting || loading || !ready || pressed) && styles.pressed]}
+            >
+              {exporting ? <ActivityIndicator size="small" color="#FFFFFF" /> : <Ionicons name="download-outline" size={16} color={accountsPalette.gold} />}
+              <Text style={styles.primaryText}>{exporting ? 'Exporting…' : wide ? 'Export CSV' : 'CSV'}</Text>
+            </Pressable>
+          </View>
+        </TourTarget>
+        <View style={styles.filterBar}>
+          <TourTarget id="accounts.receipts.filters" native>
+            <View style={styles.chipRow}>
+              {CATEGORIES.map((category) => {
+                const selected = selectedFilter === category;
+                return (
+                  <Pressable
+                    key={category}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected }}
+                    onPress={() => setSelectedFilter(category)}
+                    style={[styles.chip, selected && styles.chipSelected, webCursor]}
+                  >
+                    <Text style={[styles.chipText, selected && styles.chipTextSelected]}>{category}</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </TourTarget>
+          {!loading && !loadFailed && ready && (
+            <Text accessibilityLiveRegion="polite" style={styles.count}>
+              {filteredReceipts.length} {filteredReceipts.length === 1 ? 'receipt' : 'receipts'} shown
+            </Text>
+          )}
+        </View>
+      </View>
+    </View>
+  );
+
+  const emptyText = !ready
+    ? { title: 'Enter a complete date range', detail: 'Use YYYY-MM-DD for both dates.', action: 'Edit range', onPress: () => setFiltersExpanded(true) }
+    : loadFailed
+      ? { title: 'Could not load receipts', detail: 'Try loading receipts for this date range again.', action: 'Try again', onPress: loadData }
+      : receipts.length > 0 && hasSearchFilters
+        ? { title: 'No matching receipts', detail: 'Try another receipt number, name, or category.', action: 'Clear filters', onPress: clearSearchFilters }
+        : { title: 'No receipts in this range', detail: 'Choose another date range to look for receipts.', action: 'Edit range', onPress: () => setFiltersExpanded(true) };
+
+  const empty = loading && ready ? (
+    <View style={styles.loading}>
+      <LogoLoader size={48} color={accent} />
+      <Text style={styles.metaText}>Loading receipts…</Text>
+    </View>
+  ) : (
+    <View style={styles.empty}>
+      <View style={styles.emptyIcon}>
+        <Ionicons name={hasSearchFilters ? 'search-outline' : 'receipt-outline'} size={25} color={accent} />
+      </View>
+      <View style={styles.emptyCopy}>
+        <Text accessibilityRole="header" style={styles.emptyTitle}>{emptyText.title}</Text>
+        <Text style={styles.metaText}>{emptyText.detail}</Text>
+        <Pressable
+          {...accountsCardHover}
+          accessibilityRole="button"
+          onPress={emptyText.onPress}
+          style={({ pressed }) => [styles.button, styles.emptyButton, webCursor, pressed && styles.pressed]}
+        >
+          <Text style={styles.buttonText}>{emptyText.action}</Text>
+        </Pressable>
+      </View>
+    </View>
+  );
+
+  return (
+    <TourTarget id="screen.accounts-receipts.overview" native>
+      <View style={styles.container}>
+        <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
+        {!shellActive && <AdminHeader title="Receipts" showBackButton />}
+        <FlatList
+          data={loading || loadFailed || !ready ? [] : filteredReceipts}
+          renderItem={renderReceiptItem}
+          keyExtractor={(item) => item.id}
+          renderScrollComponent={renderReceiptScroll}
+          contentContainerStyle={styles.content}
+          keyboardShouldPersistTaps="handled"
+          ListHeaderComponent={header}
+          ListEmptyComponent={empty}
+          initialNumToRender={12}
+          maxToRenderPerBatch={10}
+          removeClippedSubviews={Platform.OS === 'android'}
+        />
+      </View>
+    </TourTarget>
+  );
 }
-const getStyles = (theme: Theme, isDark: boolean) => StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: isDark ? '#0F1117' : '#F8FAFC'
-  },
-  content: {
-    flex: 1,
-    paddingHorizontal: 20
-  },
-  filterToggle: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginTop: 16,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    borderRadius: 14,
-  },
-  filterToggleLeft: { flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1, paddingRight: 8 },
-  filterToggleText: { fontSize: 13, fontWeight: '700' },
-  filterPanel: {
-    marginTop: 8,
-    borderRadius: 16,
-    padding: 14,
-    gap: 12,
-  },
-  filterLabel: {
-    fontSize: 10,
-    fontWeight: '800',
-    letterSpacing: 0.5,
-    marginBottom: 4,
-  },
-  dateRow: { flexDirection: 'row', gap: 10 },
-  dateCell: { flex: 1 },
-  inputFrame: {
-    borderRadius: 14,
-    padding: 4,
-    position: 'relative',
-  },
-  dateInput: {
-    paddingHorizontal: 12,
-    fontSize: 14,
-    fontWeight: '500',
-  },
-  chipRow: { gap: 8, paddingVertical: 4 },
-  collectorChip: {
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 18,
-  },
-  collectorChipText: {
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  selfCollectorNote: {
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  totalBanner: {
-    marginTop: 14,
-    borderRadius: 16,
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  totalLabel: {
-    fontSize: 12,
-    fontWeight: '800',
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
-  },
-  totalValue: {
-    fontSize: 22,
-    fontWeight: '800',
-  },
-  downloadBtn: {
-    marginTop: 12,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    paddingVertical: 12,
-    borderRadius: 14,
-    backgroundColor: '#059669',
-  },
-  downloadBtnText: {
-    color: '#fff',
-    fontSize: 13,
-    fontWeight: '800',
-  },
-  searchContainerFrame: {
-    backgroundColor: isDark ? '#2A3142' : '#EEF1F8',
-    borderRadius: 24,
-    marginTop: 20,
-    borderTopWidth: 1.5,
-    borderTopColor: isDark ? 'rgba(255,255,255,0.15)' : 'rgba(255,255,255,0.9)',
-    borderBottomWidth: 3,
-    borderBottomColor: isDark ? 'rgba(0,0,0,0.5)' : 'rgba(76,90,120,0.18)',
-    shadowColor: isDark ? '#000' : '#6B7A99',
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: isDark ? 0.25 : 0.15,
-    shadowRadius: 12,
-    elevation: 3,
-    padding: 4,
-    position: 'relative',
-  },
-  searchContainerFrameFocused: {
-    backgroundColor: isDark ? '#2D3547' : '#EAF2FF',
-  },
-  searchRecessedWell: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: isDark ? '#0A0B12' : '#D5E0ED',
-    paddingHorizontal: 14,
-    height: 44,
-    borderRadius: 20,
-    borderWidth: 0,
-    borderTopWidth: 1.5,
-    borderTopColor: isDark ? 'rgba(0,0,0,0.4)' : 'rgba(0,0,0,0.08)',
-    borderBottomWidth: 1,
-    borderBottomColor: isDark ? 'rgba(255,255,255,0.08)' : '#FFFFFF',
-    zIndex: 2,
-  },
-  searchRecessedWellFocused: {
-    backgroundColor: isDark ? '#08090E' : '#FFFFFF',
-  },
-  searchIcon: {
-    marginRight: 10
-  },
-  searchInput: {
-    flex: 1,
-    fontSize: 15,
-    fontWeight: '500',
-    color: isDark ? '#F9FAFB' : '#111827',
-  },
-  filterContainer: {
-    marginTop: 15,
-    marginBottom: 10
-  },
-  filterChip: {
-    paddingHorizontal: 15,
-    paddingVertical: 8,
-    borderRadius: 20,
-  },
-  filterText: {
-    fontSize: 13,
-    fontWeight: '700'
-  },
-  receiptCard: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    backgroundColor: isDark ? '#1C1F2A' : '#FFFFFF',
-    borderRadius: 20,
-    padding: 16,
-    marginTop: 14,
-    borderWidth: 0,
-    borderTopWidth: 1.5,
-    borderTopColor: isDark ? 'rgba(255,255,255,0.12)' : 'rgba(255,255,255,0.85)',
-    borderBottomWidth: 3.5,
-    borderBottomColor: isDark ? 'rgba(0,0,0,0.45)' : 'rgba(76,90,120,0.06)',
-    shadowColor: isDark ? '#000' : '#6B7A99',
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: isDark ? 0.22 : 0.08,
-    shadowRadius: 10,
-    elevation: 3,
-    position: 'relative',
-  },
-  receiptLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12
-  },
-  iconBox: {
-    width: 42,
-    height: 42,
-    borderRadius: 12,
-    justifyContent: 'center',
-    alignItems: 'center'
-  },
-  studentName: {
-    fontSize: 15,
-    fontWeight: 'bold',
-    color: isDark ? '#F9FAFB' : '#111827'
-  },
-  receiptDetails: {
-    fontSize: 12,
-    color: isDark ? 'rgba(255,255,255,0.5)' : '#6B7280',
-    marginTop: 2
-  },
-  collectorText: {
-    fontSize: 11,
-    color: isDark ? 'rgba(255,255,255,0.4)' : '#8B94A0',
-    marginTop: 2,
-    fontWeight: '600',
-  },
-  receiptRight: {
-    alignItems: 'flex-end'
-  },
-  amount: {
-    fontSize: 16,
-    fontWeight: 'bold',
-    color: isDark ? '#F9FAFB' : '#111827'
-  },
-  date: {
-    fontSize: 11,
-    color: isDark ? 'rgba(255,255,255,0.4)' : '#8B94A0',
-    marginTop: 2
-  },
-  typeBadge: {
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
-  },
-  emptyText: {
-    textAlign: 'center',
-    marginTop: 40,
-    fontSize: 15,
-    fontWeight: '600',
-  },
-});
+
+const getStyles = (isDark: boolean) => {
+  const surface = isDark ? accountsPalette.nightPanel : '#FFFFFF';
+  const canvas = isDark ? accountsPalette.nightCanvas : accountsPalette.canvas;
+  const border = isDark ? accountsPalette.nightBorder : accountsPalette.border;
+  const muted = isDark ? accountsPalette.nightMuted : accountsPalette.muted;
+  const text = isDark ? '#F8F4FB' : '#191120';
+  const accent = isDark ? '#DFC2F3' : accountsPalette.plum;
+  const selected = isDark ? accountsPalette.nightSelected : accountsPalette.selected;
+
+  return StyleSheet.create({
+    container: { flex: 1, backgroundColor: canvas },
+    content: { paddingHorizontal: 14, paddingTop: 10, paddingBottom: 30, width: '100%', maxWidth: 1440, alignSelf: 'center' },
+    workspaceHeader: { gap: 8, marginBottom: 9 },
+    rangeBanner: {
+      flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between',
+      paddingHorizontal: 12, paddingVertical: 8, columnGap: 16, rowGap: 7,
+      borderRadius: 14, borderTopWidth: 2, borderTopColor: accountsPalette.accent,
+    },
+    rangeCopy: { flexGrow: 1, flexShrink: 1, flexDirection: 'row', alignItems: 'center', gap: 8 },
+    rangeText: { flexShrink: 1, minWidth: 0 },
+    rangeTitle: { color: '#FFFFFF', fontSize: 15, fontWeight: '800', lineHeight: 20 },
+    rangeScope: { color: '#F1E6F7', fontSize: 11, fontWeight: '600', lineHeight: 15 },
+    rangeActions: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 7 },
+    rangeActionsCompact: { width: '100%', justifyContent: 'space-between' },
+    rangeTotal: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8, backgroundColor: 'rgba(255,255,255,0.13)' },
+    totalValue: { color: accountsPalette.gold, fontSize: 17, fontWeight: '800', fontVariant: ['tabular-nums'] },
+    rangePanel: { gap: 7, padding: 10, borderRadius: 12, borderWidth: 1, backgroundColor: surface, borderColor: border },
+    dateRow: { flexDirection: 'row', gap: 8 },
+    dateCell: { flex: 1, minWidth: 0, gap: 4 },
+    dateInput: {
+      minHeight: 40, paddingHorizontal: 8, borderWidth: 1, borderRadius: 8, borderColor: border,
+      backgroundColor: canvas, color: text, fontSize: 13, fontVariant: ['tabular-nums'],
+    },
+    label: { color: accent, fontSize: 12, fontWeight: '700' },
+    collectorOptions: { gap: 5 },
+    toolbar: { padding: 7, gap: 6, borderRadius: 12, borderWidth: 1, backgroundColor: surface, borderColor: border },
+    searchRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+    search: {
+      flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 42,
+      paddingHorizontal: 9, borderRadius: 9, backgroundColor: canvas, borderWidth: 1, borderColor: border,
+    },
+    searchFocused: { borderColor: accent },
+    searchInput: { flex: 1, minWidth: 0, fontSize: 13, fontWeight: '500', color: text, paddingHorizontal: 0 },
+    filterBar: {
+      flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between',
+      rowGap: 5, columnGap: 10,
+    },
+    chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 4, flexShrink: 1 },
+    chip: { minHeight: 31, justifyContent: 'center', borderRadius: 7, borderWidth: 1, borderColor: border, paddingHorizontal: 8, backgroundColor: surface },
+    chipSelected: { borderColor: accountsPalette.plum, backgroundColor: accountsPalette.plum },
+    chipText: { color: muted, fontSize: 12, fontWeight: '700' },
+    chipTextSelected: { color: '#FFFFFF' },
+    count: { fontSize: 12, fontWeight: '700', color: muted },
+    button: {
+      flexDirection: 'row', alignItems: 'center', justifyContent: 'center', minHeight: 42, gap: 6,
+      paddingHorizontal: 10, borderRadius: 9, flexShrink: 0,
+    },
+    dateButton: { backgroundColor: accountsPalette.gold },
+    dateButtonText: { color: accountsPalette.ink, fontSize: 12, fontWeight: '800' },
+    primaryButton: { backgroundColor: accountsPalette.plum },
+    primaryText: { color: '#FFFFFF', fontSize: 12, fontWeight: '800' },
+    buttonText: { color: accent, fontSize: 12, fontWeight: '800' },
+    pressed: { opacity: 0.72 },
+    receiptCard: { padding: 9, marginBottom: 7, borderWidth: 1, borderRadius: 12, backgroundColor: surface, borderColor: border },
+    receiptMain: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 7 },
+    receiptMainWide: { flexWrap: 'nowrap', gap: 14 },
+    receiptIdentity: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 8 },
+    receiptIdentityCompact: { flexBasis: '100%' },
+    iconBox: { width: 34, height: 34, borderRadius: 9, alignItems: 'center', justifyContent: 'center', backgroundColor: selected },
+    nameBlock: { flex: 1, minWidth: 0, gap: 2 },
+    studentName: { color: text, fontSize: 15, fontWeight: '800' },
+    metaText: { color: muted, fontSize: 12, lineHeight: 17 },
+    receiptMeta: { flex: 1, minWidth: 0, gap: 2 },
+    receiptTags: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 5 },
+    receiptNumber: { color: accent, fontSize: 12, fontWeight: '800', flexShrink: 1 },
+    typeBadge: { color: muted, backgroundColor: canvas, borderRadius: 6, paddingHorizontal: 6, paddingVertical: 3, fontSize: 10, fontWeight: '700', textTransform: 'uppercase' },
+    receiptActions: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 9 },
+    receiptActionsWide: { minWidth: 164, justifyContent: 'flex-end' },
+    amount: { color: isDark ? '#A7F3D0' : '#087856', fontSize: 16, fontWeight: '800', fontVariant: ['tabular-nums'], flexShrink: 1 },
+    printButton: { backgroundColor: selected },
+    loading: { paddingVertical: 22, alignItems: 'center', gap: 6 },
+    empty: {
+      flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 12, padding: 18,
+      borderRadius: 13, borderWidth: 1, backgroundColor: surface, borderColor: border,
+    },
+    emptyIcon: { width: 47, height: 47, borderRadius: 12, backgroundColor: selected, alignItems: 'center', justifyContent: 'center' },
+    emptyCopy: { flexShrink: 1, gap: 4 },
+    emptyTitle: { color: text, fontSize: 16, fontWeight: '800' },
+    emptyButton: { alignSelf: 'flex-start', marginTop: 3, backgroundColor: selected },
+  });
+};

@@ -1,6 +1,6 @@
 import { Platform } from 'react-native';
 import type { SchoolTheme } from '../theme/types';
-import { schoolColorWithAlpha } from '../constants/schoolConfig';
+import { SCHOOL_CONFIG, schoolColorWithAlpha, schoolTheme } from '../constants/schoolConfig';
 
 export const clayTokens = {
   colors: {
@@ -101,6 +101,23 @@ export const clayTokens = {
  *  - 60fps Android: Elevation <= 6, zero blur in scroll, max 1 gradient
  * ───────────────────────────────────────────────────────────────────────────── */
 
+export const accountsPalette = {
+  ink: SCHOOL_CONFIG.theme.ribbonGradient[0],
+  primary: SCHOOL_CONFIG.theme.ribbonGradient[1],
+  plum: schoolTheme.light.colors.primaryDark,
+  gold: SCHOOL_CONFIG.theme.ribbonTagline,
+  accent: SCHOOL_CONFIG.theme.accent,
+  canvas: '#F8F6FA',
+  nightCanvas: '#17131C',
+  nightPanel: '#241D2C',
+  border: '#E4DDE9',
+  nightBorder: '#44384F',
+  muted: '#64586F',
+  nightMuted: '#C9BBD3',
+  selected: '#F0E6F7',
+  nightSelected: '#3D294B',
+} as const;
+
 export interface DashboardTokens {
   mode: 'clay' | 'glass';
   isDark: boolean;
@@ -185,8 +202,8 @@ export function getDashboardTokens(theme: SchoolTheme, isDark: boolean): Dashboa
   const isWeb = Platform.OS === 'web';
 
   const cardRestWeb = isDark
-    ? '0 10px 24px -8px rgba(0,0,0,0.65), 0 2px 6px rgba(0,0,0,0.4), inset 0 1px 1px rgba(255,255,255,0.08)'
-    : '0 14px 28px -12px rgba(148,163,184,0.38), 0 3px 8px -2px rgba(148,163,184,0.18), inset 0 1px 1.5px rgba(255,255,255,0.95), inset 0 -2px 4px rgba(148,163,184,0.12)';
+    ? '0 3px 10px rgba(0,0,0,0.16)'
+    : '0 3px 12px -6px rgba(16,47,57,0.16)';
 
   const cardPressedWeb = isDark
     ? '0 4px 10px -4px rgba(0,0,0,0.6), inset 0 2px 4px rgba(0,0,0,0.4)'
@@ -234,17 +251,17 @@ export function getDashboardTokens(theme: SchoolTheme, isDark: boolean): Dashboa
       },
     },
     colors: {
-      canvas: theme.colors.background,
-      surface: isDark ? 'rgba(21, 29, 45, 0.78)' : '#FFFFFF',
+      canvas: isDark ? accountsPalette.nightCanvas : accountsPalette.canvas,
+      surface: isDark ? accountsPalette.nightPanel : '#FFFFFF',
       surfaceElevated: isDark ? '#1A2332' : '#F4F7FD',
-      surfaceBorder: isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(255, 255, 255, 0.85)',
+      surfaceBorder: isDark ? accountsPalette.nightBorder : accountsPalette.border,
       surfaceBorderHighlight: isDark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(255, 255, 255, 0.95)',
       surfaceShadow: isDark ? '#000000' : '#94A3B8',
       innerPanel: isDark ? 'rgba(15, 23, 42, 0.55)' : 'rgba(241, 245, 249, 0.75)',
       innerBorder: isDark ? 'rgba(255, 255, 255, 0.06)' : 'rgba(148, 163, 184, 0.15)',
       textPrimary: theme.colors.textPrimary || (isDark ? '#FFFFFF' : '#0F172A'),
       textSecondary: theme.colors.textSecondary || (isDark ? '#94A3B8' : '#64748B'),
-      textMuted: theme.colors.textMuted || (isDark ? '#64748B' : '#94A3B8'),
+      textMuted: isDark ? accountsPalette.nightMuted : accountsPalette.muted,
       textInverse: isDark ? '#0F172A' : '#FFFFFF',
       brand: {
         primary: brandPrimary,
@@ -255,7 +272,7 @@ export function getDashboardTokens(theme: SchoolTheme, isDark: boolean): Dashboa
         gradient: [brandPrimary, brandDark],
       },
       semantic: {
-        success: theme.colors.success,
+        success: isDark ? theme.colors.success : '#087856',
         successSoft: isDark ? 'rgba(16, 185, 129, 0.18)' : 'rgba(16, 185, 129, 0.10)',
         successBorder: isDark ? 'rgba(16, 185, 129, 0.32)' : 'rgba(16, 185, 129, 0.22)',
         successGradient: [theme.colors.success, '#059669'],
@@ -263,7 +280,7 @@ export function getDashboardTokens(theme: SchoolTheme, isDark: boolean): Dashboa
         dangerSoft: isDark ? 'rgba(239, 68, 68, 0.18)' : 'rgba(239, 68, 68, 0.10)',
         dangerBorder: isDark ? 'rgba(239, 68, 68, 0.32)' : 'rgba(239, 68, 68, 0.22)',
         dangerGradient: [theme.colors.danger, '#DC2626'],
-        warning: theme.colors.warning,
+        warning: isDark ? theme.colors.warning : '#955A0C',
         warningSoft: isDark ? 'rgba(245, 158, 11, 0.18)' : 'rgba(245, 158, 11, 0.10)',
         warningBorder: isDark ? 'rgba(245, 158, 11, 0.32)' : 'rgba(245, 158, 11, 0.22)',
         warningGradient: [theme.colors.warning, '#D97706'],

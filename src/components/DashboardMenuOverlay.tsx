@@ -28,6 +28,8 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useTheme } from '../hooks/useTheme';
 import { SCHOOL_NAME } from '../constants/school';
 import * as Haptics from '../utils/haptics';
+import { accountsPalette } from '../styles/clayTokens';
+import { schoolColorWithAlpha } from '../constants/schoolConfig';
 import { usePathname } from 'expo-router';
 
 export interface MenuActionItem {
@@ -41,6 +43,7 @@ export interface MenuActionItem {
 }
 
 interface DashboardMenuOverlayProps {
+  accountsAppearance?: boolean;
   isOpen: boolean;
   onClose: () => void;
   activeRoute: string | null;
@@ -203,6 +206,7 @@ function MobileSubItem({
   isActive,
   isDark,
   meta,
+  accountsAppearance,
   styles,
   onPress,
 }: {
@@ -210,6 +214,7 @@ function MobileSubItem({
   isActive: boolean;
   isDark: boolean;
   meta: CategoryMeta;
+  accountsAppearance: boolean;
   styles: ReturnType<typeof createStyles>;
   onPress: () => void;
 }) {
@@ -218,7 +223,7 @@ function MobileSubItem({
     transform: [{ scale: scale.value }],
   }));
   const showBadge = item.badge !== undefined && item.badge > 0;
-  const [g0, g1] = item.gradient?.length === 2 ? item.gradient : meta.gradient;
+  const [g0, g1] = !accountsAppearance && item.gradient?.length === 2 ? item.gradient : meta.gradient;
 
   return (
     <Pressable
@@ -289,7 +294,7 @@ function MobileSubItem({
               {
                 backgroundColor: isActive
                   ? 'rgba(255,255,255,0.24)'
-                  : meta.accentDeep,
+                  : accountsAppearance ? accountsPalette.primary : meta.accentDeep,
               },
             ]}
           >
@@ -302,6 +307,7 @@ function MobileSubItem({
 }
 
 function MobileCategorySection({
+  accountsAppearance,
   category,
   items,
   expanded,
@@ -311,6 +317,7 @@ function MobileCategorySection({
   onItemPress,
   styles,
 }: {
+  accountsAppearance: boolean;
   category: string;
   items: MenuActionItem[];
   expanded: boolean;
@@ -320,7 +327,15 @@ function MobileCategorySection({
   onItemPress: (route: string) => void;
   styles: ReturnType<typeof createStyles>;
 }) {
-  const meta = getCategoryMeta(category);
+  const categoryMeta = getCategoryMeta(category);
+  const meta: CategoryMeta = accountsAppearance ? {
+    ...categoryMeta,
+    accent: accountsPalette.primary,
+    accentDeep: isDark ? accountsPalette.gold : accountsPalette.plum,
+    gradient: [accountsPalette.plum, accountsPalette.primary],
+    soft: schoolColorWithAlpha(accountsPalette.primary, 0.08),
+    softDark: schoolColorWithAlpha(accountsPalette.primary, 0.18),
+  } : categoryMeta;
   const hasActive = items.some((it) => routeIsActive(activeRoute, it.route));
   const badgeTotal = items.reduce((sum, it) => sum + (it.badge && it.badge > 0 ? it.badge : 0), 0);
   const chevron = useSharedValue(expanded ? 1 : 0);
@@ -393,7 +408,7 @@ function MobileCategorySection({
         </View>
 
         {badgeTotal > 0 ? (
-          <View style={[styles.badge, { backgroundColor: meta.accentDeep }]}>
+          <View style={[styles.badge, { backgroundColor: accountsAppearance ? accountsPalette.primary : meta.accentDeep }]}>
             <Text style={styles.badgeText}>{badgeTotal > 99 ? '99+' : badgeTotal}</Text>
           </View>
         ) : (
@@ -433,6 +448,7 @@ function MobileCategorySection({
             <MobileSubItem
               key={item.route}
               item={item}
+              accountsAppearance={accountsAppearance}
               isActive={routeIsActive(activeRoute, item.route)}
               isDark={isDark}
               meta={meta}
@@ -453,6 +469,7 @@ export default function DashboardMenuOverlay({
   isOpen,
   onClose,
   activeRoute: propActiveRoute,
+  accountsAppearance = false,
   items,
   onItemPress,
 }: DashboardMenuOverlayProps) {
@@ -534,31 +551,39 @@ export default function DashboardMenuOverlay({
           exiting={SlideOutLeft.duration(240)}
           style={styles.drawerContainer}
         >
-          <LinearGradient
-            colors={isDark ? ['#070B14', '#0F172A'] : ['#E8EEF8', '#F3F6FC']}
-            style={StyleSheet.absoluteFill}
-          />
-          <BlurView
-            tint={isDark ? 'dark' : 'light'}
-            intensity={isDark ? 40 : 50}
-            style={[
-              StyleSheet.absoluteFill,
-              styles.drawerSurface,
-              { backgroundColor: isDark ? 'rgba(8,12,20,0.55)' : 'rgba(255,255,255,0.35)' },
-            ]}
-          />
+          {accountsAppearance ? (
+            <View style={[StyleSheet.absoluteFill, {
+              backgroundColor: isDark ? accountsPalette.nightPanel : accountsPalette.canvas,
+            }]} />
+          ) : (
+            <>
+              <LinearGradient
+                colors={isDark ? ['#070B14', '#0F172A'] : ['#E8EEF8', '#F3F6FC']}
+                style={StyleSheet.absoluteFill}
+              />
+              <BlurView
+                tint={isDark ? 'dark' : 'light'}
+                intensity={isDark ? 40 : 50}
+                style={[
+                  StyleSheet.absoluteFill,
+                  styles.drawerSurface,
+                  { backgroundColor: isDark ? 'rgba(8,12,20,0.55)' : 'rgba(255,255,255,0.35)' },
+                ]}
+              />
+            </>
+          )}
 
           <View style={styles.drawerInner}>
             <View style={styles.header}>
               <LinearGradient
-                colors={['#1E40AF', '#2563EB', '#0D9488']}
+                colors={accountsAppearance ? [accountsPalette.ink, accountsPalette.plum, accountsPalette.primary] : ['#1E40AF', '#2563EB', '#0D9488']}
                 locations={[0, 0.55, 1]}
                 start={{ x: 0, y: 0 }}
                 end={{ x: 1, y: 1 }}
                 style={styles.brandPill}
               >
                 <View style={styles.logoOrb}>
-                  <Ionicons name="school" size={18} color="#FFFFFF" />
+                  <Ionicons name={accountsAppearance ? 'wallet-outline' : 'school'} size={18} color="#FFFFFF" />
                 </View>
                 <View style={{ flex: 1, minWidth: 0 }}>
                   <Text style={styles.appName} numberOfLines={1}>
@@ -566,7 +591,7 @@ export default function DashboardMenuOverlay({
                   </Text>
                   <View style={styles.brandSubRow}>
                     <View style={styles.brandLiveDot} />
-                    <Text style={styles.appSubtitle}>Admin Console</Text>
+                    <Text style={styles.appSubtitle}>{accountsAppearance ? 'Accounts' : 'Admin Console'}</Text>
                   </View>
                 </View>
               </LinearGradient>
@@ -607,6 +632,7 @@ export default function DashboardMenuOverlay({
               <View style={styles.categoriesStack}>
                 {grouped.map((group) => (
                   <MobileCategorySection
+                    accountsAppearance={accountsAppearance}
                     key={group.key}
                     category={group.key}
                     items={group.items}

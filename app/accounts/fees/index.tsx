@@ -1,11 +1,11 @@
 import FeeCollectionAccessGate from '../../../src/components/accounts/FeeCollectionAccessGate';
-import { TourTarget } from '@/src/features/app-tour';
+import { TourScrollView, TourTarget } from '@/src/features/app-tour';
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import AppTextInput from '@/src/components/AppTextInput';
 import { styles as ds } from '@/src/theme/styles';
 
 import {
-  View, Text, StyleSheet, FlatList, TouchableOpacity, StatusBar, Pressable, Platform, ActivityIndicator, RefreshControl, ScrollView, Image, Linking, useWindowDimensions, TextInput,
+  View, Text, StyleSheet, FlatList, TouchableOpacity, StatusBar, Pressable, Platform, ActivityIndicator, RefreshControl, Image, Linking, useWindowDimensions, TextInput, type ScrollViewProps,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
@@ -24,6 +24,9 @@ import { useTheme } from '../../../src/hooks/useTheme';
 import LogoLoader from '../../../src/components/LogoLoader';
 import { useFeatures } from '../../../src/hooks/useFeatures';
 import FeeRecoveryView from '../../../src/components/FeeRecoveryView';
+import { accountsPalette } from '../../../src/styles/clayTokens';
+import { DASHBOARD_SIDEBAR_COLLAPSED, DASHBOARD_SIDEBAR_EXPANDED } from '../../../src/components/DashboardWebSidebar';
+import { accountsCardHover, accountsHoverBar, accountsHoverChip } from '../../../src/components/accounts/AccountsHoverStyles';
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 const FILTERS = ['All', 'Paid', 'Partial', 'Pending'] as const;
@@ -32,6 +35,7 @@ const VIEW_MODES = ['Students', 'Fee Recovery', 'Class Structures'] as const;
 type ViewMode = typeof VIEW_MODES[number];
 const PAGE_LIMIT = 50;
 const CACHE_TTL_MS = 60 * 1000;
+const renderFeesScroll = (props: ScrollViewProps) => <TourScrollView {...props} />;
 
 const EMPTY_COUNTS: Record<FilterType, number> = {
   All: 0,
@@ -91,9 +95,11 @@ const STATUS_CONFIG = {
 const IS_WEB = Platform.OS === 'web';
 const webCursor = IS_WEB ? ({ cursor: 'pointer' } as const) : null;
 
-const BRAND = '#6B2FA0';
-const BRAND_DARK = '#4A1A75';
-const BRAND_SOFT = 'rgba(107, 47, 160, 0.12)';
+const BRAND = accountsPalette.primary;
+const BRAND_DARK = accountsPalette.plum;
+const BRAND_SOFT = accountsPalette.selected;
+const HEADER_GOLD = accountsPalette.gold;
+const SURFACE_LIGHT = '#FFFFFF';
 
 const FILTER_ACCENT: Record<FilterType, string> = {
   All: BRAND,
@@ -102,15 +108,10 @@ const FILTER_ACCENT: Record<FilterType, string> = {
   Pending: '#EF4444',
 };
 
-const FEE_UX = {
-  pageBgLight: '#EEF0F7',
-  pageBgDark: '#0B0D14',
-  clayLight: '#F7F8FC',
-  clayDark: '#242A38',
-  surfaceLight: '#FFFFFF',
-  accent: BRAND,
-  accentDark: BRAND_DARK,
-};
+const feeSurface = (isDark: boolean) => isDark ? accountsPalette.nightPanel : SURFACE_LIGHT;
+const feeBorder = (isDark: boolean) => isDark ? accountsPalette.nightBorder : accountsPalette.border;
+const feeMuted = (isDark: boolean) => isDark ? accountsPalette.nightMuted : accountsPalette.muted;
+const feeAccent = (isDark: boolean) => isDark ? '#DFC2F3' : BRAND;
 
 const formatPhoneDisplay = (raw?: string): string | null => {
   if (!raw?.trim()) return null;
@@ -139,41 +140,33 @@ function MiniProgress({ paid, total, isDark }: { paid: number; total: number; is
   const pct = Math.round(ratio * 100);
   const color = ratio >= 1 ? '#10B981' : ratio >= 0.5 ? '#F59E0B' : '#EF4444';
   const track = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.07)';
-  const labelColor = isDark ? 'rgba(255,255,255,0.45)' : '#64748B';
 
   return (
     <View style={cardStyles.progressBlock}>
-      <View style={cardStyles.progressMeta}>
-        <Text style={[cardStyles.progressLabel, { color: labelColor }]}>Collection</Text>
-        <Text style={[cardStyles.progressPct, { color }]}>{pct}% paid</Text>
-      </View>
       <View style={[cardStyles.progressTrack, { backgroundColor: track }]}>
-        <View style={[cardStyles.progressFill, { width: `${Math.max(ratio * 100, ratio > 0 ? 4 : 0)}%`, backgroundColor: color }]} />
+        <View {...accountsHoverBar} style={[cardStyles.progressFill, { width: `${Math.max(ratio * 100, ratio > 0 ? 4 : 0)}%`, backgroundColor: color }]} />
       </View>
+      <Text style={[cardStyles.progressPct, { color: feeMuted(isDark) }]}>{pct}% paid</Text>
     </View>
   );
 }
 
 // ─── Student Card ─────────────────────────────────────────────────────────────
 const StudentCard = React.memo(function StudentCard({
-  item, index, isDark, onPress,
+  item, index, isDark, wide, onPress,
 }: {
-  item: FeeListStudent; index: number; isDark: boolean; onPress: () => void;
+  item: FeeListStudent; index: number; isDark: boolean; wide: boolean; onPress: () => void;
 }) {
-  const { width } = useWindowDimensions();
-  const wide = width >= 900;
   const pressed = useSharedValue(0);
-  const hover = useSharedValue(0);
   const animStyle = useAnimatedStyle(() => ({
-    transform: [
-      { translateY: interpolate(hover.value, [0, 1], [0, -3]) },
-      { scale: interpolate(pressed.value, [0, 1], [1, 0.985]) },
-    ],
+    transform: [{ scale: interpolate(pressed.value, [0, 1], [1, 0.985]) }],
   }));
 
   const s = (STATUS_CONFIG[item.status as keyof typeof STATUS_CONFIG] ?? STATUS_CONFIG.Pending)[isDark ? 'dark' : 'light'];
   const textPri = isDark ? '#F9FAFB' : '#0F172A';
-  const textSec = isDark ? 'rgba(255,255,255,0.5)' : '#64748B';
+  const textSec = feeMuted(isDark);
+  const paidColor = isDark ? STATUS_CONFIG.Paid.dark.text : STATUS_CONFIG.Paid.light.text;
+  const dueColor = isDark ? STATUS_CONFIG.Pending.dark.text : STATUS_CONFIG.Pending.light.text;
   const chipBg = isDark ? 'rgba(0,0,0,0.22)' : 'rgba(255,255,255,0.78)';
   const chipBorder = isDark ? 'rgba(255,255,255,0.06)' : 'rgba(76,90,120,0.08)';
   const phoneDisplay = formatPhoneDisplay(item.fatherMobile);
@@ -189,50 +182,44 @@ const StudentCard = React.memo(function StudentCard({
     Linking.openURL(dialUri).catch(() => {});
   }, [dialUri]);
 
+  const statusBadge = (
+    <View {...accountsHoverChip} style={[cardStyles.statusBadge, { backgroundColor: s.bg }]}>
+      <View style={[cardStyles.statusDot, { backgroundColor: s.dot }]} />
+      <Text style={[cardStyles.statusText, { color: s.text }]}>{item.status}</Text>
+    </View>
+  );
+  const actionColor = due > 0 ? feeAccent(isDark) : textSec;
+  const ledgerAction = (
+    <View {...accountsHoverChip} style={[cardStyles.openHint, {
+      backgroundColor: isDark ? accountsPalette.nightSelected : BRAND_SOFT,
+    }]}>
+      <Text style={[cardStyles.openHintText, { color: actionColor }]}>{collectLabel}</Text>
+      <Ionicons name="arrow-forward" size={13} color={actionColor} />
+    </View>
+  );
+
   return (
     <Animated.View
       entering={FadeInDown.delay(Math.min(index, 8) * 45).duration(320).springify()}
       style={animStyle}
     >
       <Pressable
+        {...accountsCardHover}
         style={[
           cardStyles.card,
           webCursor,
           {
-            backgroundColor: isDark ? FEE_UX.clayDark : FEE_UX.surfaceLight,
-            borderTopWidth: 1.5,
-            borderTopColor: isDark ? 'rgba(255,255,255,0.14)' : 'rgba(255,255,255,0.98)',
-            borderBottomWidth: 2.5,
-            borderBottomColor: isDark ? 'rgba(0,0,0,0.45)' : 'rgba(76,90,120,0.14)',
+            backgroundColor: feeSurface(isDark),
             borderWidth: 1,
-            borderColor: isDark ? 'rgba(255,255,255,0.04)' : 'rgba(76,90,120,0.05)',
-            shadowColor: isDark ? '#000' : '#6B7A99',
-            shadowOffset: { width: 0, height: 8 },
-            shadowOpacity: isDark ? 0.28 : 0.14,
-            shadowRadius: 16,
-            elevation: 3,
+            borderColor: feeBorder(isDark),
           },
         ]}
         onPress={onPress}
-        onHoverIn={() => { hover.value = withSpring(1, { damping: 18, stiffness: 220 }); }}
-        onHoverOut={() => { hover.value = withSpring(0, { damping: 18, stiffness: 220 }); }}
         onPressIn={() => { pressed.value = withSpring(1, { damping: 18, stiffness: 220 }); }}
         onPressOut={() => { pressed.value = withSpring(0, { damping: 18, stiffness: 220 }); }}
         accessibilityRole="button"
         accessibilityLabel={`${item.name}, ${item.status}, ${collectLabel}`}
       >
-        <View style={[StyleSheet.absoluteFill, { borderRadius: 22, overflow: 'hidden' }]} pointerEvents="none">
-          <LinearGradient
-            colors={isDark
-              ? ['rgba(255,255,255,0.10)', 'rgba(255,255,255,0)']
-              : ['rgba(255,255,255,0.72)', 'rgba(255,255,255,0)']}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 0.55, y: 0.95 }}
-            style={StyleSheet.absoluteFill}
-          />
-          <View style={[cardStyles.statusWash, { backgroundColor: `${s.dot}${isDark ? '14' : '0D'}` }]} />
-        </View>
-
         <View style={[cardStyles.accent, { backgroundColor: s.dot }]} />
 
         <View style={[cardStyles.inner, wide && cardStyles.innerWide]}>
@@ -248,6 +235,7 @@ const StudentCard = React.memo(function StudentCard({
                 ]}
               >
                 <View
+                  {...accountsHoverChip}
                   style={[
                     cardStyles.avatarWrap,
                     {
@@ -275,12 +263,7 @@ const StudentCard = React.memo(function StudentCard({
                   <Text style={[cardStyles.name, { color: textPri }]} numberOfLines={1}>
                     {item.name}
                   </Text>
-                  {!wide ? (
-                    <View style={[cardStyles.statusBadge, { backgroundColor: s.bg }]}>
-                      <View style={[cardStyles.statusDot, { backgroundColor: s.dot }]} />
-                      <Text style={[cardStyles.statusText, { color: s.text }]}>{item.status}</Text>
-                    </View>
-                  ) : null}
+                  {!wide && statusBadge}
                 </View>
 
                 {item.parentLine ? (
@@ -295,72 +278,49 @@ const StudentCard = React.memo(function StudentCard({
 
                 <View style={cardStyles.metaRow}>
                   {item.admissionNo ? (
-                    <View style={[cardStyles.metaTag, { backgroundColor: chipBg, borderColor: chipBorder }]}>
+                    <View {...accountsHoverChip} style={[cardStyles.metaTag, { backgroundColor: chipBg, borderColor: chipBorder }]}>
                       <Ionicons name="id-card-outline" size={11} color={textSec} />
-                      <Text style={[cardStyles.metaTagText, { color: textSec }]}>#{item.admissionNo}</Text>
+                      <Text {...accountsHoverChip} style={[cardStyles.metaTagText, { color: textSec }]}>#{item.admissionNo}</Text>
                     </View>
                   ) : null}
                   {item.class ? (
-                    <View style={[cardStyles.metaTag, { backgroundColor: chipBg, borderColor: chipBorder }]}>
+                    <View {...accountsHoverChip} style={[cardStyles.metaTag, { backgroundColor: chipBg, borderColor: chipBorder }]}>
                       <Ionicons name="school-outline" size={11} color={textSec} />
-                      <Text style={[cardStyles.metaTagText, { color: textSec }]}>Class {item.class}</Text>
+                      <Text {...accountsHoverChip} style={[cardStyles.metaTagText, { color: textSec }]}>Class {item.class}</Text>
                     </View>
                   ) : null}
-                </View>
-
-                {phoneDisplay ? (
-                  <Pressable
-                    onPress={handleCall}
-                    hitSlop={8}
-                    style={[
-                      cardStyles.phoneChip,
-                      {
-                        backgroundColor: isDark ? 'rgba(59,130,246,0.16)' : 'rgba(59,130,246,0.10)',
-                        borderColor: isDark ? 'rgba(96,165,250,0.28)' : 'rgba(59,130,246,0.22)',
-                      },
-                    ]}
-                  >
-                    <View style={[cardStyles.phoneIconWrap, { backgroundColor: isDark ? 'rgba(59,130,246,0.28)' : '#DBEAFE' }]}>
-                      <Ionicons name="call" size={11} color="#2563EB" />
+                  {phoneDisplay ? (
+                    <Pressable
+                      {...accountsHoverChip}
+                      onPress={handleCall}
+                      hitSlop={8}
+                      style={[
+                        cardStyles.metaTag,
+                        cardStyles.phoneChip,
+                        {
+                          backgroundColor: isDark ? accountsPalette.nightSelected : BRAND_SOFT,
+                          borderColor: feeBorder(isDark),
+                        },
+                      ]}
+                    >
+                      <Ionicons name="call-outline" size={12} color={feeAccent(isDark)} />
+                      <Text style={[cardStyles.phoneText, { color: feeAccent(isDark) }]} numberOfLines={1}>
+                        {phoneDisplay}
+                      </Text>
+                    </Pressable>
+                  ) : (
+                    <View {...accountsHoverChip} style={[cardStyles.metaTag, { backgroundColor: chipBg, borderColor: chipBorder }]}>
+                      <Ionicons name="call-outline" size={12} color={textSec} />
+                      <Text style={[cardStyles.metaTagText, { color: textSec }]}>No phone on file</Text>
                     </View>
-                    <Text style={[cardStyles.phoneText, { color: isDark ? '#93C5FD' : '#1D4ED8' }]} numberOfLines={1}>
-                      {phoneDisplay}
-                    </Text>
-                  </Pressable>
-                ) : (
-                  <View style={[cardStyles.phoneChip, cardStyles.phoneChipMuted, { backgroundColor: chipBg, borderColor: chipBorder }]}>
-                    <Ionicons name="call-outline" size={12} color={textSec} />
-                    <Text style={[cardStyles.phoneMutedText, { color: textSec }]}>No phone on file</Text>
-                  </View>
-                )}
+                  )}
+                </View>
               </View>
             </View>
           </View>
 
           <View style={[cardStyles.financeCol, wide && cardStyles.financeColWide]}>
-            {wide ? (
-              <View style={cardStyles.financeTop}>
-                <View style={[cardStyles.statusBadge, { backgroundColor: s.bg }]}>
-                  <View style={[cardStyles.statusDot, { backgroundColor: s.dot }]} />
-                  <Text style={[cardStyles.statusText, { color: s.text }]}>{item.status}</Text>
-                </View>
-                <View style={[
-                  cardStyles.openHint,
-                  {
-                    backgroundColor: due > 0
-                      ? (isDark ? 'rgba(107,47,160,0.22)' : BRAND_SOFT)
-                      : (isDark ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.05)'),
-                  },
-                ]}>
-                  <Text style={[cardStyles.openHintText, { color: due > 0 ? (isDark ? '#E9D5FF' : BRAND) : (isDark ? '#E2E8F0' : '#475569') }]}>
-                    {collectLabel}
-                  </Text>
-                  <Ionicons name={due > 0 ? 'cash-outline' : 'arrow-forward'} size={12} color={due > 0 ? BRAND : '#64748B'} />
-                </View>
-              </View>
-            ) : null}
-
-            <View style={[cardStyles.figRow, { backgroundColor: isDark ? 'rgba(0,0,0,0.20)' : 'rgba(255,255,255,0.62)' }]}>
+            <View style={[cardStyles.figRow, { backgroundColor: isDark ? 'rgba(0,0,0,0.20)' : 'rgba(107,47,160,0.04)' }]}>
               <FigCell
                 icon="wallet-outline"
                 label="Total"
@@ -374,7 +334,7 @@ const StudentCard = React.memo(function StudentCard({
                 icon="checkmark-circle-outline"
                 label="Collected"
                 value={`₹${paid.toLocaleString('en-IN')}`}
-                color="#059669"
+                color={paidColor}
                 sec={textSec}
                 iconTint="#10B981"
               />
@@ -383,21 +343,24 @@ const StudentCard = React.memo(function StudentCard({
                 icon="alert-circle-outline"
                 label="Due"
                 value={`₹${due.toLocaleString('en-IN')}`}
-                color={due > 0 ? '#DC2626' : '#059669'}
+                color={due > 0 ? dueColor : paidColor}
                 sec={textSec}
                 iconTint={due > 0 ? '#EF4444' : '#10B981'}
                 emphasize={due > 0}
               />
             </View>
 
-            <MiniProgress paid={paid} total={total} isDark={isDark} />
+            <View style={cardStyles.progressRow}>
+              <MiniProgress paid={paid} total={total} isDark={isDark} />
+              {!wide && ledgerAction}
+            </View>
           </View>
-        </View>
-
-        <View style={cardStyles.chevronWrap}>
-          <View style={[cardStyles.chevronBtn, { backgroundColor: isDark ? 'rgba(255,255,255,0.06)' : 'rgba(15,23,42,0.05)' }]}>
-            <Ionicons name="chevron-forward" size={16} color={isDark ? 'rgba(255,255,255,0.45)' : '#94A3B8'} />
-          </View>
+          {wide && (
+            <View style={cardStyles.actions}>
+              {statusBadge}
+              {ledgerAction}
+            </View>
+          )}
         </View>
       </Pressable>
     </Animated.View>
@@ -416,7 +379,11 @@ function FigCell({
         <Ionicons name={icon} size={12} color={iconTint} />
         <Text style={[cardStyles.figLabel, { color: sec }]}>{label}</Text>
       </View>
-      <Text style={[cardStyles.figValue, { color }, emphasize && cardStyles.figValueEmphasize]} numberOfLines={1}>
+      <Text
+        style={[cardStyles.figValue, { color }, IS_WEB && { overflowWrap: 'anywhere' } as any]}
+        numberOfLines={IS_WEB ? undefined : 1}
+        adjustsFontSizeToFit={!IS_WEB}
+      >
         {value}
       </Text>
     </View>
@@ -427,240 +394,183 @@ const cardStyles = StyleSheet.create({
   card: {
     flexDirection: 'row',
     alignItems: 'stretch',
-    borderRadius: 22,
-    marginBottom: 14,
-    position: 'relative',
+    borderRadius: 13,
+    marginBottom: 8,
     overflow: 'hidden',
   },
-  statusWash: {
-    position: 'absolute',
-    top: 0,
-    right: 0,
-    width: 140,
-    height: 140,
-    borderBottomLeftRadius: 140,
-  },
-  accent: { width: 5, alignSelf: 'stretch', zIndex: 2 },
-  inner: { flex: 1, paddingVertical: 15, paddingHorizontal: 13, zIndex: 2, gap: 12 },
-  innerWide: { flexDirection: 'row', alignItems: 'center', gap: 20 },
-  identityCol: { flex: 1 },
-  identityColWide: { flex: 1.15, minWidth: 0 },
-  financeCol: { gap: 8 },
-  financeColWide: { flex: 1, minWidth: 300 },
-  financeTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  accent: { width: 3, alignSelf: 'stretch', zIndex: 2 },
+  inner: { flex: 1, minWidth: 0, paddingVertical: 9, paddingHorizontal: 10, gap: 7 },
+  innerWide: { flexDirection: 'row', alignItems: 'center', gap: 14 },
+  identityCol: { minWidth: 0 },
+  identityColWide: { flex: 1.15 },
+  financeCol: { gap: 4, minWidth: 0 },
+  financeColWide: { flex: 1, minWidth: 240 },
+  actions: { minWidth: 76, alignItems: 'flex-end', justifyContent: 'center', gap: 5 },
   openHint: {
-    flexDirection: 'row', alignItems: 'center', gap: 4,
-    paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999,
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5,
+    paddingHorizontal: 7, paddingVertical: 4, borderRadius: 7,
   },
   openHintText: { fontSize: 11, fontWeight: '800' },
-  headerRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
+  headerRow: { flexDirection: 'row', alignItems: 'center', gap: 9 },
   avatarRing: {
-    width: 54, height: 54, borderRadius: 17,
-    borderWidth: 2.5, padding: 2,
-    alignItems: 'center', justifyContent: 'center',
+    width: 40, height: 40, borderRadius: 12,
+    borderWidth: 1.5, padding: 1,
   },
   avatarWrap: {
-    width: '100%', height: '100%', borderRadius: 13,
+    flex: 1, borderRadius: 9,
     alignItems: 'center', justifyContent: 'center',
   },
-  avatarText: { fontSize: 20, fontWeight: '800', letterSpacing: -0.3 },
-  nameBlock: { flex: 1, minWidth: 0, gap: 4 },
-  nameTopRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  name: { flex: 1, fontSize: 16, fontWeight: '800', letterSpacing: -0.25 },
+  avatarText: { fontSize: 16, fontWeight: '800' },
+  nameBlock: { flex: 1, minWidth: 0, gap: 3 },
+  nameTopRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  name: { flex: 1, fontSize: 15, fontWeight: '800', letterSpacing: -0.25 },
   parentLine: { fontSize: 12, fontWeight: '600' },
-  metaRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 2 },
+  metaRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 4 },
   metaTag: {
-    flexDirection: 'row', alignItems: 'center', gap: 4,
-    paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8,
-    borderWidth: 1,
+    flexDirection: 'row', alignItems: 'center', gap: 4, maxWidth: '100%',
+    paddingHorizontal: 5, paddingVertical: 3, borderRadius: 6, borderWidth: 1,
   },
-  metaTagText: { fontSize: 11, fontWeight: '700' },
-  phoneChip: {
-    alignSelf: 'flex-start',
-    flexDirection: 'row', alignItems: 'center', gap: 7,
-    marginTop: 4, paddingLeft: 4, paddingRight: 12, paddingVertical: 4,
-    borderRadius: 999, borderWidth: 1, maxWidth: '100%',
-  },
-  phoneChipMuted: { paddingLeft: 8 },
-  phoneIconWrap: {
-    width: 22, height: 22, borderRadius: 11,
-    alignItems: 'center', justifyContent: 'center',
-  },
-  phoneText: { fontSize: 12, fontWeight: '700', letterSpacing: 0.2 },
-  phoneMutedText: { fontSize: 11, fontWeight: '600' },
+  metaTagText: { fontSize: 11, fontWeight: '600', flexShrink: 1 },
+  phoneChip: { alignSelf: 'flex-start' },
+  phoneText: { fontSize: 11, fontWeight: '700', flexShrink: 1, fontVariant: ['tabular-nums'] },
   statusBadge: {
-    flexDirection: 'row', alignItems: 'center', gap: 5,
-    paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999,
+    flexDirection: 'row', alignItems: 'center', gap: 4,
+    paddingHorizontal: 7, paddingVertical: 3, borderRadius: 7,
   },
   statusDot: { width: 6, height: 6, borderRadius: 3 },
-  statusText: { fontSize: 11, fontWeight: '800', letterSpacing: 0.2 },
+  statusText: { fontSize: 11, fontWeight: '800' },
   figRow: {
-    flexDirection: 'row', alignItems: 'center',
-    borderRadius: 16, paddingVertical: 11, paddingHorizontal: 6,
+    flexDirection: 'row', alignItems: 'stretch',
+    borderRadius: 9, paddingVertical: 2, paddingHorizontal: 4,
   },
-  figCell: { flex: 1, alignItems: 'center', paddingHorizontal: 4, gap: 3 },
-  figCellEmphasize: {
-    backgroundColor: 'rgba(239,68,68,0.06)',
-    borderRadius: 10,
-    paddingVertical: 4,
-  },
+  figCell: { flex: 1, minWidth: 0, alignItems: 'center', justifyContent: 'center', paddingVertical: 3, paddingHorizontal: 2 },
+  figCellEmphasize: { backgroundColor: 'rgba(239,68,68,0.06)', borderRadius: 7 },
   figLabelRow: { flexDirection: 'row', alignItems: 'center', gap: 3 },
-  figLabel: { fontSize: 10, fontWeight: '700', letterSpacing: 0.4, textTransform: 'uppercase' },
-  figValue: { fontSize: 14, fontWeight: '800', letterSpacing: -0.3 },
-  figValueEmphasize: { fontSize: 15 },
-  figSep: { width: 1, height: 34 },
-  progressBlock: { gap: 5 },
-  progressMeta: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  progressLabel: { fontSize: 10, fontWeight: '700', letterSpacing: 0.2 },
-  progressPct: { fontSize: 11, fontWeight: '800' },
-  progressTrack: { height: 6, borderRadius: 999, overflow: 'hidden' },
+  figLabel: { fontSize: 10, fontWeight: '700' },
+  figValue: { maxWidth: '100%', fontSize: 14, textAlign: 'center', fontVariant: ['tabular-nums'], fontWeight: '800' },
+  figSep: { width: 1, alignSelf: 'stretch', marginVertical: 4 },
+  progressRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  progressBlock: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 14 },
+  progressPct: { fontSize: 10, fontWeight: '700' },
+  progressTrack: { flex: 1, height: 4, borderRadius: 999, overflow: 'hidden' },
   progressFill: { height: '100%', borderRadius: 999 },
-  chevronWrap: { justifyContent: 'center', paddingRight: 10, zIndex: 2 },
-  chevronBtn: {
-    width: 30, height: 30, borderRadius: 11,
-    alignItems: 'center', justifyContent: 'center',
-  },
 });
 
 // ─── Workspace header ─────────────────────────────────────────────────────────
-function CompactKpis({ stats, isDark }: { stats: SummaryStats; isDark: boolean }) {
+function CompactKpis({ stats, wide }: { stats: SummaryStats; wide: boolean }) {
   const cells = [
-    { label: 'Collected', value: `₹${stats.collectedTotal.toLocaleString('en-IN')}`, color: '#059669', icon: 'trending-up' as const },
-    { label: 'Outstanding', value: `₹${stats.pendingDues.toLocaleString('en-IN')}`, color: '#DC2626', icon: 'alert-circle' as const },
-    { label: 'Pending', value: String(stats.pendingStudents), color: BRAND, icon: 'people' as const },
+    { label: 'Collected', value: `₹${stats.collectedTotal.toLocaleString('en-IN')}`, color: '#A7F3D0', icon: 'trending-up-outline' as const },
+    { label: 'Outstanding', value: `₹${stats.pendingDues.toLocaleString('en-IN')}`, color: '#FECDD3', icon: 'alert-circle-outline' as const },
+    { label: 'Pending', value: String(stats.pendingStudents), color: HEADER_GOLD, icon: 'people-outline' as const },
   ];
-
   return (
     <View style={sumStyles.wrap}>
-      {cells.map((cell, i) => (
-        <React.Fragment key={cell.label}>
-          {i > 0 ? <View style={[sumStyles.sep, { backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.08)' }]} /> : null}
-          <View style={sumStyles.cell}>
-            <Ionicons name={cell.icon} size={13} color={cell.color} />
-            <View>
-              <Text style={[sumStyles.value, { color: cell.color }]} numberOfLines={1}>{cell.value}</Text>
-              <Text style={[sumStyles.label, { color: isDark ? 'rgba(255,255,255,0.4)' : '#94A3B8' }]}>{cell.label}</Text>
-            </View>
+      {cells.map((cell) => (
+        <View key={cell.label} style={sumStyles.cell}>
+          <View style={sumStyles.labelRow}>
+            <Ionicons name={cell.icon} size={12} color={cell.color} />
+            <Text style={sumStyles.label}>{cell.label}</Text>
           </View>
-        </React.Fragment>
+          <Text
+            style={[sumStyles.value, wide && sumStyles.valueWide, { color: cell.color }, IS_WEB && { overflowWrap: 'anywhere' } as any]}
+            numberOfLines={IS_WEB ? undefined : 1}
+            adjustsFontSizeToFit={!IS_WEB}
+          >
+            {cell.value}
+          </Text>
+        </View>
       ))}
     </View>
   );
 }
 
-function DueSlipsButton({ onPress, isDark }: { onPress: () => void; isDark: boolean }) {
+function DueSlipsButton({ onPress }: { onPress: () => void }) {
   return (
     <Pressable
+      {...accountsCardHover}
       onPress={onPress}
       accessibilityRole="button"
       accessibilityLabel="Fee due slips"
-      style={({ pressed, hovered }: any) => [
-        dueStyles.btn,
+      style={({ pressed }) => [
+        wsStyles.dueButton,
         webCursor,
-        {
-          backgroundColor: isDark ? 'rgba(5,150,105,0.16)' : '#ECFDF5',
-          borderColor: isDark ? 'rgba(16,185,129,0.35)' : '#A7F3D0',
-          opacity: pressed ? 0.88 : 1,
-          transform: [{ scale: pressed ? 0.98 : hovered ? 1.02 : 1 }],
-        },
+        pressed && { opacity: 0.88, transform: [{ scale: 0.98 }] },
       ]}
     >
-      <Ionicons name="documents-outline" size={15} color="#059669" />
-      <Text style={dueStyles.text}>Due slips</Text>
+      <Ionicons name="documents-outline" size={16} color={accountsPalette.ink} />
+      <Text style={wsStyles.dueText}>Due slips</Text>
     </Pressable>
   );
 }
 
 function WorkspaceHeader({
-  stats, isDark, wide, onDueSlips,
+  stats, wide, onDueSlips,
 }: {
   stats: SummaryStats;
-  isDark: boolean;
   wide: boolean;
   onDueSlips: () => void;
 }) {
   return (
-    <Animated.View
-      entering={FadeIn.duration(360)}
-      style={[
-        wsStyles.wrap,
-        {
-          backgroundColor: isDark ? FEE_UX.clayDark : FEE_UX.surfaceLight,
-          borderColor: isDark ? 'rgba(255,255,255,0.06)' : 'rgba(76,90,120,0.08)',
-          flexDirection: wide ? 'row' : 'column',
-          alignItems: wide ? 'center' : 'stretch',
-        },
-      ]}
+    <LinearGradient
+      colors={[accountsPalette.ink, BRAND_DARK, BRAND]}
+      start={{ x: 0, y: 0 }}
+      end={{ x: 1, y: 0 }}
+      style={[wsStyles.wrap, wide && wsStyles.wrapWide]}
     >
-      <View style={wsStyles.titleCol}>
-        <View style={wsStyles.kickerRow}>
-          <View style={wsStyles.kickerDot} />
-          <Text style={wsStyles.kicker}>FEE DESK</Text>
-        </View>
-        <Text style={[wsStyles.title, { color: isDark ? '#F8FAFC' : '#0F172A' }]}>Collect school fees</Text>
-        <Text style={[wsStyles.sub, { color: isDark ? 'rgba(255,255,255,0.42)' : '#64748B' }]}>
-          Pick a class or search a student — ledgers open in one tap
-        </Text>
+      <View style={wsStyles.intro}>
+        <Ionicons name="wallet-outline" size={18} color={HEADER_GOLD} />
+        <Text accessibilityRole="header" style={wsStyles.title}>Collect school fees</Text>
+        {!wide && <DueSlipsButton onPress={onDueSlips} />}
       </View>
-      <View style={[wsStyles.actions, wide && wsStyles.actionsWide]}>
-        <CompactKpis stats={stats} isDark={isDark} />
-        <DueSlipsButton onPress={onDueSlips} isDark={isDark} />
-      </View>
-    </Animated.View>
+      <CompactKpis stats={stats} wide={wide} />
+      {wide && <DueSlipsButton onPress={onDueSlips} />}
+    </LinearGradient>
   );
 }
 
 const sumStyles = StyleSheet.create({
-  wrap: { flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1 },
-  cell: { flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 1 },
-  sep: { width: 1, height: 28 },
-  label: { fontSize: 10, fontWeight: '700', letterSpacing: 0.3, textTransform: 'uppercase' },
-  value: { fontSize: 15, fontWeight: '800', letterSpacing: -0.3 },
-});
-
-const dueStyles = StyleSheet.create({
-  btn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 12,
-    height: 36,
+  wrap: { flex: 1, minWidth: 0, flexDirection: 'row', gap: 6 },
+  cell: {
+    flex: 1,
+    minWidth: 0,
+    paddingVertical: 3,
+    paddingHorizontal: 7,
+    gap: 2,
+    justifyContent: 'space-between',
     borderRadius: 12,
     borderWidth: 1,
-    flexShrink: 0,
+    borderColor: 'rgba(255,255,255,0.24)',
+    backgroundColor: 'rgba(255,255,255,0.1)',
   },
-  text: { color: '#047857', fontWeight: '800', fontSize: 12 },
+  labelRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 4 },
+  label: { fontSize: 11, color: '#FFFFFF', fontWeight: '600' },
+  value: { fontSize: 14, fontWeight: '800', letterSpacing: -0.4, fontVariant: ['tabular-nums'] },
+  valueWide: { fontSize: 16 },
 });
 
 const wsStyles = StyleSheet.create({
   wrap: {
-    marginHorizontal: 16,
-    marginTop: 12,
-    marginBottom: 4,
-    borderRadius: 20,
-    paddingHorizontal: 18,
-    paddingVertical: 14,
-    borderWidth: 1,
-    gap: 12,
-    ...Platform.select({
-      web: { boxShadow: '0 10px 28px -16px rgba(76,90,120,0.28)' } as any,
-      default: {
-        shadowColor: '#6B7A99',
-        shadowOffset: { width: 0, height: 8 },
-        shadowOpacity: 0.1,
-        shadowRadius: 16,
-        elevation: 3,
-      },
-    }),
+    borderRadius: 14,
+    borderTopWidth: 2,
+    borderTopColor: accountsPalette.accent,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    gap: 6,
   },
-  titleCol: { flex: 1, minWidth: 180, gap: 2 },
-  kickerRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 2 },
-  kickerDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: BRAND },
-  kicker: { fontSize: 10, fontWeight: '800', letterSpacing: 1.2, color: BRAND },
-  title: { fontSize: 22, fontWeight: '800', letterSpacing: -0.5 },
-  sub: { fontSize: 13, fontWeight: '500', marginTop: 2, lineHeight: 18 },
-  actions: { flexDirection: 'row', alignItems: 'center', gap: 14, flexWrap: 'wrap' },
-  actionsWide: { justifyContent: 'flex-end' },
+  wrapWide: { flexDirection: 'row', alignItems: 'center', gap: 14 },
+  intro: { flexDirection: 'row', alignItems: 'center', gap: 7, minWidth: 0 },
+  title: { flexGrow: 1, flexShrink: 1, color: '#FFFFFF', fontSize: 17, fontWeight: '800', letterSpacing: -0.3 },
+  dueButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    minHeight: 36,
+    borderRadius: 9,
+    backgroundColor: HEADER_GOLD,
+    flexShrink: 0,
+  },
+  dueText: { color: accountsPalette.ink, fontWeight: '800', fontSize: 12 },
 });
 
 // ─── Filter Pill ──────────────────────────────────────────────────────────────
@@ -674,7 +584,7 @@ function FilterPill({
     transform: [{ scale: scale.value }],
   }));
   const accent = FILTER_ACCENT[label];
-  const showCount = label === 'All' ? count > 0 : count > 0;
+  const showCount = count > 0;
 
   return (
     <Animated.View style={aStyle}>
@@ -685,15 +595,15 @@ function FilterPill({
           pillStyles.pill,
           webCursor,
           active
-            ? { backgroundColor: accent }
+            ? { backgroundColor: BRAND_DARK }
             : { backgroundColor: 'transparent' },
         ]}
         onPress={onPress}
         onPressIn={() => { scale.value = withSpring(0.96, { damping: 16, stiffness: 240 }); }}
         onPressOut={() => { scale.value = withSpring(1, { damping: 16, stiffness: 240 }); }}
       >
-        {!active ? <View style={[pillStyles.dot, { backgroundColor: accent }]} /> : null}
-        <Text style={[pillStyles.label, { color: active ? '#fff' : (isDark ? 'rgba(255,255,255,0.62)' : '#475569') }]}>
+        {label !== 'All' ? <View style={[pillStyles.dot, { backgroundColor: accent }]} /> : null}
+        <Text style={[pillStyles.label, { color: active ? '#fff' : feeMuted(isDark) }]}>
           {label}
         </Text>
         {showCount ? (
@@ -708,7 +618,7 @@ function FilterPill({
   );
 }
 const pillStyles = StyleSheet.create({
-  pill: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 12, minHeight: 36 },
+  pill: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, paddingHorizontal: 8, paddingVertical: 5, borderRadius: 7, minHeight: 30 },
   label: { fontSize: 13, fontWeight: '700' },
   badge: { paddingHorizontal: 6, paddingVertical: 1, borderRadius: 8, minWidth: 20, alignItems: 'center' },
   badgeText: { fontSize: 10, fontWeight: '800' },
@@ -775,40 +685,18 @@ const ClassStructureCard = React.memo(function ClassStructureCard({
 }: {
   item: ClassFeeStructure; index: number; isDark: boolean;
 }) {
-  const textPri = isDark ? '#F9FAFB' : '#111827';
-  const textSec = isDark ? 'rgba(255,255,255,0.45)' : '#64748B';
+  const textPri = isDark ? '#F9FAFB' : '#16101C';
+  const textSec = feeMuted(isDark);
   const amount = Number(item.amount) || 0;
 
   return (
-    <Animated.View entering={FadeInDown.delay(index * 40).duration(350).springify()}>
-      <View
-        style={[
-          structureStyles.card,
-          {
-            backgroundColor: isDark ? '#2A3142' : '#EEF1F8',
-            borderTopWidth: 1.5,
-            borderTopColor: isDark ? 'rgba(255,255,255,0.15)' : 'rgba(255,255,255,0.9)',
-            borderBottomWidth: 3,
-            borderBottomColor: isDark ? 'rgba(0,0,0,0.5)' : 'rgba(76,90,120,0.18)',
-            shadowColor: isDark ? '#000' : '#6B7A99',
-            shadowOffset: { width: 0, height: 8 },
-            shadowOpacity: isDark ? 0.30 : 0.18,
-            shadowRadius: 14,
-            elevation: 4,
-          }
-        ]}
-      >
-        <View style={[StyleSheet.absoluteFill, { borderRadius: 24, overflow: 'hidden' }]}>
-          <LinearGradient
-            colors={isDark ? ['rgba(255,255,255,0.12)', 'rgba(255,255,255,0)'] : ['rgba(255,255,255,0.5)', 'rgba(255,255,255,0)']}
-            start={{ x: 0, y: 0 }} end={{ x: 0.6, y: 0.9 }}
-            style={StyleSheet.absoluteFill}
-            pointerEvents="none"
-          />
-        </View>
-
+    <Animated.View entering={FadeInDown.delay(Math.min(index, 8) * 35).duration(280)}>
+      <View style={[structureStyles.card, {
+        backgroundColor: feeSurface(isDark),
+        borderColor: feeBorder(isDark),
+      }]}>
         <View style={[structureStyles.classBadge, { backgroundColor: isDark ? 'rgba(107,47,160,0.22)' : BRAND_SOFT }]}>
-          <Text style={structureStyles.classBadgeText}>{classBadgeLabel(item.class_name)}</Text>
+          <Text style={[structureStyles.classBadgeText, { color: feeAccent(isDark) }]}>{classBadgeLabel(item.class_name)}</Text>
         </View>
 
         <View style={structureStyles.infoBlock}>
@@ -823,7 +711,7 @@ const ClassStructureCard = React.memo(function ClassStructureCard({
         </View>
 
         <View style={structureStyles.amountBlock}>
-          <Text style={structureStyles.amount}>₹{amount.toLocaleString('en-IN')}</Text>
+          <Text style={[structureStyles.amount, { color: feeAccent(isDark) }]}>₹{amount.toLocaleString('en-IN')}</Text>
           <Text style={[structureStyles.frequency, { color: textSec }]}>
             {(item.frequency || 'MONTHLY').toUpperCase()}
           </Text>
@@ -838,9 +726,10 @@ const structureStyles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    borderRadius: 24,
+    borderRadius: 16,
+    borderWidth: 1,
     padding: 14,
-    marginBottom: 12,
+    marginBottom: 10,
     position: 'relative',
   },
   classBadge: {
@@ -892,17 +781,8 @@ function ViewModePill({
           viewModeStyles.pill,
           webCursor,
           active && {
-            backgroundColor: isDark ? '#3A2458' : '#FFFFFF',
-            ...Platform.select({
-              web: { boxShadow: isDark ? '0 6px 16px -8px rgba(0,0,0,0.45)' : '0 6px 16px -8px rgba(76,90,120,0.28)' } as any,
-              default: {
-                shadowColor: isDark ? '#000' : '#6B7A99',
-                shadowOffset: { width: 0, height: 3 },
-                shadowOpacity: isDark ? 0.25 : 0.12,
-                shadowRadius: 6,
-                elevation: 2,
-              },
-            }),
+            backgroundColor: isDark ? accountsPalette.nightSelected : accountsPalette.selected,
+            borderBottomColor: feeAccent(isDark),
           },
         ]}
         onPress={onPress}
@@ -912,9 +792,9 @@ function ViewModePill({
         <Ionicons
           name={active ? meta.iconActive : meta.icon}
           size={15}
-          color={active ? (isDark ? '#F3E8FF' : BRAND) : (isDark ? 'rgba(255,255,255,0.38)' : '#94A3B8')}
+          color={active ? feeAccent(isDark) : feeMuted(isDark)}
         />
-        <Text style={[viewModeStyles.label, { color: active ? (isDark ? '#F8FAFC' : '#0F172A') : (isDark ? 'rgba(255,255,255,0.4)' : '#64748B') }]}>
+        <Text style={[viewModeStyles.label, { color: active ? feeAccent(isDark) : feeMuted(isDark) }]}>
           {meta.short}
         </Text>
       </Pressable>
@@ -928,14 +808,16 @@ const viewModeStyles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    paddingVertical: 10,
-    borderRadius: 14,
-    height: 40,
+    paddingVertical: 6,
+    borderRadius: 8,
+    borderBottomWidth: 2,
+    borderBottomColor: 'transparent',
+    minHeight: 36,
   },
   label: { fontSize: 13, fontWeight: '800' },
 });
 
-type FilterKey = 'class' | 'admission' | 'father' | 'mobile' | 'village' | 'search' | 'status';
+type FilterKey = 'admission' | 'father' | 'mobile' | 'village' | 'search';
 
 function FilterField({
   label, icon, value, onChange, placeholder, isDark, onSubmit, keyboardType,
@@ -951,7 +833,7 @@ function FilterField({
 }) {
   return (
     <View style={filterPanelStyles.inputCell}>
-      <Text style={[filterPanelStyles.label, { color: isDark ? 'rgba(255,255,255,0.45)' : '#64748B' }]}>{label}</Text>
+      <Text style={[filterPanelStyles.label, { color: feeMuted(isDark) }]}>{label}</Text>
       <View style={[
         filterPanelStyles.field,
         {
@@ -961,11 +843,11 @@ function FilterField({
             : (isDark ? 'rgba(255,255,255,0.08)' : 'rgba(76,90,120,0.12)'),
         },
       ]}>
-        <Ionicons name={icon} size={14} color={value ? BRAND : (isDark ? 'rgba(255,255,255,0.35)' : '#94A3B8')} />
+        <Ionicons name={icon} size={14} color={value ? feeAccent(isDark) : feeMuted(isDark)} />
         <AppTextInput
           style={[ds.inputInChrome, filterPanelStyles.input, { color: isDark ? '#F9FAFB' : '#111827' }]}
           placeholder={placeholder}
-          placeholderTextColor={isDark ? 'rgba(255,255,255,0.28)' : '#94A3B8'}
+          placeholderTextColor={feeMuted(isDark)}
           value={value}
           onChangeText={onChange}
           keyboardType={keyboardType}
@@ -974,7 +856,7 @@ function FilterField({
         />
         {value ? (
           <Pressable onPress={() => onChange('')} hitSlop={8} style={webCursor}>
-            <Ionicons name="close-circle" size={15} color={isDark ? 'rgba(255,255,255,0.35)' : '#94A3B8'} />
+            <Ionicons name="close-circle" size={15} color={feeMuted(isDark)} />
           </Pressable>
         ) : null}
       </View>
@@ -1026,24 +908,49 @@ function StudentFiltersPanel({
   onRemoveFilter: (key: FilterKey) => void;
 }) {
   const refineCount = [admissionNo, fatherName, mobile, village].filter((v) => v.trim().length > 0).length;
-  const muted = isDark ? 'rgba(255,255,255,0.42)' : '#64748B';
+  const muted = feeMuted(isDark);
 
   const classChip = (active: boolean) => ({
-    backgroundColor: active ? BRAND : (isDark ? 'rgba(255,255,255,0.05)' : '#FFFFFF'),
-    borderColor: active ? BRAND : (isDark ? 'rgba(255,255,255,0.08)' : 'rgba(76,90,120,0.12)'),
+    backgroundColor: active ? BRAND_DARK : feeSurface(isDark),
+    borderColor: active ? BRAND_DARK : feeBorder(isDark),
   });
   const classText = (active: boolean) => ({
-    color: active ? '#fff' : (isDark ? 'rgba(255,255,255,0.7)' : '#334155'),
+    color: active ? '#fff' : muted,
   });
 
   return (
     <View style={filterPanelStyles.wrap}>
       <View style={filterPanelStyles.classHead}>
-        <Text style={[filterPanelStyles.sectionLabel, { color: muted }]}>Browse by class</Text>
+        <TourTarget id="accounts.fees.filters" native><View style={filterPanelStyles.classChoices}>
+          <Pressable
+            style={[filterPanelStyles.chip, webCursor, classChip(!selectedClassId)]}
+            onPress={() => onSelectClass(null)}
+            accessibilityRole="button"
+            accessibilityLabel="All classes"
+            accessibilityState={{ selected: !selectedClassId }}
+          >
+            <Text style={[filterPanelStyles.chipText, classText(!selectedClassId)]}>All classes</Text>
+          </Pressable>
+          {classes.map((cls) => {
+            const active = selectedClassId === cls.id;
+            return (
+              <Pressable
+                key={cls.id}
+                style={[filterPanelStyles.chip, webCursor, classChip(active)]}
+                onPress={() => onSelectClass(active ? null : cls.id)}
+                accessibilityRole="button"
+                accessibilityLabel={`Class ${cls.name}`}
+                accessibilityState={{ selected: active }}
+              >
+                <Text style={[filterPanelStyles.chipText, classText(active)]}>{cls.name}</Text>
+              </Pressable>
+            );
+          })}
+        </View></TourTarget>
         <View style={filterPanelStyles.classHeadRight}>
           {hasActiveFilters ? (
             <Pressable onPress={onClear} hitSlop={8} style={webCursor}>
-              <Text style={filterPanelStyles.clearText}>Clear all</Text>
+              <Text style={[filterPanelStyles.clearText, { color: feeAccent(isDark) }]}>Clear all</Text>
             </Pressable>
           ) : null}
           <Pressable
@@ -1051,9 +958,10 @@ function StudentFiltersPanel({
             style={[filterPanelStyles.moreBtn, webCursor, expanded && { backgroundColor: isDark ? 'rgba(107,47,160,0.22)' : BRAND_SOFT }]}
             accessibilityRole="button"
             accessibilityLabel={expanded ? 'Hide extra filters' : 'Show extra filters'}
+            accessibilityState={{ expanded }}
           >
-            <Ionicons name="options-outline" size={14} color={expanded || refineCount ? BRAND : muted} />
-            <Text style={[filterPanelStyles.moreText, { color: expanded || refineCount ? BRAND : muted }]}>
+            <Ionicons name="options-outline" size={14} color={expanded || refineCount ? feeAccent(isDark) : muted} />
+            <Text style={[filterPanelStyles.moreText, { color: expanded || refineCount ? feeAccent(isDark) : muted }]}>
               {expanded ? 'Less' : 'More filters'}
             </Text>
             {refineCount > 0 ? (
@@ -1064,33 +972,6 @@ function StudentFiltersPanel({
           </Pressable>
         </View>
       </View>
-
-      <TourTarget id="accounts.fees.filters" native><View style={filterPanelStyles.chipCloud}>
-        <Pressable
-          style={[filterPanelStyles.chip, webCursor, classChip(!selectedClassId)]}
-          onPress={() => onSelectClass(null)}
-          accessibilityRole="button"
-          accessibilityLabel="All classes"
-          accessibilityState={{ selected: !selectedClassId }}
-        >
-          <Text style={[filterPanelStyles.chipText, classText(!selectedClassId)]}>All classes</Text>
-        </Pressable>
-        {classes.map((cls) => {
-          const active = selectedClassId === cls.id;
-          return (
-            <Pressable
-              key={cls.id}
-              style={[filterPanelStyles.chip, webCursor, classChip(active)]}
-              onPress={() => onSelectClass(active ? null : cls.id)}
-              accessibilityRole="button"
-              accessibilityLabel={`Class ${cls.name}`}
-              accessibilityState={{ selected: active }}
-            >
-              <Text style={[filterPanelStyles.chipText, classText(active)]}>{cls.name}</Text>
-            </Pressable>
-          );
-        })}
-      </View></TourTarget>
 
       {expanded ? (
         <Animated.View entering={FadeIn.duration(220)} style={filterPanelStyles.refineBox}>
@@ -1182,11 +1063,11 @@ function StudentFiltersPanel({
 }
 
 const filterPanelStyles = StyleSheet.create({
-  wrap: { gap: 10 },
-  classHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
-  classHeadRight: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  sectionLabel: { fontSize: 11, fontWeight: '800', letterSpacing: 0.6, textTransform: 'uppercase' },
-  clearText: { fontSize: 12, fontWeight: '800', color: BRAND },
+  wrap: { gap: 6 },
+  classHead: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6, justifyContent: 'space-between' },
+  classHeadRight: { flexDirection: 'row', alignItems: 'center', gap: 8, marginLeft: 'auto' },
+  classChoices: { flexDirection: 'row', flexWrap: 'wrap', gap: 5, flexShrink: 1 },
+  clearText: { fontSize: 12, fontWeight: '800' },
   moreBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1208,9 +1089,9 @@ const filterPanelStyles = StyleSheet.create({
   moreBadgeText: { color: '#fff', fontSize: 9, fontWeight: '800' },
   chipCloud: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   chip: {
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 999,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 8,
     borderWidth: 1,
   },
   chipText: { fontSize: 12, fontWeight: '700' },
@@ -1266,16 +1147,19 @@ function AccountsFeesContent() {
   const { isEnabled: isFeatureEnabled } = useFeatures();
   const recoveryEnabled = isFeatureEnabled('nav.fees');
   const visibleViewModes = useMemo(() => VIEW_MODES.filter(mode => mode !== 'Fee Recovery' || recoveryEnabled), [recoveryEnabled]);
-  const { theme, isDark } = useTheme();
-  const { shellActive } = useAccountsWebChrome();
-  const styles = useMemo(() => getStyles(theme, isDark), [theme, isDark]);
+  const { isDark } = useTheme();
+  const { shellActive, sidebarCollapsed } = useAccountsWebChrome();
+  const styles = useMemo(() => getStyles(isDark), [isDark]);
   const router = useRouter();
 
   const [searchQuery, setSearchQuery] = useState('');
   const [submittedSearch, setSubmittedSearch] = useState('');
   const [filtersExpanded, setFiltersExpanded] = useState(false);
   const { width } = useWindowDimensions();
-  const wide = width >= 900;
+  const sidebarWidth = sidebarCollapsed ? DASHBOARD_SIDEBAR_COLLAPSED : DASHBOARD_SIDEBAR_EXPANDED;
+  const contentWidth = shellActive ? width - sidebarWidth : width;
+  const wide = contentWidth >= 950;
+  const wideResults = contentWidth >= 720;
   const searchRef = useRef<TextInput>(null);
   const [classes, setClasses] = useState<ClassInfo[]>([]);
   const [selectedClassId, setSelectedClassId] = useState<string | null>(null);
@@ -1518,20 +1402,12 @@ function AccountsFeesContent() {
   const activeFilterChips = useMemo(() => {
     const chips: { key: FilterKey; label: string }[] = [];
     if (submittedSearch) chips.push({ key: 'search', label: `"${submittedSearch}"` });
-    if (selectedClassId) {
-      const name = classes.find((c) => c.id === selectedClassId)?.name;
-      chips.push({ key: 'class', label: name ? `Class ${name}` : 'Class' });
-    }
     if (submittedAdmissionNo) chips.push({ key: 'admission', label: `#${submittedAdmissionNo}` });
     if (submittedFatherName) chips.push({ key: 'father', label: submittedFatherName });
     if (submittedMobile) chips.push({ key: 'mobile', label: submittedMobile });
     if (submittedVillage) chips.push({ key: 'village', label: submittedVillage });
-    if (activeFilter !== 'All') chips.push({ key: 'status', label: activeFilter });
     return chips;
   }, [
-    activeFilter,
-    classes,
-    selectedClassId,
     submittedAdmissionNo,
     submittedFatherName,
     submittedMobile,
@@ -1541,9 +1417,6 @@ function AccountsFeesContent() {
 
   const removeFilter = useCallback((key: FilterKey) => {
     switch (key) {
-      case 'class':
-        setSelectedClassId(null);
-        break;
       case 'admission':
         setAdmissionNoInput('');
         setSubmittedAdmissionNo('');
@@ -1563,9 +1436,6 @@ function AccountsFeesContent() {
       case 'search':
         setSearchQuery('');
         setSubmittedSearch('');
-        break;
-      case 'status':
-        setActiveFilter('All');
         break;
     }
   }, []);
@@ -1696,9 +1566,10 @@ function AccountsFeesContent() {
       item={item}
       index={index}
       isDark={isDark}
+      wide={wideResults}
       onPress={() => handleViewLedger(item)}
     />
-  ), [isDark, handleViewLedger]);
+  ), [isDark, handleViewLedger, wideResults]);
 
   const renderStructureItem = useCallback(({ item, index }: { item: ClassFeeStructure; index: number }) => (
     <ClassStructureCard item={item} index={index} isDark={isDark} />
@@ -1713,7 +1584,7 @@ function AccountsFeesContent() {
   }, []);
 
   const viewSwitcher = (
-    <View style={styles.viewModeRow}>
+    <View style={[styles.viewModeRow, wide && styles.viewModeRowWide]}>
       {visibleViewModes.map((mode) => (
         <ViewModePill
           key={mode}
@@ -1726,35 +1597,14 @@ function AccountsFeesContent() {
     </View>
   );
 
-  const resultsBar = activeView === 'Students' && !loading && studentQueryReady ? (
-    <Animated.View entering={FadeIn.duration(280)} style={styles.resultsBar}>
-      <View style={styles.resultsLeft}>
-        <View style={[styles.resultsIcon, { backgroundColor: isDark ? 'rgba(107,47,160,0.22)' : BRAND_SOFT }]}>
-          <Ionicons name="people" size={13} color={BRAND} />
-        </View>
-        <Text style={styles.resultsCount}>
-          {meta.total} student{meta.total !== 1 ? 's' : ''}
-          {activeFilter !== 'All' ? ` · ${activeFilter}` : ''}
-        </Text>
-      </View>
-      <Text style={styles.resultsHint} numberOfLines={1}>
-        Tap a card to collect or open the ledger
-      </Text>
-    </Animated.View>
-  ) : activeView === 'Class Structures' && !structuresLoading ? (
-    <Animated.View entering={FadeIn.duration(280)} style={styles.resultsBar}>
-      <View style={styles.resultsLeft}>
-        <View style={[styles.resultsIcon, { backgroundColor: isDark ? 'rgba(107,47,160,0.22)' : BRAND_SOFT }]}>
-          <Ionicons name="layers" size={13} color={BRAND} />
-        </View>
-        <Text style={styles.resultsCount}>
-          {filteredStructures.length} structure{filteredStructures.length !== 1 ? 's' : ''}
-        </Text>
-      </View>
-      <Text style={styles.resultsHint} numberOfLines={1}>
-        {searchQuery.trim() ? `"${searchQuery.trim()}"` : 'Class fee setup overview'}
-      </Text>
-    </Animated.View>
+  const resultCount = activeView === 'Students' && !loading && studentQueryReady
+    ? `${meta.total} student${meta.total !== 1 ? 's' : ''}`
+    : activeView === 'Class Structures' && !structuresLoading
+      ? `${filteredStructures.length} structure${filteredStructures.length !== 1 ? 's' : ''}`
+      : null;
+
+  const resultsCount = resultCount ? (
+    <Text accessibilityLiveRegion="polite" style={styles.resultsCount}>{resultCount}</Text>
   ) : null;
 
   const ListFooter = useMemo(() => (
@@ -1770,8 +1620,8 @@ function AccountsFeesContent() {
       const hasQuery = searchQuery.trim().length > 0;
       return (
         <View style={styles.emptyWrap}>
-          <View style={[styles.emptyIconWrap, { backgroundColor: isDark ? 'rgba(107,47,160,0.2)' : BRAND_SOFT }]}>
-            <Ionicons name="layers-outline" size={28} color={BRAND} />
+          <View style={styles.emptyIconWrap}>
+            <Ionicons name="layers-outline" size={28} color={feeAccent(isDark)} />
           </View>
           <Text style={styles.emptyTitle}>
             {hasQuery ? 'No class fee structures found' : 'No class fee structures yet'}
@@ -1785,128 +1635,115 @@ function AccountsFeesContent() {
       );
     }
 
-    const hasQuery = studentQueryReady;
-    return (
-      <View style={styles.emptyWrap}>
-        <View style={[styles.emptyIconWrap, { backgroundColor: isDark ? 'rgba(107,47,160,0.2)' : BRAND_SOFT }]}>
-          <Ionicons name={hasQuery ? 'search-outline' : 'wallet-outline'} size={28} color={BRAND} />
-        </View>
-        <Text style={styles.emptyTitle}>
-          {hasQuery ? 'No students match these filters' : 'Start with a class or a name'}
-        </Text>
-        <Text style={styles.emptySubtitle}>
-          {hasQuery
-            ? 'Clear a chip above, pick another class, or search a different name'
-            : 'Accountants collect fastest by tapping a class. You can also search a student or parent phone.'}
-        </Text>
-        {!hasQuery ? (
-          <View style={styles.emptyTips}>
-            {[
-              { icon: 'school-outline' as const, text: 'Tap a class above', action: undefined },
-              { icon: 'person-outline' as const, text: 'Search a name', action: 'search' as const },
-              { icon: 'call-outline' as const, text: 'Filter by phone', action: 'refine' as const },
-            ].map((tip) => (
-              <Pressable
-                key={tip.text}
-                onPress={() => {
-                  if (tip.action === 'search') focusSearch();
-                  if (tip.action === 'refine') setFiltersExpanded(true);
-                }}
-                style={[styles.emptyTip, webCursor, { backgroundColor: isDark ? 'rgba(255,255,255,0.06)' : '#F3E8FF' }]}
-              >
-                <Ionicons name={tip.icon} size={13} color={BRAND} />
-                <Text style={[styles.emptyTipText, { color: isDark ? 'rgba(255,255,255,0.7)' : '#475569' }]}>{tip.text}</Text>
-              </Pressable>
-            ))}
+    if (studentQueryReady) {
+      return (
+        <View style={styles.emptyWrap}>
+          <View style={styles.emptyIconWrap}>
+            <Ionicons name="search-outline" size={28} color={feeAccent(isDark)} />
           </View>
-        ) : (
-          <Pressable onPress={clearStudentFilters} style={[styles.emptyReset, webCursor]}>
+          <Text style={styles.emptyTitle}>No students match these filters</Text>
+          <Text style={styles.emptySubtitle}>Try another class, a different name, or fewer filters.</Text>
+          <Pressable {...accountsCardHover} onPress={clearStudentFilters} style={[styles.emptyReset, webCursor]}>
             <Text style={styles.emptyResetText}>Reset filters</Text>
           </Pressable>
-        )}
+        </View>
+      );
+    }
+    return (
+      <View style={[styles.emptyWrap, wide && styles.emptyWide]}>
+        <View style={[styles.emptyIllustration, wide && styles.emptyIllustrationWide]} pointerEvents="none">
+          <View style={styles.emptyOrbit} />
+          <View style={[styles.emptyIconWrap, styles.emptyIconRaised]}>
+            <Ionicons name="receipt-outline" size={28} color={feeAccent(isDark)} />
+          </View>
+          <View style={styles.emptySpark} />
+        </View>
+        <View style={[styles.emptyCopy, wide && styles.emptyCopyWide]}>
+          <Text style={[styles.emptyTitle, wide && styles.emptyTextWide]}>Start with a class or a name</Text>
+          <Text style={[styles.emptySubtitle, wide && styles.emptyTextWide]}>
+            Select a class to browse its students, or search by name, admission number, or parent phone.
+          </Text>
+          <View style={[styles.emptyTips, wide && styles.emptyTipsWide]}>
+            <Pressable {...accountsCardHover} accessibilityRole="button" onPress={focusSearch} style={[styles.emptyTip, styles.emptyTipPrimary, webCursor]}>
+              <Ionicons name="search-outline" size={15} color="#FFFFFF" />
+              <Text style={styles.emptyTipPrimaryText}>Find a student</Text>
+            </Pressable>
+            <Pressable {...accountsCardHover} accessibilityRole="button" onPress={() => setFiltersExpanded(true)} style={[styles.emptyTip, webCursor]}>
+              <Ionicons name="call-outline" size={15} color={feeAccent(isDark)} />
+              <Text style={styles.emptyTipText}>Filter by phone</Text>
+            </Pressable>
+          </View>
+        </View>
       </View>
     );
-  }, [activeView, clearStudentFilters, focusSearch, isDark, searchQuery, studentQueryReady, styles.emptyIconWrap, styles.emptyReset, styles.emptyResetText, styles.emptySubtitle, styles.emptyTip, styles.emptyTipText, styles.emptyTips, styles.emptyTitle, styles.emptyWrap]);
+  }, [activeView, clearStudentFilters, focusSearch, isDark, searchQuery, studentQueryReady, styles, wide]);
 
   const isListLoading = activeView === 'Students'
     ? loading && studentQueryReady && students.length === 0
     : structuresLoading;
 
-  return (
-    <TourTarget id="screen.accounts-fees.workspace" native><View style={styles.container}>
-      <StatusBar
-        barStyle="light-content"
-      />
-      {!shellActive && <AdminHeader title="Fee Management" showBackButton />}
-
-      <TourTarget id="screen.accounts-fees.overview"><WorkspaceHeader
-        stats={summaryStats}
-        isDark={isDark}
-        wide={wide}
-        onDueSlips={openDueSlips}
-      /></TourTarget>
-
-      {activeView !== 'Fee Recovery' && (
-        <Animated.View
-          entering={FadeInDown.duration(400)}
-          style={[styles.searchWrapFrame, searchFocused && styles.searchWrapFrameFocused]}
-        >
-          <View style={[styles.searchRecessedWell, searchFocused && styles.searchRecessedWellFocused]}>
-            <Ionicons
-              name="search"
-              size={18}
-              color={searchFocused ? BRAND : (isDark ? 'rgba(255,255,255,0.45)' : '#64748B')}
-            />
-            <TourTarget id="accounts.fees.search" native event="accounts.fees.search"><AppTextInput
-              ref={searchRef}
-              style={[ds.inputInChrome, styles.searchInput]}
-              placeholder={activeView === 'Students'
-                ? 'Search student name, admission no, or parent phone'
-                : 'Search class, fee type or year'}
-              placeholderTextColor={isDark ? 'rgba(255,255,255,0.28)' : '#94A3B8'}
-              value={searchQuery}
-              onChangeText={setSearchQuery}
-              onFocus={() => setSearchFocused(true)}
-              onBlur={() => setSearchFocused(false)}
-              returnKeyType="search"
-              onSubmitEditing={handleSearchSubmit}
-              blurOnSubmit={false}
-            /></TourTarget>
-            {searchQuery.length > 0 && (
-              <TouchableOpacity onPress={handleClearSearch} hitSlop={8} style={webCursor}>
-                <Ionicons name="close-circle" size={18} color={isDark ? 'rgba(255,255,255,0.4)' : '#64748B'} />
-              </TouchableOpacity>
-            )}
-            {IS_WEB && !searchFocused && searchQuery.length === 0 ? (
-              <View style={styles.kbdHint} pointerEvents="none">
-                <Text style={styles.kbdHintText}>{Platform.OS === 'web' ? '⌘K' : ''}</Text>
-              </View>
-            ) : null}
-            {activeView === 'Students' ? (
-              <TouchableOpacity
-                onPress={handleSearchSubmit}
-                style={styles.searchAction}
-                activeOpacity={0.85}
-                accessibilityLabel="Search students"
-              >
-                <Text style={styles.searchActionText}>Search</Text>
-              </TouchableOpacity>
-            ) : null}
+  const searchBar = activeView !== 'Fee Recovery' ? (
+    <View style={[styles.searchWrapFrame, wide && styles.searchWrapWide, searchFocused && styles.searchWrapFrameFocused]}>
+      <View style={[styles.searchRecessedWell, searchFocused && styles.searchRecessedWellFocused]}>
+        <Ionicons
+          name="search"
+          size={18}
+          color={searchFocused ? feeAccent(isDark) : feeMuted(isDark)}
+        />
+        <TourTarget id="accounts.fees.search" native event="accounts.fees.search"><AppTextInput
+          ref={searchRef}
+          style={[ds.inputInChrome, styles.searchInput]}
+          accessibilityLabel={activeView === 'Students' ? 'Student search' : 'Class fee structure search'}
+          placeholder={activeView === 'Students'
+            ? (wide ? 'Search by name, admission number, or parent phone' : 'Name, admission no, or phone')
+            : 'Search class, fee type or year'}
+          placeholderTextColor={feeMuted(isDark)}
+          value={searchQuery}
+          onChangeText={setSearchQuery}
+          onFocus={() => setSearchFocused(true)}
+          onBlur={() => setSearchFocused(false)}
+          returnKeyType="search"
+          onSubmitEditing={handleSearchSubmit}
+          blurOnSubmit={false}
+        /></TourTarget>
+        {searchQuery.length > 0 && (
+          <TouchableOpacity onPress={handleClearSearch} hitSlop={8} style={webCursor}>
+            <Ionicons name="close-circle" size={18} color={feeMuted(isDark)} />
+          </TouchableOpacity>
+        )}
+        {IS_WEB && wide && !searchFocused && searchQuery.length === 0 ? (
+          <View style={styles.kbdHint} pointerEvents="none">
+            <Text style={styles.kbdHintText}>{Platform.OS === 'web' ? '⌘K' : ''}</Text>
           </View>
-        </Animated.View>
-      )}
-
-      <View style={[
-        styles.deskChrome,
-        {
-          backgroundColor: isDark ? FEE_UX.clayDark : FEE_UX.surfaceLight,
-          borderColor: isDark ? 'rgba(255,255,255,0.06)' : 'rgba(76,90,120,0.08)',
-        },
-      ]}>
-        {viewSwitcher}
-
+        ) : null}
         {activeView === 'Students' ? (
-          <>
+          <TouchableOpacity
+            {...accountsCardHover}
+            onPress={handleSearchSubmit}
+            style={styles.searchAction}
+            activeOpacity={0.85}
+            accessibilityLabel="Search students"
+          >
+            {wide && <Ionicons name="arrow-forward" size={15} color={HEADER_GOLD} />}
+            <Text style={styles.searchActionText}>Search</Text>
+          </TouchableOpacity>
+        ) : null}
+      </View>
+    </View>
+  ) : null;
+
+  const workspaceControls = (
+    <View style={styles.workspaceControls}>
+      <TourTarget id="screen.accounts-fees.overview">
+        <WorkspaceHeader stats={summaryStats} wide={wide} onDueSlips={openDueSlips} />
+      </TourTarget>
+      <View style={styles.deskChrome}>
+        <View style={[styles.toolbar, wide && styles.toolbarWide]}>
+          {viewSwitcher}
+          {searchBar}
+        </View>
+        {activeView === 'Students' ? (
+          <View style={styles.filterContent}>
             <StudentFiltersPanel
               expanded={filtersExpanded}
               onToggle={() => setFiltersExpanded((prev) => !prev)}
@@ -1929,57 +1766,72 @@ function AccountsFeesContent() {
               activeChips={activeFilterChips}
               onRemoveFilter={removeFilter}
             />
-            <View style={styles.statusTrack}>
-              {FILTERS.map((f) => (
-                <FilterPill
-                  key={f}
-                  label={f}
-                  active={activeFilter === f}
-                  count={filterCounts[f]}
-                  isDark={isDark}
-                  onPress={() => handleFilterChange(f)}
-                />
-              ))}
+            <View style={styles.resultsBar}>
+              <View style={styles.statusTrack}>
+                {FILTERS.map((f) => (
+                  <FilterPill
+                    key={f}
+                    label={f}
+                    active={activeFilter === f}
+                    count={filterCounts[f]}
+                    isDark={isDark}
+                    onPress={() => handleFilterChange(f)}
+                  />
+                ))}
+              </View>
+              {resultsCount}
             </View>
-          </>
+          </View>
+        ) : resultsCount ? (
+          <View style={[styles.resultsBar, styles.structureResults]}>{resultsCount}</View>
         ) : null}
-
-        {resultsBar}
       </View>
+    </View>
+  );
 
-      {isListLoading && activeView !== 'Fee Recovery' ? (
-        <View style={styles.loadingWrap}>
-          <LogoLoader size={52} color={BRAND} />
-          <Text style={styles.loadingText}>
-            {activeView === 'Students' ? 'Loading students…' : 'Loading class fee structures…'}
-          </Text>
-        </View>
-      ) : activeView === 'Fee Recovery' ? (
-        <FeeRecoveryView
-          onSelectStudent={(studentId) => {
-            router.push({
-              pathname: '/accounts/fees/details',
-              params: { studentId },
-            });
-          }}
-        />
+  const emptyContent = isListLoading ? (
+    <View style={styles.loadingWrap}>
+      <LogoLoader size={44} color={BRAND} />
+      <Text style={styles.loadingText}>
+        {activeView === 'Students' ? 'Loading students…' : 'Loading class fee structures…'}
+      </Text>
+    </View>
+  ) : EmptyState;
+
+  const refreshControl = (
+    <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} tintColor={BRAND} colors={[BRAND]} />
+  );
+
+  return (
+    <TourTarget id="screen.accounts-fees.workspace" native><View style={styles.container}>
+      <StatusBar barStyle="light-content" />
+      {!shellActive && <AdminHeader title="Fee Management" showBackButton />}
+
+      {activeView === 'Fee Recovery' ? (
+        <>
+          <View style={styles.recoveryControls}>{workspaceControls}</View>
+          <FeeRecoveryView
+            onSelectStudent={(studentId) => {
+              router.push({
+                pathname: '/accounts/fees/details',
+                params: { studentId },
+              });
+            }}
+          />
+        </>
       ) : activeView === 'Students' ? (
         <FlatList
+          key="students"
           data={students}
           keyExtractor={(item) => `${item.id}_${item.rawId}`}
           renderItem={renderStudentItem}
+          renderScrollComponent={renderFeesScroll}
           contentContainerStyle={styles.listContent}
-          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          ListHeaderComponent={workspaceControls}
           ListFooterComponent={ListFooter}
-          ListEmptyComponent={EmptyState}
-          refreshControl={
-            <RefreshControl
-              refreshing={refreshing}
-              onRefresh={handleRefresh}
-              tintColor={BRAND}
-              colors={[BRAND]}
-            />
-          }
+          ListEmptyComponent={emptyContent}
+          refreshControl={refreshControl}
           onEndReached={handleEndReached}
           onEndReachedThreshold={0.45}
           removeClippedSubviews
@@ -1988,20 +1840,16 @@ function AccountsFeesContent() {
         />
       ) : (
         <FlatList
+          key="structures"
           data={filteredStructures}
           keyExtractor={(item) => item.id}
           renderItem={renderStructureItem}
+          renderScrollComponent={renderFeesScroll}
           contentContainerStyle={styles.listContent}
-          showsVerticalScrollIndicator={false}
-          ListEmptyComponent={EmptyState}
-          refreshControl={
-            <RefreshControl
-              refreshing={refreshing}
-              onRefresh={handleRefresh}
-              tintColor={BRAND}
-              colors={[BRAND]}
-            />
-          }
+          keyboardShouldPersistTaps="handled"
+          ListHeaderComponent={workspaceControls}
+          ListEmptyComponent={emptyContent}
+          refreshControl={refreshControl}
           removeClippedSubviews
           initialNumToRender={12}
           maxToRenderPerBatch={10}
@@ -2012,62 +1860,49 @@ function AccountsFeesContent() {
 }
 
 // ─── Styles ───────────────────────────────────────────────────────────────────
-const getStyles = (theme: any, isDark: boolean) => StyleSheet.create({
+const getStyles = (isDark: boolean) => StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: isDark ? FEE_UX.pageBgDark : FEE_UX.pageBgLight,
+    backgroundColor: isDark ? accountsPalette.nightCanvas : accountsPalette.canvas,
   },
 
   searchWrapFrame: {
-    backgroundColor: isDark ? FEE_UX.clayDark : '#FFFFFF',
-    marginHorizontal: 16,
-    marginTop: 10,
-    marginBottom: 8,
-    borderRadius: 18,
+    backgroundColor: feeSurface(isDark),
+    minWidth: 0,
+    borderRadius: 9,
     borderWidth: 1,
-    borderColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(76,90,120,0.10)',
-    padding: 5,
-    ...Platform.select({
-      web: { boxShadow: '0 10px 24px -14px rgba(76,90,120,0.35)' } as any,
-      default: {
-        shadowColor: '#6B7A99',
-        shadowOffset: { width: 0, height: 6 },
-        shadowOpacity: 0.1,
-        shadowRadius: 12,
-        elevation: 2,
-      },
-    }),
+    borderColor: feeBorder(isDark),
   },
+  searchWrapWide: { flex: 1.3 },
   searchWrapFrameFocused: {
-    borderColor: isDark ? 'rgba(107,47,160,0.55)' : 'rgba(107,47,160,0.35)',
-    ...Platform.select({
-      web: { boxShadow: '0 10px 28px -12px rgba(107,47,160,0.35)' } as any,
-      default: {},
-    }),
+    borderColor: feeAccent(isDark),
   },
   searchRecessedWell: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
-    backgroundColor: isDark ? 'rgba(0,0,0,0.28)' : '#F4F6FB',
-    paddingHorizontal: 12,
-    height: 48,
-    borderRadius: 14,
+    gap: 9,
+    paddingLeft: 13,
+    paddingRight: 7,
+    minHeight: 38,
   },
   searchRecessedWellFocused: {
-    backgroundColor: isDark ? 'rgba(0,0,0,0.4)' : '#FFFFFF',
+    backgroundColor: isDark ? accountsPalette.nightPanel : '#FCFAFD',
+    borderRadius: 9,
   },
   searchInput: {
     flex: 1,
+    minWidth: 0,
     fontSize: 15,
     fontWeight: '500',
     color: isDark ? '#F9FAFB' : '#111827',
   },
   searchAction: {
-    backgroundColor: BRAND,
-    paddingHorizontal: 16,
-    height: 34,
-    borderRadius: 10,
+    flexDirection: 'row-reverse',
+    gap: 8,
+    backgroundColor: BRAND_DARK,
+    paddingHorizontal: 14,
+    minHeight: 30,
+    borderRadius: 7,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -2091,69 +1926,56 @@ const getStyles = (theme: any, isDark: boolean) => StyleSheet.create({
     color: isDark ? 'rgba(255,255,255,0.4)' : '#94A3B8',
   },
 
+  workspaceControls: { gap: 7, marginBottom: 9 },
+  recoveryControls: { paddingHorizontal: 14, paddingTop: 8 },
   deskChrome: {
-    marginHorizontal: 16,
-    marginBottom: 8,
-    borderRadius: 20,
+    borderRadius: 13,
     borderWidth: 1,
-    padding: 12,
-    gap: 12,
+    borderColor: feeBorder(isDark),
+    backgroundColor: feeSurface(isDark),
   },
-
-  viewModeRow: {
-    flexDirection: 'row',
-    padding: 4,
-    backgroundColor: isDark ? 'rgba(0,0,0,0.28)' : '#EEF0F6',
-    borderRadius: 14,
+  toolbar: { gap: 6, padding: 6 },
+  toolbarWide: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  viewModeRow: { flexDirection: 'row', gap: 4 },
+  viewModeRowWide: { flex: 1 },
+  filterContent: {
+    gap: 5,
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+    borderTopWidth: 1,
+    borderTopColor: feeBorder(isDark),
   },
-
   statusTrack: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    padding: 4,
-    backgroundColor: isDark ? 'rgba(0,0,0,0.22)' : '#F1F3F8',
-    borderRadius: 14,
-    gap: 4,
-    alignSelf: 'flex-start',
+    padding: 2,
+    backgroundColor: isDark ? accountsPalette.nightCanvas : accountsPalette.canvas,
+    borderRadius: 9,
+    gap: 2,
   },
-
   resultsBar: {
-    paddingHorizontal: 4,
-    paddingTop: 2,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 12,
+    flexWrap: 'wrap',
+    columnGap: 10,
+    rowGap: 3,
   },
-  resultsLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    flexShrink: 0,
-  },
-  resultsIcon: {
-    width: 24,
-    height: 24,
-    borderRadius: 8,
-    alignItems: 'center',
-    justifyContent: 'center',
+  structureResults: {
+    borderTopWidth: 1,
+    borderTopColor: feeBorder(isDark),
+    paddingHorizontal: 10,
+    paddingVertical: 6,
   },
   resultsCount: {
-    fontSize: 13,
-    fontWeight: '800',
-    color: isDark ? 'rgba(255,255,255,0.72)' : '#334155',
-    letterSpacing: -0.1,
-  },
-  resultsHint: {
-    flex: 1,
-    textAlign: 'right',
-    fontSize: 11,
-    fontWeight: '600',
-    color: isDark ? 'rgba(255,255,255,0.35)' : '#94A3B8',
+    fontSize: 12,
+    fontWeight: '700',
+    color: feeMuted(isDark),
   },
 
   listContent: {
-    paddingHorizontal: 16,
+    paddingHorizontal: 14,
+    paddingTop: 8,
     paddingBottom: 36,
     flexGrow: 1,
   },
@@ -2163,7 +1985,7 @@ const getStyles = (theme: any, isDark: boolean) => StyleSheet.create({
   },
 
   loadingWrap: {
-    flex: 1,
+    paddingVertical: 28,
     justifyContent: 'center',
     alignItems: 'center',
     gap: 12,
@@ -2176,68 +1998,87 @@ const getStyles = (theme: any, isDark: boolean) => StyleSheet.create({
 
   emptyWrap: {
     alignItems: 'center',
-    paddingVertical: 48,
-    paddingHorizontal: 24,
-    borderRadius: 22,
-    marginTop: 4,
-    backgroundColor: isDark ? FEE_UX.clayDark : '#FFFFFF',
+    paddingVertical: 24,
+    paddingHorizontal: 16,
+    borderRadius: 20,
+    backgroundColor: feeSurface(isDark),
     borderWidth: 1,
-    borderColor: isDark ? 'rgba(255,255,255,0.06)' : 'rgba(76,90,120,0.08)',
-    gap: 10,
+    borderColor: feeBorder(isDark),
+    gap: 12,
+  },
+  emptyWide: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    gap: 28,
+    paddingVertical: 40,
+  },
+  emptyCopy: { alignItems: 'center', gap: 8 },
+  emptyCopyWide: { alignItems: 'flex-start', flexShrink: 1 },
+  emptyIllustration: { width: 84, height: 78, alignItems: 'center', justifyContent: 'center' },
+  emptyIllustrationWide: { width: 156, height: 148 },
+  emptyOrbit: {
+    position: 'absolute',
+    width: '100%', height: '100%',
+    borderRadius: 999,
+    backgroundColor: isDark ? accountsPalette.nightCanvas : accountsPalette.canvas,
+    borderWidth: 1,
+    borderColor: feeBorder(isDark),
   },
   emptyIconWrap: {
-    width: 58,
-    height: 58,
-    borderRadius: 18,
+    width: 56,
+    height: 56,
+    borderRadius: 16,
+    backgroundColor: isDark ? accountsPalette.nightSelected : BRAND_SOFT,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 4,
+  },
+  emptyIconRaised: { transform: [{ rotate: '-10deg' }] },
+  emptySpark: {
+    position: 'absolute', top: '16%', right: '14%',
+    width: 10, height: 10, borderRadius: 5, backgroundColor: accountsPalette.accent,
   },
   emptyTitle: {
-    fontSize: 18,
+    fontSize: 20,
     fontWeight: '800',
-    color: isDark ? 'rgba(255,255,255,0.86)' : '#0F172A',
+    color: isDark ? '#FFFFFF' : accountsPalette.ink,
     textAlign: 'center',
-    letterSpacing: -0.3,
+    letterSpacing: -0.4,
   },
   emptySubtitle: {
     fontSize: 13,
-    color: isDark ? 'rgba(255,255,255,0.42)' : '#64748B',
+    color: feeMuted(isDark),
     fontWeight: '500',
     textAlign: 'center',
     lineHeight: 20,
-    maxWidth: 380,
+    maxWidth: 390,
   },
-  emptyTips: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'center',
-    gap: 8,
-    marginTop: 10,
-  },
+  emptyTextWide: { textAlign: 'left' },
+  emptyTips: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 8, marginTop: 4 },
+  emptyTipsWide: { justifyContent: 'flex-start' },
   emptyTip: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 7,
     paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 999,
+    minHeight: 42,
+    borderRadius: 11,
     borderWidth: 1,
-    borderColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(76,90,120,0.10)',
+    borderColor: feeBorder(isDark),
+    backgroundColor: feeSurface(isDark),
   },
-  emptyTipText: {
-    fontSize: 12,
-    fontWeight: '700',
-  },
+  emptyTipPrimary: { borderColor: BRAND_DARK, backgroundColor: BRAND_DARK },
+  emptyTipText: { color: feeAccent(isDark), fontSize: 12, fontWeight: '700' },
+  emptyTipPrimaryText: { color: '#FFFFFF', fontSize: 12, fontWeight: '700' },
   emptyReset: {
-    marginTop: 8,
+    marginTop: 4,
     paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 999,
-    backgroundColor: isDark ? 'rgba(107,47,160,0.2)' : BRAND_SOFT,
+    minHeight: 42,
+    justifyContent: 'center',
+    borderRadius: 11,
+    backgroundColor: isDark ? accountsPalette.nightSelected : BRAND_SOFT,
   },
   emptyResetText: {
-    color: BRAND,
+    color: feeAccent(isDark),
     fontSize: 13,
     fontWeight: '800',
   },

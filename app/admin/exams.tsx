@@ -15,13 +15,14 @@ import {
   FlatList,
   ActivityIndicator,
   useWindowDimensions,
+  type LayoutChangeEvent,
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
-import Animated, { FadeInDown, FadeIn } from 'react-native-reanimated';
+import Animated, { FadeInDown } from 'react-native-reanimated';
 import { useTranslation } from 'react-i18next';
 import { alertCompat } from '../../src/utils/crossPlatformAlert';
 import AdminHeader from '../../src/components/AdminHeader';
@@ -65,6 +66,17 @@ import {
   type HallTicketsPerPage,
 } from '../../src/utils/hallTicketPdf';
 import { SCHOOL_CONFIG } from '../../src/constants/schoolConfig';
+import { accountsPalette } from '../../src/styles/clayTokens';
+import {
+  ExamListHoverStyles,
+  examListTheme,
+  examOpenTarget,
+  examStatusPalette,
+  examSweep,
+  getExamListStyles,
+  type ExamListStyles,
+  type ExamSweep,
+} from '../../src/features/exams/ExamListStyles';
 import {
   HallTicketService,
   type HallTicketPreview,
@@ -690,8 +702,7 @@ export default function AdminExams() {
         <LogoLoader />
       ) : (
         <ExamListView
-          styles={styles}
-          theme={theme}
+          isDark={isDark}
           exams={exams}
           onOpen={openDetail}
           onHallTickets={setHallTicketExam}
@@ -886,6 +897,36 @@ export default function AdminExams() {
 
 type ExamFilter = 'all' | 'ready' | 'results_live' | 'live' | 'draft' | 'setup';
 
+const EXAM_CATEGORY_SWEEPS: Partial<Record<string, ExamSweep>> = {
+  slip_test: 'lavender',
+  fa_results: 'violet',
+  sa_results: 'gold',
+  special: 'plum',
+  weekend: 'amber',
+};
+
+const EXAM_FILTER_SWEEPS: Record<ExamFilter, ExamSweep> = {
+  all: 'lavender',
+  ready: 'violet',
+  results_live: 'mint',
+  live: 'lavender',
+  draft: 'amber',
+  setup: 'neutral',
+};
+
+const COMPACT_EXAM_FILTER_LABELS: Partial<Record<ExamFilter, string>> = {
+  ready: 'Ready',
+  results_live: 'Published',
+  live: 'Live',
+};
+
+const RESULT_SWEEPS: Record<keyof typeof examStatusPalette, ExamSweep> = {
+  live: 'mint',
+  draft: 'amber',
+  ready: 'violet',
+  neutral: 'neutral',
+};
+
 function examNeedsSetup(exam: ExamListItem): boolean {
   const scheduledPapers = exam.scheduled_papers_count ?? exam.papers_count ?? 0;
   return !exam.timetable_published && scheduledPapers === 0;
@@ -899,22 +940,25 @@ function examIsDraft(exam: ExamListItem): boolean {
 const ExamCard = React.memo(function ExamCard({
   exam,
   styles,
-  theme,
+  isDark,
+  wide,
+  compact,
   onPress,
   onHallTickets,
   onResultAction,
   publishing,
 }: {
   exam: ExamListItem;
-  styles: Styles;
-  theme: Theme;
+  styles: ExamListStyles;
+  isDark: boolean;
+  wide: boolean;
+  compact: boolean;
   onPress: (id: string) => void;
   onHallTickets: (exam: ExamListItem) => void;
   onResultAction: (exam: ExamListItem) => void;
   publishing: boolean;
 }) {
   const category = examCategoryFor(exam.exam_type);
-  const gradient = categoryGradient(exam.exam_type, category.color);
   const live = !!exam.timetable_published;
   const scheduledPaperCount = exam.scheduled_papers_count ?? exam.papers_count ?? 0;
   const hasScheduledPapers = scheduledPaperCount > 0;
@@ -931,8 +975,8 @@ const ExamCard = React.memo(function ExamCard({
   const nextHint = live
     ? null
     : !hasScheduledPapers
-      ? 'Not set · optional for results'
-      : 'Ready to publish';
+      ? 'Schedule optional for results'
+      : 'Schedule ready to publish';
 
   const resultTitle = resultsPublished
     ? 'Results published'
@@ -956,13 +1000,13 @@ const ExamCard = React.memo(function ExamCard({
         : hasResultSubjects
           ? 'Teachers can continue entering marks'
           : 'Marks can be entered without a timetable';
-  const resultColor = resultsPublished
-    ? theme.colors.success
+  const resultTone = resultsPublished
+    ? 'live'
     : resultsPublishable
-      ? theme.colors.primary
+      ? 'ready'
       : hasMarkProgress
-        ? theme.colors.warning
-        : theme.colors.textTertiary;
+        ? 'draft'
+        : 'neutral';
   const resultIcon = resultsPublished
     ? 'checkmark-circle'
     : resultsPublishable
@@ -973,103 +1017,121 @@ const ExamCard = React.memo(function ExamCard({
   const resultActionLabel = publishing
     ? 'Publishing…'
     : resultsPublishable
-      ? 'Publish results'
+      ? resultsReady ? 'Publish results' : 'Publish partial results'
       : resultsPublished
-        ? 'View'
+        ? 'View results'
         : hasResultSubjects
-          ? 'Review'
+          ? 'Review marks'
           : 'Results';
 
+  const shortResultAction = resultsPublishable
+    ? resultsReady ? 'Publish' : 'Publish partial'
+    : resultsPublished ? 'View' : hasResultSubjects ? 'Review' : 'Results';
+  const compactResultTitle = hasMarkProgress && !resultsPublishable && !resultsPublished
+    ? 'Entering marks'
+    : resultTitle;
+  const compactResultSubtitle = hasMarkProgress && !resultsPublishable && !resultsPublished
+    ? `${readiness?.entered_entries || 0}/${readiness?.expected_entries || 0} entered · ${readiness?.missing_entries || 0} left`
+    : resultSubtitle;
+
+  const rowSweep = EXAM_CATEGORY_SWEEPS[category.key] ?? 'neutral';
+  const actionSweep = resultsPublishable ? 'ink' : resultsPublished ? 'mint' : hasResultSubjects ? 'lavender' : 'neutral';
+  const scheme = isDark ? 'dark' : 'light';
+  const categoryColors = examStatusPalette[category.key === 'sa_results' ? 'draft' : 'ready'][scheme];
+  const scheduleColors = examStatusPalette[live ? 'live' : hasScheduledPapers ? 'draft' : 'neutral'][scheme];
+  const resultColors = examStatusPalette[resultTone][scheme];
+
   return (
-    <View style={styles.examCard}>
-      <View style={styles.examCardTopRow}>
+    <View
+      {...examSweep(rowSweep)}
+      style={[styles.card, wide && styles.cardWide, { borderLeftColor: categoryColors.edge }]}
+    >
+      <View style={[styles.main, wide && styles.mainWide]}>
         <TouchableOpacity
-          style={styles.examCardOpen}
-          activeOpacity={0.72}
+          {...examOpenTarget}
+          style={[styles.open, compact && styles.openCompact]}
+          activeOpacity={0.78}
           onPress={() => onPress(exam.id)}
           accessibilityRole="button"
           accessibilityLabel={`Open ${exam.name}`}
         >
-          <LinearGradient
-            colors={gradient}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 1 }}
-            style={styles.examCardIconGradient}
-          >
-            <Ionicons name={category.icon} size={20} color="#FFFFFF" />
-          </LinearGradient>
-          <View style={styles.examCardBody}>
-            <View style={styles.examCardTitleRow}>
-              <Text style={styles.examCardTitle} numberOfLines={1}>
+          <View style={[styles.categoryIcon, compact && styles.categoryIconCompact, { backgroundColor: categoryColors.bg, borderColor: categoryColors.edge }]}>
+            <Ionicons name={category.icon} size={19} color={categoryColors.fg} />
+          </View>
+          <View style={styles.openCopy}>
+            <View style={styles.titleRow}>
+              <Text style={styles.title} numberOfLines={2}>
                 {t_field(exam.name, exam.name_te)}
               </Text>
-              {live ? (
-                <View style={[styles.statusPill, { backgroundColor: `${theme.colors.success}14` }]}>
-                  <View style={[styles.statusDot, { backgroundColor: theme.colors.success }]} />
-                  <Text style={[styles.statusPillText, { color: theme.colors.success }]}>Schedule live</Text>
-                </View>
-              ) : hasScheduledPapers ? (
-                <View style={[styles.statusPill, { backgroundColor: `${theme.colors.warning}16` }]}>
-                  <View style={[styles.statusDot, { backgroundColor: theme.colors.warning }]} />
-                  <Text style={[styles.statusPillText, { color: theme.colors.warning }]}>Draft</Text>
-                </View>
-              ) : (
-                <View style={[styles.statusPill, { backgroundColor: theme.colors.borderLight }]}>
-                  <Text style={[styles.statusPillText, { color: theme.colors.textTertiary }]}>No schedule</Text>
-                </View>
-              )}
+              <View style={[styles.badge, { backgroundColor: scheduleColors.bg, borderColor: scheduleColors.edge }]}>
+                <View style={[styles.dot, { backgroundColor: scheduleColors.fg }]} />
+                <Text style={[styles.badgeText, { color: scheduleColors.fg }]}>
+                  {live ? 'Schedule live' : hasScheduledPapers ? 'Draft' : 'No schedule'}
+                </Text>
+              </View>
             </View>
-            <Text style={styles.examCardSub} numberOfLines={1}>
+            <Text style={styles.metadata}>
               {category.title}
               {` · ${fmtDateRange(exam.start_date, exam.end_date)}`}
-              {hasScheduledPapers ? ` · ${pluralCount(scheduledPaperCount, 'scheduled paper')}` : ''}
+              {hasScheduledPapers ? ` · ${pluralCount(scheduledPaperCount, compact ? 'paper' : 'scheduled paper')}` : ''}
             </Text>
-            {nextHint && (
-              <Text style={styles.examCardHint} numberOfLines={1}>
-                Schedule: {nextHint}
-              </Text>
-            )}
+            {nextHint ? <Text style={styles.hint}>{nextHint}</Text> : null}
           </View>
-          <Ionicons name="chevron-forward" size={16} color={theme.colors.textTertiary} />
+          {(!compact || !live || !hasScheduledPapers) && (
+            <Ionicons name="chevron-forward" size={15} color={styles.chevron.color} />
+          )}
         </TouchableOpacity>
         {live && hasScheduledPapers && (
           <TouchableOpacity
-            style={styles.hallTicketIconBtn}
-            activeOpacity={0.7}
+            {...examSweep('gold')}
+            style={styles.hallTicket}
+            activeOpacity={0.75}
             accessibilityRole="button"
             accessibilityLabel={`Download hall tickets for ${exam.name}`}
             onPress={() => onHallTickets(exam)}
           >
-            <Ionicons name="download-outline" size={18} color={theme.colors.primary} />
+            <Ionicons name="download-outline" size={17} color={styles.hallTicketText.color} />
+            {wide ? <Text style={styles.hallTicketText}>Hall tickets</Text> : null}
           </TouchableOpacity>
         )}
       </View>
 
-      <View style={styles.resultQuickRow}>
-        <View style={[styles.resultQuickIcon, { backgroundColor: `${resultColor}14` }]}>
-          <Ionicons name={resultIcon as any} size={18} color={resultColor} />
+      <View
+        {...examSweep(RESULT_SWEEPS[resultTone])}
+        style={[styles.result, wide && styles.resultWide, compact && styles.resultCompact]}
+      >
+        <View style={[styles.resultIcon, { backgroundColor: resultColors.bg, borderColor: resultColors.edge }]}>
+          <Ionicons name={resultIcon} size={16} color={resultColors.fg} />
         </View>
-        <View style={styles.resultQuickBody}>
-          <Text style={[styles.resultQuickTitle, { color: resultColor }]} numberOfLines={1}>
-            {resultTitle}
+        <View style={styles.resultCopy}>
+          <Text style={[styles.resultTitle, { color: resultColors.fg }]} accessibilityLabel={resultTitle}>
+            {compact ? compactResultTitle : resultTitle}
           </Text>
-          <Text style={styles.resultQuickSub} numberOfLines={1}>{resultSubtitle}</Text>
+          <Text style={styles.resultSub} accessibilityLabel={resultSubtitle}>
+            {compact ? compactResultSubtitle : resultSubtitle}
+          </Text>
           {!resultsPublished && hasMarkProgress && (
-            <View style={styles.resultProgressTrack}>
+            <View
+              style={styles.progress}
+              accessibilityRole="progressbar"
+              accessibilityLabel={`Marks entered for ${exam.name}`}
+              accessibilityValue={{ min: 0, max: 100, now: completion }}
+            >
               <View
                 style={[
-                  styles.resultProgressFill,
-                  { width: `${completion}%`, backgroundColor: resultsReady ? theme.colors.success : theme.colors.warning },
+                  styles.progressFill,
+                  { width: `${completion}%`, backgroundColor: resultColors.fg },
                 ]}
               />
             </View>
           )}
         </View>
         <TouchableOpacity
+          {...examSweep(actionSweep)}
           style={[
-            styles.resultQuickAction,
-            resultsPublishable && styles.resultQuickActionPrimary,
-            publishing && styles.disabledBtn,
+            styles.resultAction,
+            resultsPublishable && styles.resultActionPrimary,
+            publishing && styles.disabled,
           ]}
           activeOpacity={0.78}
           disabled={publishing}
@@ -1079,11 +1141,11 @@ const ExamCard = React.memo(function ExamCard({
         >
           {publishing ? (
             <ActivityIndicator size="small" color="#FFFFFF" />
-          ) : resultsPublishable ? (
+          ) : resultsPublishable && wide ? (
             <Ionicons name="megaphone-outline" size={14} color="#FFFFFF" />
           ) : null}
-          <Text style={[styles.resultQuickActionText, resultsPublishable && styles.resultQuickActionTextPrimary]}>
-            {resultActionLabel}
+          <Text style={[styles.resultActionText, resultsPublishable && styles.resultActionTextPrimary]}>
+            {compact && !publishing ? shortResultAction : resultActionLabel}
           </Text>
         </TouchableOpacity>
       </View>
@@ -1092,8 +1154,7 @@ const ExamCard = React.memo(function ExamCard({
 });
 
 function ExamListView({
-  styles,
-  theme,
+  isDark,
   exams,
   onOpen,
   onHallTickets,
@@ -1102,8 +1163,7 @@ function ExamListView({
   onCreate,
   onManageSignature,
 }: {
-  styles: Styles;
-  theme: Theme;
+  isDark: boolean;
   exams: ExamListItem[];
   onOpen: (id: string) => void;
   onHallTickets: (exam: ExamListItem) => void;
@@ -1113,6 +1173,16 @@ function ExamListView({
   onManageSignature: () => void;
 }) {
   const [filter, setFilter] = useState<ExamFilter>('all');
+  const [listWidth, setListWidth] = useState(0);
+  const { fontScale } = useWindowDimensions();
+  const styles = useMemo(() => getExamListStyles(isDark), [isDark]);
+  const onLayout = useCallback(({ nativeEvent }: LayoutChangeEvent) => {
+    setListWidth(nativeEvent.layout.width);
+  }, []);
+  const roomy = listWidth >= 720;
+  const inlineHeader = listWidth >= 580 * fontScale;
+  const wide = listWidth >= 920 * fontScale;
+  const compact = listWidth > 0 && listWidth < 480;
 
   const counts = useMemo(
     () => ({
@@ -1145,120 +1215,121 @@ function ExamListView({
   ];
 
   const renderItem = useCallback(
-    ({ item, index }: { item: ExamListItem; index: number }) => (
-      <Animated.View entering={FadeInDown.delay(Math.min(index, 8) * 40).duration(280)}>
-        <ExamCard
-          exam={item}
-          styles={styles}
-          theme={theme}
-          onPress={onOpen}
-          onHallTickets={onHallTickets}
-          onResultAction={onResultAction}
-          publishing={publishingExamId === item.id}
-        />
-      </Animated.View>
+    ({ item }: { item: ExamListItem }) => (
+      <ExamCard
+        exam={item}
+        styles={styles}
+        isDark={isDark}
+        wide={wide}
+        compact={compact}
+        onPress={onOpen}
+        onHallTickets={onHallTickets}
+        onResultAction={onResultAction}
+        publishing={publishingExamId === item.id}
+      />
     ),
-    [styles, theme, onOpen, onHallTickets, onResultAction, publishingExamId]
+    [styles, isDark, wide, compact, onOpen, onHallTickets, onResultAction, publishingExamId]
   );
 
   return (
-    <View style={styles.flex}>
+    <View {...examListTheme(isDark)} style={styles.screen} onLayout={onLayout}>
+      <ExamListHoverStyles />
       <FlatList
         data={filtered}
         keyExtractor={(item) => item.id}
         renderItem={renderItem}
-        contentContainerStyle={styles.listContent}
-        showsVerticalScrollIndicator={false}
+        contentContainerStyle={[styles.listContent, roomy && styles.roomyContent]}
         ListHeaderComponent={
-          <Animated.View entering={FadeIn.duration(280)} style={styles.listHeader}>
-              <View style={styles.listHeaderTop}>
-                <View>
-                  <Text style={styles.listHeaderTitle}>Exams</Text>
-                  <Text style={styles.listHeaderSub}>
-                    {counts.ready > 0
-                      ? `${pluralCount(counts.ready, 'result')} ready to publish · ${counts.results_live} published`
-                      : `${counts.live} schedules live · ${counts.results_live} results published`}
-                  </Text>
+          <View style={styles.listHeader}>
+            <View style={[styles.hero, inlineHeader && styles.heroWide]}>
+              <View style={styles.heroMain}>
+                <View style={styles.heroIcon}>
+                  <Ionicons name="clipboard-outline" size={20} color={accountsPalette.gold} />
                 </View>
-                <View style={styles.headerActions}>
-                  <TouchableOpacity
-                    style={styles.signatureHeaderBtn}
-                    activeOpacity={0.75}
-                    onPress={onManageSignature}
-                    accessibilityRole="button"
-                    accessibilityLabel="Manage principal signature"
-                  >
-                    <Ionicons name="pencil-outline" size={16} color={theme.colors.primary} />
-                    <Text style={styles.signatureHeaderBtnText}>Principal signature</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity activeOpacity={0.85} onPress={onCreate}>
-                    <LinearGradient
-                      colors={['#4F46E5', '#7C3AED']}
-                      start={{ x: 0, y: 0 }}
-                      end={{ x: 1, y: 0 }}
-                      style={styles.headerNewBtn}
-                    >
-                      <Ionicons name="add" size={16} color="#FFFFFF" />
-                      <Text style={styles.headerNewBtnText}>New</Text>
-                    </LinearGradient>
-                  </TouchableOpacity>
-                </View>
+                <Text accessibilityRole="header" accessibilityLabel="Exam schedules and results" style={styles.heroTitle}>
+                  {compact ? 'Manage exams' : 'Exam schedules & results'}
+                </Text>
               </View>
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.filterRow}
-              >
-                {filters.map((f) => {
-                  if (f.key !== 'all' && f.count === 0) return null;
-                  const active = filter === f.key;
-                  return (
-                    <TouchableOpacity
-                      key={f.key}
-                      style={[styles.filterChip, active && styles.filterChipActive]}
-                      onPress={() => setFilter(f.key)}
-                      activeOpacity={0.75}
-                    >
-                      <Text style={[styles.filterChipText, active && styles.filterChipTextActive]}>
-                        {f.label}
-                        {f.key !== 'all' ? ` ${f.count}` : ''}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </ScrollView>
-            </Animated.View>
+              <View style={styles.headerActions}>
+                <TouchableOpacity
+                  {...examSweep('primary')}
+                  style={[styles.heroAction, styles.signatureButton]}
+                  activeOpacity={0.78}
+                  onPress={onManageSignature}
+                  accessibilityRole="button"
+                  accessibilityLabel="Manage principal signature"
+                >
+                  <Ionicons name="pencil-outline" size={15} color={accountsPalette.gold} />
+                  <Text style={styles.signatureText}>Principal signature</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  {...examSweep('brightGold')}
+                  style={[styles.heroAction, styles.newButton]}
+                  activeOpacity={0.78}
+                  onPress={onCreate}
+                  accessibilityRole="button"
+                >
+                  <Ionicons name="add" size={17} color={accountsPalette.ink} />
+                  <Text style={styles.newText}>New exam</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+            <View style={styles.filterRow}>
+              {filters.map(({ key, label, count }) => {
+                if (key !== 'all' && count === 0) return null;
+                const active = filter === key;
+                return (
+                  <TouchableOpacity
+                    key={key}
+                    {...examSweep(active ? 'ink' : EXAM_FILTER_SWEEPS[key])}
+                    style={[styles.filterChip, active && styles.filterActive]}
+                    onPress={() => setFilter(key)}
+                    activeOpacity={0.78}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${label}, ${pluralCount(count, 'exam')}`}
+                    accessibilityState={{ selected: active }}
+                    aria-pressed={active}
+                  >
+                    <Text style={[styles.filterText, active && styles.filterActiveText]}>
+                      {compact ? COMPACT_EXAM_FILTER_LABELS[key] ?? label : label}
+                    </Text>
+                    <Text style={[styles.filterCount, active && styles.filterActiveCount]}>{count}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+            {wide && filtered.length > 0 && (
+              <View style={styles.columns}>
+                <Text style={[styles.columnLabel, styles.scheduleColumn]}>Exam &amp; schedule</Text>
+                <Text style={[styles.columnLabel, styles.resultColumn]}>Marks &amp; results</Text>
+              </View>
+            )}
+          </View>
         }
         ListEmptyComponent={
-          <Animated.View entering={FadeInDown.duration(400)} style={styles.emptyWrap}>
-            {exams.length > 0 ? (
-              <>
-                <Text style={styles.emptyTitle}>Nothing in this filter</Text>
-                <Text style={styles.emptyText}>Try another tab, or create a new exam.</Text>
-              </>
-            ) : (
-              <>
-                <View style={styles.emptyIconRing}>
-                  <Ionicons name="calendar-outline" size={34} color={theme.colors.primary} />
-                </View>
-                <Text style={styles.emptyTitle}>Plan your first exam</Text>
-                <Text style={styles.emptyText}>
-                  Choose classes and dates — timetable, seating and invigilation are built for you.
-                </Text>
-                <TouchableOpacity activeOpacity={0.85} onPress={onCreate}>
-                  <LinearGradient
-                    colors={['#4F46E5', '#7C3AED']}
-                    start={{ x: 0, y: 0 }}
-                    end={{ x: 1, y: 0 }}
-                    style={styles.emptyCta}
-                  >
-                    <Ionicons name="add" size={17} color="#FFFFFF" />
-                    <Text style={styles.emptyCtaText}>Create exam</Text>
-                  </LinearGradient>
-                </TouchableOpacity>
-              </>
-            )}
-          </Animated.View>
+          <View style={styles.empty}>
+            <Ionicons name="calendar-outline" size={26} color={styles.chevron.color} />
+            <Text style={styles.emptyTitle}>
+              {exams.length > 0 ? 'No exams in this filter' : 'Plan your first exam'}
+            </Text>
+            <Text style={styles.emptyText}>
+              {exams.length > 0
+                ? 'Choose another filter to see more exams.'
+                : 'Choose an exam type first. Then set dates and classes for the timetable.'}
+            </Text>
+            {exams.length === 0 ? (
+              <TouchableOpacity
+                {...examSweep('ink')}
+                style={[styles.heroAction, styles.emptyAction]}
+                activeOpacity={0.78}
+                onPress={onCreate}
+                accessibilityRole="button"
+              >
+                <Ionicons name="add" size={16} color={accountsPalette.gold} />
+                <Text style={styles.signatureText}>Create exam</Text>
+              </TouchableOpacity>
+            ) : null}
+          </View>
         }
       />
     </View>
@@ -5518,29 +5589,10 @@ const getStyles = (theme: Theme, isDark: boolean) =>
   StyleSheet.create({
     container: { flex: 1, backgroundColor: theme.colors.background },
     flex: { flex: 1 },
-    listContent: { padding: 16, paddingBottom: 40 },
     detailContent: { padding: 16 },
     bottomSpacer: { height: 96 },
 
-    // exam list
     listHeader: { marginBottom: 12, gap: 12 },
-    listHeaderTop: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      gap: 12,
-    },
-    listHeaderTitle: {
-      fontSize: 20,
-      fontWeight: '800',
-      letterSpacing: -0.4,
-      color: theme.colors.textStrong,
-    },
-    listHeaderSub: {
-      fontSize: 12.5,
-      color: theme.colors.textSecondary,
-      marginTop: 2,
-    },
     headerActions: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -5548,31 +5600,6 @@ const getStyles = (theme: Theme, isDark: boolean) =>
       flexWrap: 'wrap',
       gap: 8,
     },
-    signatureHeaderBtn: {
-      minHeight: 38,
-      paddingHorizontal: 12,
-      borderRadius: 12,
-      borderWidth: 1,
-      borderColor: `${theme.colors.primary}32`,
-      backgroundColor: `${theme.colors.primary}0D`,
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 6,
-    },
-    signatureHeaderBtnText: {
-      color: theme.colors.primary,
-      fontSize: 12.5,
-      fontWeight: '700',
-    },
-    headerNewBtn: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 4,
-      paddingHorizontal: 14,
-      paddingVertical: 10,
-      borderRadius: 12,
-    },
-    headerNewBtnText: { color: '#FFFFFF', fontSize: 13.5, fontWeight: '700' },
     filterRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingRight: 8 },
     filterChip: {
       paddingHorizontal: 12,
@@ -5582,146 +5609,7 @@ const getStyles = (theme: Theme, isDark: boolean) =>
       borderWidth: 1,
       borderColor: isDark ? theme.colors.border : theme.colors.borderLight,
     },
-    filterChipActive: {
-      backgroundColor: `${theme.colors.primary}14`,
-      borderColor: `${theme.colors.primary}44`,
-    },
-    filterChipText: {
-      fontSize: 12.5,
-      fontWeight: '600',
-      color: theme.colors.textSecondary,
-    },
-    filterChipTextActive: { color: theme.colors.primary, fontWeight: '700' },
-
-    examCard: {
-      backgroundColor: theme.colors.card,
-      borderRadius: 16,
-      borderWidth: 1,
-      borderColor: isDark ? theme.colors.border : theme.colors.borderLight,
-      marginBottom: 12,
-      ...(Platform.OS === 'ios'
-        ? { shadowColor: '#0F172A', shadowOffset: { width: 0, height: 2 }, shadowOpacity: isDark ? 0 : 0.04, shadowRadius: 8 }
-        : Platform.OS === 'web'
-          ? ({ boxShadow: isDark ? 'none' : '0 2px 10px rgba(15,23,42,0.04)' } as any)
-          : { elevation: 1 }),
-    },
-    examCardTopRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-    },
-    examCardOpen: {
-      flex: 1,
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 12,
-      paddingVertical: 14,
-      paddingHorizontal: 14,
-    },
-    hallTicketIconBtn: {
-      width: 34,
-      height: 34,
-      borderRadius: 10,
-      alignItems: 'center',
-      justifyContent: 'center',
-      backgroundColor: `${theme.colors.primary}10`,
-      marginRight: 14,
-    },
-    hallTicketCardBtn: {
-      width: 72,
-      alignSelf: 'stretch',
-      alignItems: 'center',
-      justifyContent: 'center',
-      gap: 4,
-      borderLeftWidth: 1,
-      borderLeftColor: isDark ? theme.colors.border : theme.colors.borderLight,
-      backgroundColor: `${theme.colors.primary}08`,
-    },
-    hallTicketCardBtnText: {
-      fontSize: 11.5,
-      fontWeight: '700',
-      color: theme.colors.primary,
-      textAlign: 'center',
-    },
-    examCardIcon: {
-      width: 42,
-      height: 42,
-      borderRadius: 12,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    examCardIconGradient: {
-      width: 40,
-      height: 40,
-      borderRadius: 12,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    examCardBody: { flex: 1, gap: 2 },
-    examCardTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-    examCardTitle: {
-      flexShrink: 1,
-      fontSize: 15,
-      fontWeight: '700',
-      letterSpacing: -0.2,
-      color: theme.colors.textStrong,
-    },
     examCardSub: { fontSize: 12, color: theme.colors.textSecondary },
-    examCardHint: {
-      fontSize: 11.5,
-      fontWeight: '600',
-      color: theme.colors.primary,
-      marginTop: 2,
-    },
-    resultQuickRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 10,
-      minHeight: 64,
-      paddingHorizontal: 14,
-      paddingVertical: 10,
-      borderTopWidth: 1,
-      borderTopColor: isDark ? theme.colors.border : theme.colors.borderLight,
-      backgroundColor: isDark ? 'rgba(255,255,255,0.018)' : '#FBFCFE',
-      borderBottomLeftRadius: 16,
-      borderBottomRightRadius: 16,
-    },
-    resultQuickIcon: {
-      width: 34,
-      height: 34,
-      borderRadius: 11,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    resultQuickBody: { flex: 1, minWidth: 0 },
-    resultQuickTitle: { fontSize: 12.5, fontWeight: '800' },
-    resultQuickSub: { fontSize: 11, color: theme.colors.textSecondary, marginTop: 1 },
-    resultProgressTrack: {
-      height: 3,
-      borderRadius: 2,
-      backgroundColor: theme.colors.border,
-      marginTop: 6,
-      overflow: 'hidden',
-    },
-    resultProgressFill: { height: '100%', borderRadius: 2 },
-    resultQuickAction: {
-      minHeight: 36,
-      paddingHorizontal: 12,
-      borderRadius: 11,
-      borderWidth: 1,
-      borderColor: theme.colors.border,
-      backgroundColor: theme.colors.card,
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'center',
-      gap: 5,
-    },
-    resultQuickActionPrimary: {
-      borderColor: theme.colors.primary,
-      backgroundColor: theme.colors.primary,
-    },
-    resultQuickActionText: { fontSize: 11.5, fontWeight: '800', color: theme.colors.text },
-    resultQuickActionTextPrimary: { color: '#FFFFFF' },
-    examCardMetaRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6, marginTop: 2 },
     metaChip: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -5745,68 +5633,9 @@ const getStyles = (theme: Theme, isDark: boolean) =>
     badge: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8 },
     badgeText: { fontSize: 10, fontWeight: '800', letterSpacing: 0.6 },
 
-    statsStrip: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      backgroundColor: theme.colors.card,
-      borderRadius: 18,
-      borderWidth: 1,
-      borderColor: isDark ? theme.colors.border : theme.colors.borderLight,
-      paddingVertical: 14,
-      marginBottom: 14,
-    },
-    statCell: { flex: 1, alignItems: 'center', gap: 2 },
-    statValue: { fontSize: 20, fontWeight: '800', letterSpacing: -0.5, color: theme.colors.textStrong },
-    statLabel: {
-      fontSize: 10.5,
-      fontWeight: '700',
-      letterSpacing: 0.7,
-      textTransform: 'uppercase',
-      color: theme.colors.textTertiary,
-    },
-    statDivider: { width: 1, height: 26, backgroundColor: theme.colors.borderLight },
-
-    fabWrap: {
-      position: 'absolute',
-      right: 16,
-      bottom: 24,
-      borderRadius: 16,
-    },
-    primaryFab: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 6,
-      paddingHorizontal: 18,
-      paddingVertical: 13,
-      borderRadius: 16,
-    },
-    primaryFabText: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },
-
     emptyWrap: { alignItems: 'center', paddingVertical: 56, paddingHorizontal: 32, gap: 10 },
-    emptyIconRing: {
-      width: 72,
-      height: 72,
-      borderRadius: 36,
-      alignItems: 'center',
-      justifyContent: 'center',
-      backgroundColor: `${theme.colors.primary}10`,
-      borderWidth: 1,
-      borderColor: `${theme.colors.primary}22`,
-      marginBottom: 4,
-    },
     emptyTitle: { fontSize: 17, fontWeight: '700', letterSpacing: -0.2, color: theme.colors.textStrong },
     emptyText: { fontSize: 13, color: theme.colors.textSecondary, textAlign: 'center', lineHeight: 19, maxWidth: 340 },
-    emptyCta: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 6,
-      paddingHorizontal: 20,
-      paddingVertical: 12,
-      borderRadius: 14,
-      marginTop: 8,
-    },
-    emptyCtaText: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },
-
     // detail
     backRow: {
       flexDirection: 'row',

@@ -4,6 +4,7 @@ import {
   Pressable,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -19,11 +20,10 @@ import SchoolStoriesStrip from '../school-stories/SchoolStoriesStrip';
 import type { HeroSlideItem } from '../../services/schoolHeroSlidesService';
 import type { CelebrationSlideItem } from '../../services/celebrationTypes';
 import type { SchoolStoryAuthor } from '../../services/schoolStoriesService';
+import { accountsPalette } from '../../styles/clayTokens';
 
 const DOUBLE_TAP_MS = 320;
 const LONG_PRESS_MS = 450;
-const NAVY = ['#15245C', '#1B2F78', '#243A86'] as const;
-const RING = '#F5C518';
 
 function formatInrCompact(value: number) {
   if (!value) return '₹0';
@@ -73,6 +73,8 @@ export default function AccountsHero({
   onAccountSwitched,
 }: AccountsHeroProps) {
   const { t } = useTranslation();
+  const { width } = useWindowDimensions();
+  const wide = Platform.OS === 'web' && width >= 1100;
   const lastTapRef = useRef(0);
   const longPressTriggeredRef = useRef(false);
   const [busyUserId, setBusyUserId] = useState<string | null>(null);
@@ -152,77 +154,81 @@ export default function AccountsHero({
 
   return (
     <Animated.View entering={FadeInDown.duration(420)} style={styles.root}>
-      <LinearGradient colors={[...NAVY]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.panel}>
-        <View style={styles.orbOne} pointerEvents="none" />
-        <View style={styles.orbTwo} pointerEvents="none" />
+      <LinearGradient colors={[accountsPalette.ink, accountsPalette.plum, accountsPalette.primary]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.panel}>
+        <View style={styles.outerArc} pointerEvents="none" />
+        <View style={styles.innerArc} pointerEvents="none" />
 
-        <View style={styles.topRow}>
-          <View style={styles.copy}>
-            <Text style={styles.hello} numberOfLines={1}>
-              {t('accounts_dashboard.hi_name', { name: firstName, defaultValue: `Hi, ${firstName}` })}
-            </Text>
-            <Text style={styles.roleLine} numberOfLines={1}>{roleLine}</Text>
-            {!!chipLabel && (
-              <View style={styles.chip}>
-                <Text style={styles.chipText} numberOfLines={1}>{chipLabel}</Text>
-              </View>
-            )}
+        <View style={[styles.identity, wide && styles.identityWide]}>
+          <View style={[styles.topRow, wide && styles.topRowWide]}>
+            <View style={styles.copy}>
+              {!!chipLabel && (
+                <View style={styles.chip}>
+                  <Ionicons name="school-outline" size={13} color={accountsPalette.gold} />
+                  <Text style={styles.chipText} numberOfLines={1}>{chipLabel}</Text>
+                </View>
+              )}
+              <Text style={styles.hello} numberOfLines={1}>
+                {t('accounts_dashboard.hi_name', { name: firstName, defaultValue: `Hi, ${firstName}` })}
+              </Text>
+              <Text style={styles.roleLine} numberOfLines={1}>{roleLine}</Text>
+              <Text style={styles.welcome} numberOfLines={2}>
+                {t('accounts_dashboard.hero_welcome', 'Where Every Rupee Finds Its Place')}
+              </Text>
+            </View>
+            <Pressable
+              onPress={handleAvatarPress}
+              onLongPress={handleLongPress}
+              delayLongPress={LONG_PRESS_MS}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="Hold to switch accounts; double-tap the photo for the next account"
+              style={({ pressed }) => [styles.photoRing, pressed && styles.pressed]}
+            >
+              <StudentPhoto
+                photoUrl={photoUrl}
+                displayName={firstName}
+                size={64}
+                borderRadius={32}
+                fallbackTextStyle={styles.photoFallback}
+              />
+              {accounts.length > 0 && (
+                <View style={styles.switchBadge}>
+                  <Ionicons name="swap-horizontal" size={10} color="#FFFFFF" />
+                  {accounts.length > 1 ? (
+                    <Text style={styles.switchBadgeText}>{accounts.length}</Text>
+                  ) : null}
+                </View>
+              )}
+            </Pressable>
           </View>
+
           <Pressable
-            onPress={handleAvatarPress}
-            onLongPress={handleLongPress}
-            delayLongPress={LONG_PRESS_MS}
-            hitSlop={8}
+            onPress={() => {
+              void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+              action.onPress();
+            }}
+            style={({ pressed }) => [styles.urgentBar, wide && styles.urgentBarWide, pressed && styles.pressed]}
             accessibilityRole="button"
-            accessibilityLabel="Hold to switch accounts; double-tap the photo for the next account"
-            style={({ pressed }) => [styles.photoRing, pressed && styles.pressed]}
+            accessibilityLabel={action.text}
           >
-            <StudentPhoto
-              photoUrl={photoUrl}
-              displayName={firstName}
-              size={64}
-              borderRadius={32}
-              fallbackTextStyle={styles.photoFallback}
-            />
-            {accounts.length > 0 && (
-              <View style={styles.switchBadge}>
-                <Ionicons name="swap-horizontal" size={10} color="#FFFFFF" />
-                {accounts.length > 1 ? (
-                  <Text style={styles.switchBadgeText}>{accounts.length}</Text>
-                ) : null}
-              </View>
-            )}
+            <View style={styles.bellWrap}>
+              <Ionicons name="notifications-outline" size={18} color={accountsPalette.gold} />
+            </View>
+            <Text style={styles.urgentText} numberOfLines={1}>{action.text}</Text>
+            <View style={styles.viewBtn}>
+              <Text style={styles.viewBtnText}>{action.cta}</Text>
+              <Ionicons name="arrow-forward" size={14} color={accountsPalette.ink} />
+            </View>
           </Pressable>
         </View>
 
-        <Text style={styles.welcome} numberOfLines={1}>
-          {t('accounts_dashboard.hero_welcome', 'Where Every Rupee Finds Its Place')}
-        </Text>
-
-        <Pressable
-          onPress={() => {
-            void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-            action.onPress();
-          }}
-          style={({ pressed }) => [styles.urgentBar, pressed && styles.pressed]}
-          accessibilityRole="button"
-          accessibilityLabel={action.text}
-        >
-          <View style={styles.bellWrap}>
-            <Ionicons name="notifications" size={16} color="#1E3A8A" />
-          </View>
-          <Text style={styles.urgentText} numberOfLines={1}>{action.text}</Text>
-          <View style={styles.viewBtn}>
-            <Text style={styles.viewBtnText}>{action.cta}</Text>
-          </View>
-        </Pressable>
-
-        <HeroSlidesCarousel slides={slides} />
+        <HeroSlidesCarousel slides={slides} activeDotColor={accountsPalette.gold} />
         <SchoolStoriesStrip
           stories={stories}
           canAdd={canAddStories}
           addPhotoUrl={addPhotoUrl}
           tone="onDark"
+          accentColor={accountsPalette.gold}
           style={{ paddingTop: 12 }}
           onPublished={onPublished}
         />
@@ -244,49 +250,36 @@ export default function AccountsHero({
 const styles = StyleSheet.create({
   root: { width: '100%' },
   panel: {
-    borderRadius: 0,
-    paddingHorizontal: Platform.OS === 'web' ? 28 : 18,
-    paddingTop: 6,
+    borderRadius: 24,
+    paddingHorizontal: Platform.OS === 'web' ? 24 : 18,
+    paddingTop: 22,
     paddingBottom: 18,
     overflow: 'hidden',
   },
-  orbOne: {
-    position: 'absolute',
-    width: 180,
-    height: 180,
-    borderRadius: 90,
-    backgroundColor: 'rgba(125,211,252,0.10)',
-    right: -50,
-    top: -70,
+  outerArc: {
+    position: 'absolute', width: 360, height: 360, borderRadius: 180,
+    borderWidth: 1, borderColor: 'rgba(255,255,255,0.16)', right: -90, top: -180,
   },
-  orbTwo: {
-    position: 'absolute',
-    width: 120,
-    height: 120,
-    borderRadius: 60,
-    backgroundColor: 'rgba(251,191,36,0.10)',
-    left: -40,
-    bottom: 40,
+  innerArc: {
+    position: 'absolute', width: 296, height: 296, borderRadius: 148,
+    borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)', right: -58, top: -148,
   },
+  identity: { gap: 14, marginBottom: 8 },
+  identityWide: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 24 },
+  topRowWide: { flex: 1, flexDirection: 'row-reverse', gap: 16 },
+  urgentBarWide: { width: '35%', maxWidth: 400 },
   topRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
   copy: { flex: 1, minWidth: 0 },
-  hello: { color: '#FFFFFF', fontSize: 28, fontWeight: '800', letterSpacing: -0.6 },
-  roleLine: { color: 'rgba(255,255,255,0.78)', fontSize: 14, fontWeight: '600', marginTop: 4 },
-  chip: {
-    alignSelf: 'flex-start',
-    marginTop: 8,
-    backgroundColor: '#FFFFFF',
-    borderRadius: 99,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-  },
-  chipText: { color: '#1E3A8A', fontSize: 11, fontWeight: '800' },
+  hello: { color: '#FFFFFF', fontSize: 32, fontWeight: '700', letterSpacing: -1 },
+  roleLine: { color: '#F1E9F5', fontSize: 14, fontWeight: '500', marginTop: 3 },
+  chip: { flexDirection: 'row', alignItems: 'center', gap: 7, marginBottom: 8 },
+  chipText: { flexShrink: 1, color: accountsPalette.gold, fontSize: 12, fontWeight: '600', letterSpacing: 0.3 },
   photoRing: {
     width: 72,
     height: 72,
     borderRadius: 36,
     borderWidth: 3,
-    borderColor: RING,
+    borderColor: accountsPalette.gold,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: 'rgba(255,255,255,0.12)',
@@ -299,9 +292,9 @@ const styles = StyleSheet.create({
     height: 20,
     borderRadius: 10,
     paddingHorizontal: 5,
-    backgroundColor: '#1D4ED8',
+    backgroundColor: accountsPalette.primary,
     borderWidth: 2,
-    borderColor: '#15245C',
+    borderColor: accountsPalette.ink,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -310,38 +303,41 @@ const styles = StyleSheet.create({
   switchBadgeText: { color: '#FFFFFF', fontSize: 9, fontWeight: '800' },
   photoFallback: { color: '#FFFFFF', fontSize: 22 },
   welcome: {
-    color: '#7DD3FC',
+    color: '#E9DFF0',
     fontSize: 12,
     fontWeight: '600',
-    marginTop: 14,
-    marginBottom: 12,
+    marginTop: 6,
   },
   urgentBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    borderRadius: 999,
+    backgroundColor: 'rgba(255,255,255,0.09)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.26)',
+    borderRadius: 14,
     paddingLeft: 8,
     paddingRight: 6,
     paddingVertical: 6,
-    marginBottom: 14,
     gap: 8,
   },
   bellWrap: {
     width: 28,
     height: 28,
     borderRadius: 14,
-    backgroundColor: '#EEF2FF',
+    backgroundColor: 'transparent',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  urgentText: { flex: 1, color: '#0F172A', fontSize: 13, fontWeight: '700' },
+  urgentText: { flex: 1, color: '#FFFFFF', fontSize: 13, fontWeight: '700' },
   viewBtn: {
-    backgroundColor: '#FACC15',
-    borderRadius: 999,
+    backgroundColor: accountsPalette.gold,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    borderRadius: 9,
     paddingHorizontal: 16,
     paddingVertical: 8,
   },
-  viewBtnText: { color: '#1E3A8A', fontSize: 13, fontWeight: '800' },
+  viewBtnText: { color: accountsPalette.ink, fontSize: 13, fontWeight: '800' },
   pressed: { opacity: 0.88, transform: [{ scale: 0.97 }] },
 });

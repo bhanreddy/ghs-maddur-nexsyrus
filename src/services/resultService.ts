@@ -3,8 +3,8 @@ import { api } from './apiClient';
 
 export interface ExamSummary {
     exam_type: string;
-    exam_count: number;
-    last_exam_date: string;
+    exam_count: number | string;
+    last_exam_date: string | null;
 }
 
 export interface ExamListEntry {
@@ -16,21 +16,21 @@ export interface ExamListEntry {
     end_date: string;
     status: string;
     academic_year: string;
-    subjects_count: number;
-    total_obtained: number;
-    total_max: number;
-    percentage: number;
+    subjects_count: number | string;
+    total_obtained: number | string;
+    total_max: number | string;
+    percentage: number | string | null;
 }
 
 export interface SubjectResult {
     subject: string;
     subject_te?: string;
     name_te?: string;
-    marks_obtained: number;
-    max_marks: number;
-    passing_marks: number;
+    marks_obtained: number | string | null;
+    max_marks: number | string;
+    passing_marks: number | string;
     is_absent: boolean;
-    percentage: number;
+    percentage: number | string | null;
     passed: boolean;
 }
 
@@ -40,9 +40,9 @@ export interface StudentResultDetail {
     exam_name_te?: string;
     exam_type: string;
     subjects: SubjectResult[];
-    total_obtained: number;
-    total_max: number;
-    percentage: number;
+    total_obtained: number | string;
+    total_max: number | string;
+    percentage: number | string | null;
 }
 
 export const ResultService = {

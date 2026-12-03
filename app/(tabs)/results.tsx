@@ -1,292 +1,96 @@
-import { TourTarget, TourScrollView } from '@/src/features/app-tour';
-import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ScrollView, Platform, RefreshControl } from 'react-native';
+import React from 'react';
+import { Pressable, RefreshControl, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import Animated, { FadeInDown, FadeInUp } from 'react-native-reanimated';
-import StudentHeader from '../../src/components/StudentHeader';
+import StudentHeader from '@/src/components/StudentHeader';
 import ScreenLayout from '@/src/components/ScreenLayout';
-import { useStudentQuery } from '../../src/hooks/useStudentQuery';
-import type { Student } from '../../src/types/models';
-import { ResultService, ExamSummary } from '../../src/services/resultService';
-import { useAuth } from '../../src/hooks/useAuth';
-import { useTheme, type SchoolTheme } from '../../src/hooks/useTheme';
-import LogoLoader from '../../src/components/LogoLoader';
-import { useFeatureGuard } from '../../src/hooks/useFeatures';
+import { TourScrollView, TourTarget } from '@/src/features/app-tour';
+import { ResultsMessage, ResultsSkeleton, useResultFormat, useResultsUI } from '@/src/features/family-results/ResultsUI';
+import { examDate, resultNumber } from '@/src/features/family-results/resultComparison';
+import { ResultsStudentScope, useResultExams } from '@/src/features/family-results/useFamilyResults';
+import { useFeatureGuard } from '@/src/hooks/useFeatures';
+import { useStudentQuery } from '@/src/hooks/useStudentQuery';
+import type { ExamSummary } from '@/src/services/resultService';
+import { t_field } from '@/src/utils/lang';
 
-// Config for visual styling based on exam type
-const EXAM_TYPE_CONFIG: Record<string, {
-  icon: string;
-  colors: string[];
-  accent: string;
-  labelKey: string;
-}> = {
-  'slip_test': {
-    icon: 'document-text',
-    colors: ['#3B82F6', '#2563EB'],
-    accent: '#EFF6FF',
-    labelKey: 'results.slip_test'
-  },
-  'fa_results': {
-    icon: 'analytics',
-    colors: ['#10B981', '#059669'],
-    accent: '#ECFDF5',
-    labelKey: 'results.fa_results'
-  },
-  'sa_results': {
-    icon: 'school',
-    colors: ['#F59E0B', '#D97706'],
-    accent: '#FFFBEB',
-    labelKey: 'results.sa_results'
-  },
-  'special': {
-    icon: 'star',
-    colors: ['#8B5CF6', '#7C3AED'],
-    accent: '#F3E8FF',
-    labelKey: 'results.special'
-  },
-  'weekend': {
-    icon: 'calendar',
-    colors: ['#EC4899', '#DB2777'],
-    accent: '#FDF2F8',
-    labelKey: 'results.weekend'
-  },
-  'default': {
-    icon: 'copy',
-    colors: ['#6B7280', '#4B5563'],
-    accent: '#F3F4F6',
-    labelKey: 'results.other'
-  }
-};
-const ResultsScreen = () => {
-  useFeatureGuard('nav.results'); // deep-link guard
-  const { theme } = useTheme();
-  const styles = React.useMemo(() => getStyles(theme), [theme]);
-  const {
-    t
-  } = useTranslation();
+function ExamOverview({ studentId, userId }: { studentId: string; userId: string }) {
+  const { t } = useTranslation();
   const router = useRouter();
-  const {
-    user
-  } = useAuth();
-  const roleCode = typeof user?.role === 'object' && user?.role !== null ? (user.role as { code: string }).code : user?.role;
-  const isStudent = roleCode === 'student';
-  const { data: profile, refetch: refetchProfile } = useStudentQuery<Student>(
-    '/students/profile/me',
-    'profile',
-    3 * 60 * 1000,
-    user?.userId,
-    { enabled: !!user?.userId && isStudent }
+  const { styles, colors } = useResultsUI();
+  const format = useResultFormat();
+  const summary = useStudentQuery<ExamSummary[]>(`/results/summary/student/${studentId}`, `results:summary:${studentId}`, 90_000, userId);
+  const categories = Array.isArray(summary.data) ? summary.data : [];
+  // The summary is grouped by each category's latest dated exam. Ignore null dates
+  // when picking the latest category because PostgreSQL sorts nulls first in DESC.
+  const latestCategory = categories.reduce<ExamSummary | undefined>((latest, category) => {
+    const date = Date.parse(category.last_exam_date ?? '');
+    const bestDate = latest ? Date.parse(latest.last_exam_date ?? '') : NaN;
+    return !latest || (Number.isFinite(date) && (!Number.isFinite(bestDate) || date > bestDate)) ? category : latest;
+  }, undefined);
+  const latestList = useResultExams(studentId, userId, latestCategory?.exam_type);
+  const latest = latestList.exams[0];
+  const categoryName = (type: string) => t(`results.${type}`, { defaultValue: type.replace(/[_-]+/g, ' ') });
+  const refresh = async () => {
+    await Promise.all([summary.refetch(), latestList.refetch()]);
+  };
+
+  return (
+    <TourTarget id="screen.results.workspace" native>
+      <TourScrollView style={styles.scroll} contentContainerStyle={[styles.content, styles.tabContent]}
+        refreshControl={<RefreshControl refreshing={summary.isRefreshing || latestList.isRefreshing} onRefresh={refresh} />}>
+        <Text accessibilityRole="header" style={styles.heading}>{t('results.exam_results')}</Text>
+        {!summary.data && !summary.error ? <ResultsSkeleton /> : null}
+        {!summary.data && summary.error ? <ResultsMessage title={t('results.load_error')} retry={summary.refetch} /> : null}
+        {summary.data && !categories.length ? <ResultsMessage title={t('results.empty')} message={t('results.empty_help')} /> : null}
+        {latest ? (
+          <Pressable accessibilityRole="button" onPress={() => router.push({ pathname: '/result-details', params: { type: latest.exam_type, examId: latest.id, title: latest.name } })}
+            style={({ pressed }) => [styles.card, styles.featured, pressed && styles.pressed]}>
+            <Text style={[styles.label, styles.brandText]}>{t('results.latest')}</Text>
+            <View style={styles.featuredBody}>
+              <View style={styles.rowCopy}>
+                <Text style={styles.sectionTitle}>{t_field(latest.name, latest.name_te)}</Text>
+                {!!examDate(latest) && <Text style={styles.caption}>{format.date(examDate(latest))}</Text>}
+              </View>
+              <Text style={[styles.stat, styles.brandText]}>{format.percent(latest.percentage)}</Text>
+              <Ionicons name="chevron-forward" size={18} color={colors.textSecondary} />
+            </View>
+          </Pressable>
+        ) : null}
+        {categories.length ? (
+          <View style={styles.section}>
+            <Text accessibilityRole="header" style={styles.sectionTitle}>{t('results.by_category')}</Text>
+            <View style={styles.list}>
+              {categories.map(({ exam_type: type, exam_count: count }, index) => {
+                const title = categoryName(type);
+                return <Pressable key={type} accessibilityRole="button" onPress={() => router.push({ pathname: '/result-details', params: { type, title } })}
+                  style={({ pressed }) => [styles.row, index > 0 && styles.rowDivider, pressed && styles.pressed]}>
+                  <Text style={[styles.cardTitle, styles.rowCopy]}>{title}</Text>
+                  <Text style={styles.figureMeta}>{t('results.exam_count', { count: resultNumber(count) ?? 0 })}</Text>
+                  <Ionicons name="chevron-forward" size={18} color={colors.textSecondary} />
+                </Pressable>;
+              })}
+            </View>
+          </View>
+        ) : null}
+      </TourScrollView>
+    </TourTarget>
   );
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [summary, setSummary] = useState<ExamSummary[]>([]);
-  useEffect(() => {
-    const run = async () => {
-      if (!user?.userId || !isStudent || !profile?.id) {
-        setLoading(false);
-        return;
-      }
-      try {
-        const data = await ResultService.getSummary(profile.id);
-        setSummary(data || []);
-      } catch {
+}
 
-      } finally {
-        setLoading(false);
-        setRefreshing(false);
-      }
-    };
-    void run();
-  }, [user?.userId, isStudent, profile?.id]);
-  const onRefresh = async () => {
-    setRefreshing(true);
-    const fresh = await refetchProfile();
-    const sid = fresh?.id ?? profile?.id;
-    if (sid) {
-      try {
-        const data = await ResultService.getSummary(sid);
-        setSummary(data || []);
-      } catch {
+export default function ResultsScreen() {
+  const enabled = useFeatureGuard('nav.results');
+  const { t } = useTranslation();
+  const { styles } = useResultsUI();
 
-      }
-    }
-    setRefreshing(false);
-  };
-  const handlePress = (type: string, title: string) => {
-    router.push({
-      pathname: '/result-details',
-      params: {
-        type,
-        title
-      }
-    });
-  };
-  const getExamConfig = (type: string) => {
-    return EXAM_TYPE_CONFIG[type] || EXAM_TYPE_CONFIG['default'];
-  };
-
-  // Helper to format subtitle
-  const getSubtitle = (type: string, count: number) => {
-    // We could use t() for "Exams" or "Assignments" if needed
-    return `Total Exams: ${count}`;
-  };
-  if (loading) {
-    return <ScreenLayout>
-      <StudentHeader title={t('results.title', 'Results')} />
-      <View style={styles.centerContainer}>
-        <LogoLoader size={60} color="#4F46E5" />
-      </View>
-    </ScreenLayout>;
-  }
   return <ScreenLayout>
-
-    <TourTarget id="screen.results.overview"><StudentHeader title={t('results.title', 'Results')} /></TourTarget>
-
-    <TourTarget id="screen.results.workspace" native><TourScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="transparent" colors={['transparent']} progressBackgroundColor="transparent" />}>
-                {refreshing &&
-      <View style={{ width: '100%', alignItems: 'center', paddingVertical: 20 }}>
-                        <LogoLoader size={30} />
-                    </View>
-      }
-      <Animated.View entering={FadeInUp.delay(100).duration(600)} style={styles.headerSection}>
-        <Text style={styles.pageTitle}>{t('results.exam_results', 'Exam Results')}</Text>
-        <Text style={styles.pageSubtitle}>{t('results.subtitle', 'Check your performance and progress reports')}</Text>
-      </Animated.View>
-
-      {summary.length === 0 ? <View style={styles.emptyContainer}>
-        <Ionicons name="documents-outline" size={64} color="#D1D5DB" />
-        <Text style={styles.emptyText}>No exam results available yet.</Text>
-      </View> : <View style={styles.gridContainer}>
-        {summary.map((item, index) => {
-          const config = getExamConfig(item.exam_type);
-          // Fallback title if translation key missing or dynamic type
-          const title = t(config.labelKey, {
-            defaultValue: item.exam_type.replace(/_/g, ' ').toUpperCase()
-          });
-          return <Animated.View key={item.exam_type} entering={FadeInDown.delay(200 + index * 100).duration(600)} style={styles.cardContainer}>
-            <TouchableOpacity activeOpacity={0.9} onPress={() => handlePress(item.exam_type, title)} style={styles.card}>
-              <View style={[styles.iconBox, {
-                backgroundColor: config.accent
-              }]}>
-                <Ionicons name={config.icon as any} size={28} color={config.colors[1]} />
-              </View>
-
-              <View style={styles.textContainer}>
-                <Text style={styles.cardTitle}>{title}</Text>
-                <Text style={styles.cardSubtitle}>{getSubtitle(item.exam_type, item.exam_count)}</Text>
-                {item.last_exam_date && <Text style={styles.dateText}>Last updated: {new Date(item.last_exam_date).toLocaleDateString()}</Text>}
-              </View>
-
-              <View style={styles.arrowBox}>
-                <Ionicons name="chevron-forward" size={20} color="#9CA3AF" />
-              </View>
-            </TouchableOpacity>
-          </Animated.View>;
-        })}
-      </View>}
-    </TourScrollView></TourTarget>
-
+    <TourTarget id="screen.results.overview"><StudentHeader title={t('menu.results')} /></TourTarget>
+    {enabled ? <ResultsStudentScope enabled={enabled}>{student => student.studentId && student.userId ? (
+      <ExamOverview key={student.studentId} studentId={student.studentId} userId={student.userId} />
+    ) : student.eligible ? (
+      <View style={styles.content}>
+        {student.error || student.missing ? <ResultsMessage title={t('results.profile_error')} retry={student.refetch} /> : <ResultsSkeleton />}
+      </View>
+    ) : null}</ResultsStudentScope> : null}
   </ScreenLayout>;
-};
-export default ResultsScreen;
-const getStyles = (theme: SchoolTheme) => {
-  const c = theme.colors;
-  return StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: 'transparent',
-    paddingTop: Platform.OS === 'android' ? 30 : 0
-  },
-  scrollContent: {
-    padding: 20
-  },
-  headerSection: {
-    marginBottom: 25
-  },
-  pageTitle: {
-    fontSize: 28,
-    fontWeight: 'bold',
-    color: c.textStrong
-  },
-  pageSubtitle: {
-    fontSize: 14,
-    color: c.textSecondary,
-    marginTop: 5
-  },
-  gridContainer: {
-    gap: 15
-  },
-  cardContainer: {
-    width: '100%'
-  },
-  card: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: c.background,
-    padding: 16,
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: c.border,
-    shadowColor: c.textPrimary,
-    shadowOffset: {
-      width: 0,
-      height: 4
-    },
-    shadowOpacity: 0.03,
-    shadowRadius: 10,
-    elevation: 2
-  },
-  iconBox: {
-    width: 56,
-    height: 56,
-    borderRadius: 16,
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginRight: 16
-  },
-  textContainer: {
-    flex: 1
-  },
-  cardTitle: {
-    fontSize: 18,
-    fontWeight: 'bold',
-    color: c.textStrong,
-    marginBottom: 4
-  },
-  cardSubtitle: {
-    fontSize: 12,
-    color: c.textSecondary,
-    fontWeight: '500'
-  },
-  arrowBox: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: c.card,
-    justifyContent: 'center',
-    alignItems: 'center'
-  },
-  centerContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center'
-  },
-  emptyContainer: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: 60
-  },
-  emptyText: {
-    marginTop: 10,
-    fontSize: 16,
-    color: c.textMuted
-  },
-  dateText: {
-    fontSize: 11,
-    color: c.textMuted,
-    marginTop: 2
-  }
-});
-};
+}

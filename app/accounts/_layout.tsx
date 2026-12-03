@@ -3,6 +3,7 @@ import { View, Platform, StyleSheet, useWindowDimensions } from 'react-native';
 import { Stack, usePathname, useRouter } from 'expo-router';
 import { useRequireRole } from '../../src/hooks/useRequireRole';
 import { AccountsWebChromeProvider } from '../../src/contexts/AccountsWebChromeContext';
+import { AccountsHoverStyles } from '../../src/components/accounts/AccountsHoverStyles';
 import AdminHeader from '../../src/components/AdminHeader';
 import AccountsWebSidebar, {
   ACCOUNTS_SIDEBAR_NAV,
@@ -110,6 +111,7 @@ export default function AccountsLayout() {
 
   return (
     <AccountsWebChromeProvider value={chromeValue}>
+      <AccountsHoverStyles />
       {isWideWeb ? (
         <View style={[styles.root, { backgroundColor: theme.colors.background }]}>
           <AdminHeader
@@ -130,6 +132,7 @@ export default function AccountsLayout() {
         <View style={[styles.root, { backgroundColor: theme.colors.background }]}>
           {stack}
           <DashboardMenuOverlay
+            accountsAppearance
             isOpen={mobileNavOpen}
             onClose={closeMobileNav}
             items={mobileNavItems}

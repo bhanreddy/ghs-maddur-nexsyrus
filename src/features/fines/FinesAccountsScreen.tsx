@@ -1,20 +1,23 @@
-import React, { useCallback, useEffect, useState, useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import AppTextInput from '@/src/components/AppTextInput';
 import {
-  View,
-  Text,
-  StyleSheet,
-  Pressable,
+  ActivityIndicator,
   FlatList,
   Modal,
-  ScrollView,
   Platform,
-  ActivityIndicator,
+  Pressable,
   RefreshControl,
+  ScrollView,
+  StatusBar,
+  StyleSheet,
+  Text,
+  View,
   useWindowDimensions,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import { LinearGradient } from 'expo-linear-gradient';
+import Toast from 'react-native-toast-message';
 import AdminHeader from '../../components/AdminHeader';
 import { useAccountsWebChrome } from '../../contexts/AccountsWebChromeContext';
 import LogoLoader from '../../components/LogoLoader';
@@ -24,22 +27,50 @@ import { FineService } from '../../services/fineService';
 import { StudentService } from '../../services/studentService';
 import { APIError } from '../../services/apiClient';
 import { alertCompat } from '../../utils/crossPlatformAlert';
+import * as Haptics from '../../utils/haptics';
+import { SCHOOL_CONFIG } from '../../constants/schoolConfig';
+import { accountsPalette } from '../../styles/clayTokens';
+import { styles as ds } from '@/src/theme/styles';
 import type { Fine, FineCategory, FinePolicy, FineStats, FineStatus } from '../../types/fines';
 import { FINE_STATUS_LABELS } from '../../types/fines';
 import type { Student } from '../../types/models';
-import { Shadows } from '../../theme/themes';
+import {
+  FINE_CARD_SWEEP_CYCLE,
+  FineControlSweepVariant,
+  FineKpiSweepVariant,
+  FinePanelSweepVariant,
+  FinesHoverStyles,
+  fineBarData,
+  fineBodyData,
+  fineChipData,
+  fineSubData,
+  fineSweep,
+} from './FinesHoverStyles';
+import {
+  formatFineCurrency,
+  formatFineDate,
+  formatFineSource,
+  getFineStudentInitials,
+  sanitizeFineReason,
+} from './finePresentation';
 
-const fmtINR = (n: number) => `₹${Number(n || 0).toLocaleString('en-IN')}`;
+const IS_WEB = Platform.OS === 'web';
+const webCursor = IS_WEB ? ({ cursor: 'pointer' } as const) : undefined;
 
-const TABS = [
-  { id: 'Dashboard', label: 'Dashboard', icon: 'speedometer-outline' as const },
-  { id: 'Transactions', label: 'Transactions', icon: 'receipt-outline' as const },
-  { id: 'Approvals', label: 'Approvals', icon: 'checkmark-done-circle-outline' as const },
-  { id: 'Policies', label: 'Policies', icon: 'shield-checkmark-outline' as const },
-  { id: 'Waivers', label: 'Waivers', icon: 'hand-left-outline' as const },
-  { id: 'Disputes', label: 'Disputes', icon: 'alert-circle-outline' as const },
-  { id: 'Reports', label: 'Reports', icon: 'bar-chart-outline' as const },
-] as const;
+const TABS: readonly {
+  id: 'Dashboard' | 'Transactions' | 'Approvals' | 'Policies' | 'Waivers' | 'Disputes' | 'Reports';
+  label: string;
+  icon: keyof typeof Ionicons.glyphMap;
+  sweep: FineControlSweepVariant;
+}[] = [
+  { id: 'Dashboard', label: 'Dashboard', icon: 'speedometer-outline', sweep: 'tab-dashboard' },
+  { id: 'Transactions', label: 'Transactions', icon: 'receipt-outline', sweep: 'tab-transactions' },
+  { id: 'Approvals', label: 'Approvals', icon: 'checkmark-done-circle-outline', sweep: 'tab-approvals' },
+  { id: 'Policies', label: 'Policies', icon: 'shield-checkmark-outline', sweep: 'tab-policies' },
+  { id: 'Waivers', label: 'Waivers', icon: 'hand-left-outline', sweep: 'tab-waivers' },
+  { id: 'Disputes', label: 'Disputes', icon: 'alert-circle-outline', sweep: 'tab-disputes' },
+  { id: 'Reports', label: 'Reports', icon: 'bar-chart-outline', sweep: 'tab-reports' },
+];
 
 type Tab = (typeof TABS)[number]['id'];
 
@@ -47,43 +78,58 @@ const STATUS_CONFIG: Record<
   string,
   { bg: string; text: string; border: string; icon: keyof typeof Ionicons.glyphMap }
 > = {
-  PENDING_APPROVAL: { bg: '#FEF3C7', text: '#92400E', border: '#FDE68A', icon: 'time-outline' },
+  PENDING_APPROVAL: { bg: '#FFF4D6', text: '#8C4A00', border: '#FCD34D', icon: 'time-outline' },
   POSTED: { bg: '#FEE2E2', text: '#991B1B', border: '#FECACA', icon: 'alert-circle-outline' },
-  PARTIALLY_PAID: { bg: '#FFEDD5', text: '#9A3412', border: '#FED7AA', icon: 'pie-chart-outline' },
-  PAID: { bg: '#D1FAE5', text: '#065F46', border: '#A7F3D0', icon: 'checkmark-circle-outline' },
-  WAIVED: { bg: '#EEF2FF', text: '#3730A3', border: '#C7D2FE', icon: 'gift-outline' },
-  PARTIALLY_WAIVED: { bg: '#DBEAFE', text: '#1E40AF', border: '#BFDBFE', icon: 'gift-outline' },
-  CANCELLED: { bg: '#F1F5F9', text: '#475569', border: '#E2E8F0', icon: 'close-circle-outline' },
-  REJECTED: { bg: '#F1F5F9', text: '#64748B', border: '#E2E8F0', icon: 'ban-outline' },
+  PARTIALLY_PAID: { bg: '#F0E6F7', text: '#4A1A75', border: '#D8B4FE', icon: 'pie-chart-outline' },
+  PAID: { bg: '#DCFCE7', text: '#065F46', border: '#A7F3D0', icon: 'checkmark-circle-outline' },
+  WAIVED: { bg: '#F3E8FF', text: '#6B2FA0', border: '#DDD6FE', icon: 'gift-outline' },
+  PARTIALLY_WAIVED: { bg: '#EDE9FE', text: '#5B21B6', border: '#C4B5FD', icon: 'gift-outline' },
+  CANCELLED: { bg: '#F1EFF7', text: '#475569', border: '#E4DDE9', icon: 'close-circle-outline' },
+  REJECTED: { bg: '#F1EFF7', text: '#64748B', border: '#E4DDE9', icon: 'ban-outline' },
   DISPUTED: { bg: '#FCE7F3', text: '#9D174D', border: '#FBCFE8', icon: 'help-circle-outline' },
 };
 
+const STATUS_FILTER_CHIPS: readonly {
+  key: string;
+  label: string;
+  sweep: FineControlSweepVariant;
+}[] = [
+  { key: '', label: 'All Statuses', sweep: 'chip-all' },
+  { key: 'PENDING_APPROVAL', label: 'Pending Approval', sweep: 'chip-pending' },
+  { key: 'POSTED', label: 'Posted', sweep: 'chip-posted' },
+  { key: 'PARTIALLY_PAID', label: 'Partially Paid', sweep: 'chip-partial' },
+  { key: 'PAID', label: 'Paid', sweep: 'chip-paid' },
+  { key: 'WAIVED', label: 'Waived', sweep: 'chip-waived' },
+  { key: 'DISPUTED', label: 'Disputed', sweep: 'chip-disputed' },
+  { key: 'CANCELLED', label: 'Cancelled', sweep: 'chip-cancelled' },
+];
+
+const PANEL_SWEEP_CYCLE: readonly FinePanelSweepVariant[] = [
+  'panel-purple',
+  'panel-plum',
+  'panel-violet',
+  'panel-ink',
+];
+
 const getStudentColor = (name?: string) => {
   const colors = [
-    { bg: '#EEF2FF', text: '#4F46E5', border: '#C7D2FE' },
-    { bg: '#ECFDF5', text: '#059669', border: '#A7F3D0' },
-    { bg: '#FFFBEB', text: '#D97706', border: '#FDE68A' },
-    { bg: '#FEF2F2', text: '#DC2626', border: '#FECACA' },
-    { bg: '#F0F9FF', text: '#0284C7', border: '#BAE6FD' },
-    { bg: '#FAF5FF', text: '#9333EA', border: '#E9D5FF' },
+    { bg: accountsPalette.selected, text: accountsPalette.plum, border: '#D8B4FE' },
+    { bg: '#FFF4D6', text: '#8C4A00', border: '#FCD34D' },
+    { bg: '#F3E8FF', text: '#6B2FA0', border: '#DDD6FE' },
+    { bg: '#DCFCE7', text: '#065F46', border: '#A7F3D0' },
+    { bg: '#FCE7F3', text: '#9D174D', border: '#FBCFE8' },
+    { bg: '#EDE9FE', text: '#4A1A75', border: '#C4B5FD' },
   ];
   if (!name) return colors[0];
   const code = name.split('').reduce((acc, c) => acc + c.charCodeAt(0), 0);
   return colors[code % colors.length];
 };
 
-const getInitials = (name?: string) => {
-  if (!name) return 'ST';
-  const parts = name.trim().split(/\s+/);
-  if (parts.length >= 2) return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
-  return (name.slice(0, 2) || 'ST').toUpperCase();
-};
-
 function StatusChip({ status }: { status: string }) {
   const cfg = STATUS_CONFIG[status] || STATUS_CONFIG.POSTED;
   const label = FINE_STATUS_LABELS[status as FineStatus] || status;
   return (
-    <View style={[st.chip, { backgroundColor: cfg.bg, borderColor: cfg.border }]}>
+    <View {...fineChipData} style={[st.chip, { backgroundColor: cfg.bg, borderColor: cfg.border }]}>
       <Ionicons name={cfg.icon} size={11} color={cfg.text} style={{ marginRight: 3 }} />
       <Text style={[st.chipText, { color: cfg.text }]}>{label}</Text>
     </View>
@@ -92,7 +138,7 @@ function StatusChip({ status }: { status: string }) {
 
 export default function FinesAccountsScreen() {
   const router = useRouter();
-  const { theme, isDark } = useTheme();
+  const { isDark } = useTheme();
   const { width: windowWidth } = useWindowDimensions();
   const { shellActive, openMobileNav } = useAccountsWebChrome();
   const { hasAnyPermission } = usePermissions();
@@ -104,9 +150,17 @@ export default function FinesAccountsScreen() {
   const isDesktop = windowWidth >= 1024;
   const isTablet = windowWidth >= 640 && windowWidth < 1024;
 
+  const canvas = isDark ? accountsPalette.nightCanvas : accountsPalette.canvas;
+  const surface = isDark ? accountsPalette.nightPanel : '#FFFFFF';
+  const border = isDark ? accountsPalette.nightBorder : accountsPalette.border;
+  const muted = isDark ? accountsPalette.nightMuted : accountsPalette.muted;
+  const textStrong = isDark ? '#F8F4FB' : accountsPalette.ink;
+  const accent = isDark ? '#DFC2F3' : accountsPalette.plum;
+
   const [tab, setTab] = useState<Tab>('Dashboard');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [stats, setStats] = useState<FineStats | null>(null);
   const [fines, setFines] = useState<Fine[]>([]);
   const [meta, setMeta] = useState({ total: 0, page: 1, limit: 25, total_pages: 1 });
@@ -174,267 +228,373 @@ export default function FinesAccountsScreen() {
   }, [tab, search, statusFilter]);
 
   const onRefresh = async () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     setRefreshing(true);
     await boot();
     setRefreshing(false);
   };
 
-  const statCardsData = useMemo(() => {
-    return [
+  const handleExport = async () => {
+    if (exporting) return;
+    setExporting(true);
+    try {
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+      await FineService.exportFines();
+      Toast.show({
+        type: 'success',
+        text1: 'Fines exported',
+        text2: 'Spreadsheet download started.',
+      });
+    } catch {
+      alertCompat('Export failed', 'Could not export fines report. Please try again.');
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const openFilteredTransactions = (nextStatus: string) => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    setStatusFilter(nextStatus);
+    setTab('Transactions');
+  };
+
+  const statCardsData: {
+    label: string;
+    value: string;
+    color: string;
+    bg: string;
+    icon: keyof typeof Ionicons.glyphMap;
+    sub: string;
+    sweep: FineKpiSweepVariant;
+    actionHint: string;
+    onPress: () => void;
+    isProgress?: boolean;
+    progress?: number;
+  }[] = useMemo(
+    () => [
       {
         label: 'Total Generated',
-        value: fmtINR(stats?.total_generated || 0),
-        color: '#D97706',
-        bg: '#FEF3C7',
-        icon: 'wallet-outline' as const,
+        value: formatFineCurrency(stats?.total_generated || 0),
+        color: isDark ? '#DFC2F3' : accountsPalette.primary,
+        bg: isDark ? accountsPalette.nightSelected : accountsPalette.selected,
+        icon: 'wallet-outline',
         sub: 'Total penalties posted',
+        sweep: 'kpi-purple',
+        actionHint: 'View ledger',
+        onPress: () => openFilteredTransactions(''),
       },
       {
         label: 'Collected',
-        value: fmtINR(stats?.total_collected || 0),
-        color: '#059669',
-        bg: '#D1FAE5',
-        icon: 'checkmark-circle-outline' as const,
+        value: formatFineCurrency(stats?.total_collected || 0),
+        color: isDark ? '#6EE7B7' : '#087856',
+        bg: isDark ? 'rgba(16,185,129,0.18)' : '#DCFCE7',
+        icon: 'checkmark-circle-outline',
         sub: 'Recovered to date',
+        sweep: 'kpi-emerald',
+        actionHint: 'View paid',
+        onPress: () => openFilteredTransactions('PAID'),
       },
       {
         label: 'Outstanding',
-        value: fmtINR(stats?.total_outstanding || 0),
-        color: '#DC2626',
-        bg: '#FEE2E2',
-        icon: 'alert-circle-outline' as const,
+        value: formatFineCurrency(stats?.total_outstanding || 0),
+        color: isDark ? '#FCA5A5' : '#DC2626',
+        bg: isDark ? 'rgba(239,68,68,0.18)' : '#FEE2E2',
+        icon: 'alert-circle-outline',
         sub: 'Pending recovery',
+        sweep: 'kpi-crimson',
+        actionHint: 'View due',
+        onPress: () => openFilteredTransactions('POSTED'),
       },
       {
         label: 'Waived',
-        value: fmtINR(stats?.total_waived || 0),
-        color: '#4F46E5',
-        bg: '#EEF2FF',
-        icon: 'gift-outline' as const,
+        value: formatFineCurrency(stats?.total_waived || 0),
+        color: isDark ? '#DDD6FE' : '#7B2FB5',
+        bg: isDark ? 'rgba(123,47,181,0.22)' : '#F3E8FF',
+        icon: 'gift-outline',
         sub: 'Principal approved',
+        sweep: 'kpi-violet',
+        actionHint: 'Open waivers',
+        onPress: () => setTab('Waivers'),
       },
       {
         label: 'Pending Approval',
         value: String(stats?.pending_approvals_count || 0),
-        color: '#B45309',
-        bg: '#FEF3C7',
-        icon: 'time-outline' as const,
+        color: isDark ? accountsPalette.gold : '#955A0C',
+        bg: isDark ? 'rgba(249,168,37,0.18)' : '#FFF4D6',
+        icon: 'time-outline',
         sub: 'Teacher requests awaiting review',
+        sweep: 'kpi-gold',
+        actionHint: 'Review',
+        onPress: () => setTab('Approvals'),
       },
       {
         label: 'Active Disputes',
         value: String(stats?.active_disputes_count || 0),
-        color: '#BE185D',
-        bg: '#FCE7F3',
-        icon: 'chatbubble-ellipses-outline' as const,
+        color: isDark ? '#F9A8D4' : '#9D174D',
+        bg: isDark ? 'rgba(157,23,77,0.2)' : '#FCE7F3',
+        icon: 'chatbubble-ellipses-outline',
         sub: 'Parent objections open',
+        sweep: 'kpi-rose',
+        actionHint: 'Inspect',
+        onPress: () => setTab('Disputes'),
       },
       {
         label: 'Cancelled / Void',
         value: String(stats?.cancelled_count || 0),
-        color: '#64748B',
-        bg: '#F1F5F9',
-        icon: 'close-circle-outline' as const,
+        color: isDark ? '#C9BBD3' : accountsPalette.ink,
+        bg: isDark ? 'rgba(255,255,255,0.08)' : '#F1EFF7',
+        icon: 'close-circle-outline',
         sub: 'Dismissed or cancelled',
+        sweep: 'kpi-ink',
+        actionHint: 'View void',
+        onPress: () => openFilteredTransactions('CANCELLED'),
       },
       {
         label: 'Collection Rate',
         value: `${stats?.collection_percentage || 0}%`,
-        color: '#0284C7',
-        bg: '#E0F2FE',
-        icon: 'pie-chart-outline' as const,
+        color: isDark ? '#DFC2F3' : accountsPalette.plum,
+        bg: isDark ? accountsPalette.nightSelected : accountsPalette.selected,
+        icon: 'pie-chart-outline',
         sub: 'Collected vs generated',
+        sweep: 'kpi-plum',
+        actionHint: 'Aging report',
+        onPress: () => setTab('Reports'),
         isProgress: true,
         progress: Math.min((stats?.collection_percentage || 0) / 100, 1),
       },
-    ];
-  }, [stats]);
+    ],
+    [isDark, stats],
+  );
 
   if (loading) {
     return (
-      <View style={[st.root, { backgroundColor: theme.colors.background }]}>
+      <View style={[st.root, { backgroundColor: canvas }]}>
+        <FinesHoverStyles />
         {!shellActive && (
           <AdminHeader title="Fines & Adjustments" showMenuButton onMenuPress={openMobileNav} />
         )}
         <View style={st.center}>
-          <LogoLoader size={56} />
+          <LogoLoader size={56} color={accent} />
+          <Text style={[st.loadingHint, { color: muted }]}>Loading fines & adjustments…</Text>
         </View>
       </View>
     );
   }
 
   const cardWidth = isDesktop ? '23.8%' : isTablet ? '48.5%' : '48%';
+  const totalBadgeCount = meta.total || fines.length;
 
   return (
-    <View style={[st.root, { backgroundColor: theme.colors.background }]}>
+    <View style={[st.root, { backgroundColor: canvas }]}>
+      <FinesHoverStyles />
+      <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
       {!shellActive && (
         <AdminHeader
-          title="Fine, Penalty & Adjustments"
+          title="Fines & Adjustments"
           showBackButton
           showMenuButton
           onMenuPress={openMobileNav}
         />
       )}
 
-      {/* Screen Subheader / Action Bar */}
-      <View
-        style={[
-          st.headerBar,
-          {
-            backgroundColor: isDark ? '#151D2D' : '#FFFFFF',
-            borderBottomColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)',
-          },
-        ]}
-      >
-        <View style={st.headerTextGroup}>
-          <View style={st.headerTitleRow}>
-            <View style={st.headerIconBox}>
-              <Ionicons name="receipt" size={18} color="#D97706" />
-            </View>
-            <Text style={[st.headerTitle, { color: isDark ? '#FFFFFF' : '#0F172A' }]}>
-              Fines & Adjustments
-            </Text>
-          </View>
-          <Text style={[st.headerSub, { color: isDark ? '#94A3B8' : '#64748B' }]}>
-            Track disciplinary penalties, fee adjustments, waivers & parent disputes
-          </Text>
-        </View>
-
-        <View style={st.headerActionRow}>
-          {canCreate && (
-            <Pressable
-              style={({ hovered }: any) => [
-                st.actionBtnPrimary,
-                hovered && st.actionBtnPrimaryHover,
-              ]}
-              onPress={() => setCreateOpen(true)}
-            >
-              <Ionicons name="add-circle" size={18} color="#FFFFFF" />
-              <Text style={st.actionBtnPrimaryText}>Create Fine</Text>
-            </Pressable>
-          )}
-
-          <Pressable
-            style={({ hovered }: any) => [
-              st.actionBtnGhost,
-              hovered && st.actionBtnGhostHover,
-              isDark && st.actionBtnGhostDark,
-            ]}
-            onPress={() => FineService.exportFines().catch(() => {})}
-            hitSlop={6}
+      {/* School Ribbon Workspace Banner + Navigation Tabs */}
+      <View style={[st.topChrome, { backgroundColor: surface, borderBottomColor: border }]}>
+        <View style={st.maxWidthWrap}>
+          <LinearGradient
+            colors={SCHOOL_CONFIG.theme.ribbonGradient}
+            locations={SCHOOL_CONFIG.theme.ribbonGradientLocations}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 0 }}
+            style={[st.heroBanner, isDesktop && st.heroBannerWide]}
           >
-            <Ionicons name="download-outline" size={17} color={isDark ? '#E2E8F0' : '#334155'} />
-            {isDesktop && (
-              <Text style={[st.actionBtnGhostText, isDark && { color: '#E2E8F0' }]}>Export</Text>
-            )}
-          </Pressable>
-
-          <Pressable
-            style={({ hovered }: any) => [
-              st.actionBtnGhost,
-              hovered && st.actionBtnGhostHover,
-              isDark && st.actionBtnGhostDark,
-            ]}
-            onPress={onRefresh}
-            hitSlop={6}
-          >
-            <Ionicons
-              name="refresh-outline"
-              size={17}
-              color={isDark ? '#E2E8F0' : '#334155'}
-              style={refreshing ? st.spinAnim : undefined}
-            />
-          </Pressable>
-        </View>
-      </View>
-
-      {/* Tabs Bar with Fix for Vertical Squishing / Clipping */}
-      <View
-        style={[
-          st.tabsBar,
-          {
-            backgroundColor: isDark ? '#151D2D' : '#FFFFFF',
-            borderBottomColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)',
-          },
-        ]}
-      >
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          style={st.tabsScroll}
-          contentContainerStyle={st.tabsContent}
-        >
-          {TABS.map((t) => {
-            const active = tab === t.id;
-            const badge =
-              t.id === 'Approvals'
-                ? stats?.pending_approvals_count
-                : t.id === 'Disputes'
-                  ? stats?.active_disputes_count
-                  : 0;
-            return (
-              <Pressable
-                key={t.id}
-                onPress={() => setTab(t.id)}
-                style={({ hovered }: any) => [
-                  st.tabPill,
-                  active ? st.tabPillActive : st.tabPillInactive,
-                  !active && isDark && st.tabPillInactiveDark,
-                  hovered && !active && st.tabPillHover,
-                ]}
-              >
-                <Ionicons
-                  name={t.icon}
-                  size={15}
-                  color={active ? '#FFFFFF' : isDark ? '#94A3B8' : '#64748B'}
-                />
-                <Text
-                  style={[
-                    st.tabLabel,
-                    active ? st.tabLabelActive : st.tabLabelInactive,
-                    !active && isDark && { color: '#CBD5E1' },
-                  ]}
-                >
-                  {t.label}
-                </Text>
-                {Boolean(badge && badge > 0) && (
-                  <View style={[st.tabBadge, active && st.tabBadgeActive]}>
-                    <Text style={[st.tabBadgeText, active && st.tabBadgeTextActive]}>
-                      {badge}
-                    </Text>
+            <View style={st.heroTextGroup}>
+              <View style={st.heroIconOrb}>
+                <Ionicons name="shield-checkmark-outline" size={20} color={accountsPalette.gold} />
+              </View>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <View style={st.heroTitleLine}>
+                  <Text accessibilityRole="header" style={st.heroTitle}>
+                    Fines & Adjustments
+                  </Text>
+                  <View style={st.heroCountPill}>
+                    <Text style={st.heroCountText}>{totalBadgeCount} total</Text>
                   </View>
+                </View>
+                <Text style={st.heroSub} numberOfLines={1}>
+                  Track disciplinary penalties, fee adjustments, waivers & parent disputes
+                </Text>
+              </View>
+            </View>
+
+            <View style={st.headerActionRow}>
+              {canCreate && (
+                <Pressable
+                  {...fineSweep('btn-ink')}
+                  style={({ pressed }) => [
+                    st.heroPrimaryBtn,
+                    webCursor,
+                    pressed && st.pressed,
+                  ]}
+                  onPress={() => {
+                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                    setCreateOpen(true);
+                  }}
+                >
+                  <Ionicons name="add-circle" size={18} color={accountsPalette.ink} />
+                  <Text style={st.heroPrimaryBtnText}>Create Fine</Text>
+                </Pressable>
+              )}
+
+              <Pressable
+                {...(!exporting ? fineSweep('btn-gold') : {})}
+                style={({ pressed }) => [
+                  st.heroGhostBtn,
+                  webCursor,
+                  (exporting || pressed) && st.pressed,
+                ]}
+                onPress={handleExport}
+                disabled={exporting}
+                hitSlop={6}
+                accessibilityRole="button"
+                accessibilityLabel="Export fines report"
+              >
+                {exporting ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                ) : (
+                  <Ionicons name="download-outline" size={17} color="#FFFFFF" />
+                )}
+                {isDesktop && (
+                  <Text style={st.heroGhostBtnText}>{exporting ? 'Exporting…' : 'Export'}</Text>
                 )}
               </Pressable>
-            );
-          })}
-        </ScrollView>
+
+              <Pressable
+                {...(!refreshing ? fineSweep('btn-violet') : {})}
+                style={({ pressed }) => [
+                  st.heroGhostBtn,
+                  webCursor,
+                  (refreshing || pressed) && st.pressed,
+                ]}
+                onPress={onRefresh}
+                disabled={refreshing}
+                hitSlop={6}
+                accessibilityRole="button"
+                accessibilityLabel="Refresh fines"
+              >
+                {refreshing ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                ) : (
+                  <Ionicons name="refresh-outline" size={17} color="#FFFFFF" />
+                )}
+                {isDesktop && <Text style={st.heroGhostBtnText}>Refresh</Text>}
+              </Pressable>
+            </View>
+          </LinearGradient>
+
+          {/* 7 Tabs — each tab sweeps left-to-right in a distinct School Colour */}
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            style={st.tabsScroll}
+            contentContainerStyle={st.tabsContent}
+          >
+            {TABS.map((t) => {
+              const active = tab === t.id;
+              const badge =
+                t.id === 'Approvals'
+                  ? stats?.pending_approvals_count
+                  : t.id === 'Disputes'
+                    ? stats?.active_disputes_count
+                    : 0;
+              return (
+                <Pressable
+                  key={t.id}
+                  {...(!active ? fineSweep(t.sweep) : {})}
+                  onPress={() => {
+                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                    setTab(t.id);
+                  }}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: active }}
+                  style={({ pressed }) => [
+                    st.tabPill,
+                    active
+                      ? st.tabPillActive
+                      : [
+                          st.tabPillInactive,
+                          {
+                            backgroundColor: canvas,
+                            borderColor: border,
+                          },
+                        ],
+                    webCursor,
+                    pressed && st.pressed,
+                  ]}
+                >
+                  <Ionicons
+                    name={t.icon}
+                    size={15}
+                    color={active ? accountsPalette.gold : muted}
+                  />
+                  <Text
+                    style={[
+                      st.tabLabel,
+                      active ? st.tabLabelActive : { color: muted },
+                    ]}
+                  >
+                    {t.label}
+                  </Text>
+                  {Boolean(badge && badge > 0) && (
+                    <View
+                      {...fineChipData}
+                      style={[
+                        st.tabBadge,
+                        active && st.tabBadgeActive,
+                      ]}
+                    >
+                      <Text style={[st.tabBadgeText, active && st.tabBadgeTextActive]}>
+                        {badge}
+                      </Text>
+                    </View>
+                  )}
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        </View>
       </View>
 
       {/* Tab 1: Dashboard */}
       {tab === 'Dashboard' && (
         <ScrollView
-          contentContainerStyle={st.scrollContent}
+          contentContainerStyle={[st.scrollContent, st.maxWidthWrap]}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
         >
-          {/* Stat Cards Grid */}
+          {/* 8 Interactive Stat Cards — each fills left-to-right in its own School Colour */}
           <View style={st.grid}>
             {statCardsData.map((card) => (
-              <View
+              <Pressable
                 key={card.label}
-                style={[
+                {...fineSweep(card.sweep)}
+                onPress={card.onPress}
+                accessibilityRole="button"
+                accessibilityLabel={`${card.label}: ${card.value}. ${card.sub}`}
+                style={({ pressed }) => [
                   st.statCard,
-                  { width: cardWidth },
-                  isDark ? st.statCardDark : st.statCardLight,
+                  {
+                    width: cardWidth,
+                    backgroundColor: surface,
+                    borderColor: border,
+                  },
+                  webCursor,
+                  pressed && st.pressed,
                 ]}
               >
                 <View style={st.statCardHeader}>
-                  <View style={[st.statIconWrap, { backgroundColor: card.bg }]}>
+                  <View {...fineChipData} style={[st.statIconWrap, { backgroundColor: card.bg }]}>
                     <Ionicons name={card.icon} size={18} color={card.color} />
                   </View>
-                  <Text
-                    style={[st.statLabel, { color: isDark ? '#94A3B8' : '#64748B' }]}
-                    numberOfLines={1}
-                  >
+                  <Text style={[st.statLabel, { color: muted }]} numberOfLines={1}>
                     {card.label}
                   </Text>
                 </View>
@@ -452,62 +612,70 @@ export default function FinesAccountsScreen() {
                     <View
                       style={[
                         st.progressTrack,
-                        { backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : '#E2E8F0' },
+                        { backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : '#EDE9F3' },
                       ]}
                     >
                       <View
+                        {...fineBarData}
                         style={[
                           st.progressFill,
                           {
-                            width: `${Math.max(Math.min((card.progress || 0) * 100, 100), 2)}%`,
+                            width: `${Math.max(Math.min((card.progress || 0) * 100, 100), 4)}%`,
                             backgroundColor: card.color,
                           },
                         ]}
                       />
                     </View>
-                    <Text style={[st.statSub, { color: isDark ? '#64748B' : '#94A3B8' }]}>
-                      {card.sub}
-                    </Text>
+                    <View {...fineSubData} style={st.statFooterRow}>
+                      <Text style={[st.statSub, { color: muted }]} numberOfLines={1}>
+                        {card.sub}
+                      </Text>
+                      <Text style={[st.statHint, { color: accent }]}>{card.actionHint} →</Text>
+                    </View>
                   </View>
                 ) : (
-                  <Text
-                    style={[st.statSub, { color: isDark ? '#64748B' : '#94A3B8' }]}
-                    numberOfLines={1}
-                  >
-                    {card.sub}
-                  </Text>
+                  <View {...fineSubData} style={st.statFooterRow}>
+                    <Text style={[st.statSub, { color: muted }]} numberOfLines={1}>
+                      {card.sub}
+                    </Text>
+                    <Text style={[st.statHint, { color: accent }]}>{card.actionHint} →</Text>
+                  </View>
                 )}
-              </View>
+              </Pressable>
             ))}
           </View>
 
           {/* Section: Recent Transactions */}
           <View style={st.sectionHeader}>
             <View>
-              <Text style={[st.sectionTitle, { color: isDark ? '#FFFFFF' : '#0F172A' }]}>
-                Recent Transactions
-              </Text>
-              <Text style={[st.sectionSub, { color: isDark ? '#94A3B8' : '#64748B' }]}>
+              <Text style={[st.sectionTitle, { color: textStrong }]}>Recent Transactions</Text>
+              <Text style={[st.sectionSub, { color: muted }]}>
                 Latest fines posted to student accounts
               </Text>
             </View>
             <Pressable
-              style={({ hovered }: any) => [
+              {...fineSweep('btn-purple')}
+              style={({ pressed }) => [
                 st.viewAllBtn,
-                hovered && st.viewAllBtnHover,
+                { backgroundColor: surface, borderColor: border },
+                webCursor,
+                pressed && st.pressed,
               ]}
               onPress={() => setTab('Transactions')}
             >
-              <Text style={st.viewAllText}>View all ({meta.total || fines.length})</Text>
-              <Ionicons name="arrow-forward" size={14} color="#D97706" />
+              <Text style={[st.viewAllText, { color: accent }]}>
+                View all ({meta.total || fines.length})
+              </Text>
+              <Ionicons name="arrow-forward" size={14} color={accent} />
             </Pressable>
           </View>
 
           <View style={st.listWrap}>
-            {(fines || []).slice(0, 8).map((item) => (
+            {(fines || []).slice(0, 8).map((item, idx) => (
               <FineRow
                 key={item.id}
                 item={item}
+                index={idx}
                 isDark={isDark}
                 onPress={() => router.push(`/accounts/fines/${item.id}` as never)}
               />
@@ -529,61 +697,54 @@ export default function FinesAccountsScreen() {
 
       {/* Tab 2 & 3: Transactions & Approvals */}
       {(tab === 'Transactions' || tab === 'Approvals') && (
-        <View style={{ flex: 1 }}>
-          {/* Toolbar: Search & Filters */}
-          <View
-            style={[
-              st.toolbarCard,
-              {
-                backgroundColor: isDark ? '#151D2D' : '#FFFFFF',
-                borderColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)',
-              },
-            ]}
-          >
+        <View style={[st.flexMain, st.maxWidthWrap]}>
+          <View style={[st.toolbarCard, { backgroundColor: surface, borderColor: border }]}>
             <View style={st.searchRow}>
-              <View
-                style={[
-                  st.searchBox,
-                  {
-                    backgroundColor: isDark ? '#1E293B' : '#F8FAFC',
-                    borderColor: isDark ? 'rgba(255,255,255,0.1)' : '#E2E8F0',
-                  },
-                ]}
-              >
-                <Ionicons name="search-outline" size={17} color="#94A3B8" />
+              <View style={[st.searchBox, { backgroundColor: canvas, borderColor: border }]}>
+                <Ionicons name="search-outline" size={17} color={muted} />
                 <AppTextInput
-                  style={[st.searchInput, isDark && { color: '#FFFFFF' }]}
+                  style={[ds.inputInChrome, st.searchInput, { color: textStrong }]}
                   placeholder="Search student name, admission no, fine ID…"
-                  placeholderTextColor={isDark ? '#64748B' : '#94A3B8'}
+                  placeholderTextColor={muted}
                   value={search}
                   onChangeText={setSearch}
                 />
                 {Boolean(search) && (
-                  <Pressable onPress={() => setSearch('')} hitSlop={6}>
-                    <Ionicons name="close-circle" size={16} color="#94A3B8" />
+                  <Pressable onPress={() => setSearch('')} hitSlop={6} style={webCursor}>
+                    <Ionicons name="close-circle" size={16} color={muted} />
                   </Pressable>
                 )}
               </View>
 
               {canCreate && tab === 'Transactions' && (
                 <Pressable
-                  style={st.actionBtnPrimary}
+                  {...fineSweep('btn-ink')}
+                  style={({ pressed }) => [
+                    st.actionBtnPrimary,
+                    webCursor,
+                    pressed && st.pressed,
+                  ]}
                   onPress={() => setCreateOpen(true)}
                 >
-                  <Ionicons name="add" size={18} color="#FFFFFF" />
+                  <Ionicons name="add" size={18} color={accountsPalette.ink} />
                   <Text style={st.actionBtnPrimaryText}>New Fine</Text>
                 </Pressable>
               )}
 
               <Pressable
-                style={[
+                {...fineSweep('btn-gold')}
+                style={({ pressed }) => [
                   st.iconBtnGhost,
-                  isDark && { backgroundColor: '#1E293B', borderColor: 'rgba(255,255,255,0.08)' },
+                  { backgroundColor: canvas, borderColor: border },
+                  webCursor,
+                  pressed && st.pressed,
                 ]}
-                onPress={() => FineService.exportFines().catch(() => {})}
+                onPress={handleExport}
                 hitSlop={6}
+                accessibilityRole="button"
+                accessibilityLabel="Export fines"
               >
-                <Ionicons name="download-outline" size={18} color={isDark ? '#E2E8F0' : '#0F172A'} />
+                <Ionicons name="download-outline" size={18} color={accent} />
               </Pressable>
             </View>
 
@@ -594,31 +755,27 @@ export default function FinesAccountsScreen() {
                 style={st.filterScroll}
                 contentContainerStyle={st.filterRow}
               >
-                {[
-                  { key: '', label: 'All Statuses' },
-                  { key: 'POSTED', label: 'Posted' },
-                  { key: 'PARTIALLY_PAID', label: 'Partially Paid' },
-                  { key: 'PAID', label: 'Paid' },
-                  { key: 'WAIVED', label: 'Waived' },
-                  { key: 'DISPUTED', label: 'Disputed' },
-                  { key: 'CANCELLED', label: 'Cancelled' },
-                ].map((s) => {
+                {STATUS_FILTER_CHIPS.map((s) => {
                   const on = statusFilter === s.key;
                   return (
                     <Pressable
                       key={s.key || 'all'}
+                      {...(!on ? fineSweep(s.sweep) : {})}
                       onPress={() => setStatusFilter(s.key)}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: on }}
                       style={[
                         st.filterChip,
-                        on ? st.filterChipOn : st.filterChipOff,
-                        !on && isDark && { backgroundColor: '#1E293B', borderColor: 'rgba(255,255,255,0.08)' },
+                        on
+                          ? st.filterChipOn
+                          : { backgroundColor: canvas, borderColor: border },
+                        webCursor,
                       ]}
                     >
                       <Text
                         style={[
                           st.filterChipText,
-                          on ? st.filterChipTextOn : st.filterChipTextOff,
-                          !on && isDark && { color: '#94A3B8' },
+                          on ? st.filterChipTextOn : { color: muted },
                         ]}
                       >
                         {s.label}
@@ -630,15 +787,15 @@ export default function FinesAccountsScreen() {
             )}
           </View>
 
-          {/* List View */}
           <FlatList
             data={fines}
             keyExtractor={(item) => item.id}
             contentContainerStyle={{ paddingBottom: 60, paddingHorizontal: 16 }}
             refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
-            renderItem={({ item }) => (
+            renderItem={({ item, index }) => (
               <FineRow
                 item={item}
+                index={index}
                 isDark={isDark}
                 onPress={() => router.push(`/accounts/fines/${item.id}` as never)}
               />
@@ -657,60 +814,48 @@ export default function FinesAccountsScreen() {
             }
           />
 
-          {/* Interactive Pagination Bar */}
-          <View
-            style={[
-              st.paginationBar,
-              {
-                backgroundColor: isDark ? '#151D2D' : '#FFFFFF',
-                borderTopColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)',
-              },
-            ]}
-          >
-            <Text style={[st.pageHint, { color: isDark ? '#94A3B8' : '#64748B' }]}>
+          <View style={[st.paginationBar, { backgroundColor: surface, borderTopColor: border }]}>
+            <Text style={[st.pageHint, { color: muted }]}>
               Page {meta.page} of {meta.total_pages} · {meta.total} records
             </Text>
 
             <View style={st.paginationBtns}>
               <Pressable
+                {...(meta.page > 1 ? fineSweep('btn-plum') : {})}
                 disabled={meta.page <= 1}
                 onPress={() => loadFines(meta.page - 1)}
                 style={[
                   st.pageBtn,
+                  { backgroundColor: canvas, borderColor: border },
                   meta.page <= 1 && st.pageBtnDisabled,
-                  isDark && { backgroundColor: '#1E293B', borderColor: 'rgba(255,255,255,0.08)' },
+                  webCursor,
                 ]}
               >
                 <Ionicons
                   name="chevron-back"
                   size={16}
-                  color={meta.page <= 1 ? '#94A3B8' : isDark ? '#FFFFFF' : '#0F172A'}
+                  color={meta.page <= 1 ? muted : accent}
                 />
-                <Text
-                  style={[
-                    st.pageBtnText,
-                    meta.page <= 1 && { color: '#94A3B8' },
-                    isDark && meta.page > 1 && { color: '#FFFFFF' },
-                  ]}
-                >
+                <Text style={[st.pageBtnText, { color: meta.page <= 1 ? muted : accent }]}>
                   Previous
                 </Text>
               </Pressable>
 
               <Pressable
+                {...(meta.page < meta.total_pages ? fineSweep('btn-gold') : {})}
                 disabled={meta.page >= meta.total_pages}
                 onPress={() => loadFines(meta.page + 1)}
                 style={[
                   st.pageBtn,
+                  { backgroundColor: canvas, borderColor: border },
                   meta.page >= meta.total_pages && st.pageBtnDisabled,
-                  isDark && { backgroundColor: '#1E293B', borderColor: 'rgba(255,255,255,0.08)' },
+                  webCursor,
                 ]}
               >
                 <Text
                   style={[
                     st.pageBtnText,
-                    meta.page >= meta.total_pages && { color: '#94A3B8' },
-                    isDark && meta.page < meta.total_pages && { color: '#FFFFFF' },
+                    { color: meta.page >= meta.total_pages ? muted : accent },
                   ]}
                 >
                   Next
@@ -718,7 +863,7 @@ export default function FinesAccountsScreen() {
                 <Ionicons
                   name="chevron-forward"
                   size={16}
-                  color={meta.page >= meta.total_pages ? '#94A3B8' : isDark ? '#FFFFFF' : '#0F172A'}
+                  color={meta.page >= meta.total_pages ? muted : accent}
                 />
               </Pressable>
             </View>
@@ -769,88 +914,131 @@ export default function FinesAccountsScreen() {
  * ───────────────────────────────────────────────────────────── */
 function FineRow({
   item,
+  index = 0,
   isDark,
   onPress,
 }: {
   item: Fine;
+  index?: number;
   isDark: boolean;
   onPress: () => void;
 }) {
+  const surface = isDark ? accountsPalette.nightPanel : '#FFFFFF';
+  const border = isDark ? accountsPalette.nightBorder : accountsPalette.border;
+  const muted = isDark ? accountsPalette.nightMuted : accountsPalette.muted;
+  const textStrong = isDark ? '#F8F4FB' : accountsPalette.ink;
+  const accent = isDark ? '#DFC2F3' : accountsPalette.plum;
+
   const avatar = getStudentColor(item.student_name);
-  const initials = getInitials(item.student_name);
+  const initials = getFineStudentInitials(item.student_name);
+  const sweepVariant = FINE_CARD_SWEEP_CYCLE[index % FINE_CARD_SWEEP_CYCLE.length];
+  const cleanReason = sanitizeFineReason(item.reason, item.calculation_details);
+  const sourceLabel = formatFineSource(item.source_type);
+  const postedLabel = formatFineDate(item.created_at);
+  const admNo = item.admission_no || item.student_admission_no;
+  const originalAmt = Number(item.original_amount || 0);
+  const outstandingAmt = Number(item.outstanding_amount || 0);
+  const statusAccent =
+    item.status === 'PAID'
+      ? '#087856'
+      : item.status === 'POSTED' || item.status === 'DISPUTED'
+        ? '#DC2626'
+        : item.status === 'PENDING_APPROVAL'
+          ? SCHOOL_CONFIG.theme.accent
+          : accountsPalette.primary;
 
   return (
     <Pressable
-      style={({ hovered }: any) => [
+      {...fineSweep(sweepVariant)}
+      style={({ pressed }) => [
         st.rowCard,
-        isDark ? st.rowCardDark : st.rowCardLight,
-        hovered && (isDark ? st.rowCardDarkHover : st.rowCardLightHover),
+        {
+          backgroundColor: surface,
+          borderColor: border,
+          borderLeftColor: statusAccent,
+        },
+        webCursor,
+        pressed && st.pressed,
       ]}
       onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={`${item.student_name || 'Student'}, ${item.fine_no}, ${formatFineCurrency(outstandingAmt)}`}
     >
-      {/* Avatar Badge */}
-      <View style={[st.avatarBadge, { backgroundColor: avatar.bg, borderColor: avatar.border }]}>
+      <View
+        {...fineChipData}
+        style={[st.avatarBadge, { backgroundColor: avatar.bg, borderColor: avatar.border }]}
+      >
         <Text style={[st.avatarText, { color: avatar.text }]}>{initials}</Text>
       </View>
 
-      {/* Main Info */}
-      <View style={{ flex: 1, gap: 3 }}>
+      <View style={{ flex: 1, gap: 4, minWidth: 0 }}>
         <View style={st.rowTitleRow}>
-          <Text
-            style={[st.rowTitle, { color: isDark ? '#FFFFFF' : '#0F172A' }]}
-            numberOfLines={1}
-          >
+          <Text style={[st.rowTitle, { color: textStrong }]} numberOfLines={1}>
             {item.student_name || 'Student'}
           </Text>
           {Boolean(item.class_name) && (
             <View
+              {...fineChipData}
               style={[
                 st.classBadge,
-                { backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : '#F1F5F9' },
+                {
+                  backgroundColor: isDark ? accountsPalette.nightSelected : accountsPalette.selected,
+                },
               ]}
             >
-              <Text style={[st.classBadgeText, { color: isDark ? '#CBD5E1' : '#475569' }]}>
+              <Text style={[st.classBadgeText, { color: accent }]}>
                 {item.class_name} {item.section_name || ''}
               </Text>
             </View>
           )}
+          {Boolean(postedLabel) && (
+            <View {...fineSubData}>
+              <Text style={[st.dateMeta, { color: muted }]}>· {postedLabel}</Text>
+            </View>
+          )}
         </View>
 
-        <Text style={[st.rowMeta, { color: isDark ? '#94A3B8' : '#64748B' }]}>
-          <Text style={{ fontWeight: '600', color: isDark ? '#CBD5E1' : '#334155' }}>
-            {item.fine_no}
-          </Text>
-          {' · '}
-          {item.admission_no || item.student_admission_no || '—'}
-          {' · '}
-          <Text style={{ color: '#D97706', fontWeight: '600' }}>
-            {item.category_name || 'General'}
-          </Text>
-          {' · '}
-          <Text style={{ color: isDark ? '#64748B' : '#94A3B8' }}>
-            {item.source_type || 'MANUAL'}
-          </Text>
-        </Text>
+        <View style={st.rowMetaLine}>
+          <Text style={[st.fineNoText, { color: accent }]}>{item.fine_no}</Text>
+          {admNo ? (
+            <View {...fineSubData}>
+              <Text style={[st.rowMeta, { color: muted }]}>· #{admNo}</Text>
+            </View>
+          ) : null}
+          <View {...fineChipData} style={[st.categoryTag, { backgroundColor: isDark ? 'rgba(249,168,37,0.16)' : '#FFF4D6' }]}>
+            <Text style={[st.categoryTagText, { color: isDark ? accountsPalette.gold : '#8C4A00' }]}>
+              {item.category_name || 'General'}
+            </Text>
+          </View>
+          <View {...fineSubData}>
+            <Text style={[st.rowMeta, { color: muted }]}>· {sourceLabel}</Text>
+          </View>
+        </View>
 
-        {Boolean(item.reason) && (
-          <Text
-            style={[st.rowReason, { color: isDark ? '#64748B' : '#64748B' }]}
-            numberOfLines={1}
-          >
-            "{item.reason}"
-          </Text>
+        {Boolean(cleanReason) && (
+          <View {...fineSubData}>
+            <Text style={[st.rowReason, { color: muted }]} numberOfLines={1}>
+              {cleanReason}
+            </Text>
+          </View>
         )}
       </View>
 
-      {/* Right Details */}
       <View style={st.rowRight}>
-        <Text style={[st.rowAmt, { color: isDark ? '#FFFFFF' : '#0F172A' }]}>
-          {fmtINR(Number(item.outstanding_amount))}
+        <Text style={[st.rowAmt, { color: textStrong }]}>
+          {formatFineCurrency(outstandingAmt)}
         </Text>
+        {originalAmt > 0 && originalAmt !== outstandingAmt ? (
+          <View {...fineSubData}>
+            <Text style={[st.rowSubAmt, { color: muted }]}>
+              of {formatFineCurrency(originalAmt)}
+            </Text>
+          </View>
+        ) : null}
         <StatusChip status={item.status} />
       </View>
 
-      <Ionicons name="chevron-forward" size={16} color={isDark ? '#64748B' : '#94A3B8'} />
+      <Ionicons name="chevron-forward" size={16} color={muted} />
     </Pressable>
   );
 }
@@ -873,29 +1061,31 @@ function Empty({
   onAction?: () => void;
   isDark: boolean;
 }) {
+  const surface = isDark ? accountsPalette.nightPanel : '#FFFFFF';
+  const border = isDark ? accountsPalette.nightBorder : accountsPalette.border;
+  const muted = isDark ? accountsPalette.nightMuted : accountsPalette.muted;
+  const textStrong = isDark ? '#F8F4FB' : accountsPalette.ink;
+  const accent = isDark ? '#DFC2F3' : accountsPalette.plum;
+
   return (
-    <View
-      style={[
-        st.emptyCard,
-        {
-          backgroundColor: isDark ? '#151D2D' : '#FFFFFF',
-          borderColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)',
-        },
-      ]}
-    >
+    <View style={[st.emptyCard, { backgroundColor: surface, borderColor: border }]}>
       <View
         style={[
           st.emptyIconBox,
-          { backgroundColor: isDark ? 'rgba(255,255,255,0.06)' : '#F8FAFC' },
+          { backgroundColor: isDark ? accountsPalette.nightSelected : accountsPalette.selected },
         ]}
       >
-        <Ionicons name={icon} size={36} color="#D97706" />
+        <Ionicons name={icon} size={32} color={accent} />
       </View>
-      <Text style={[st.emptyTitle, { color: isDark ? '#FFFFFF' : '#0F172A' }]}>{title}</Text>
-      <Text style={[st.emptyText, { color: isDark ? '#94A3B8' : '#64748B' }]}>{text}</Text>
+      <Text style={[st.emptyTitle, { color: textStrong }]}>{title}</Text>
+      <Text style={[st.emptyText, { color: muted }]}>{text}</Text>
       {Boolean(actionLabel && onAction) && (
-        <Pressable style={st.actionBtnPrimary} onPress={onAction}>
-          <Ionicons name="add-circle" size={16} color="#FFFFFF" />
+        <Pressable
+          {...fineSweep('btn-ink')}
+          style={[st.actionBtnPrimary, webCursor]}
+          onPress={onAction}
+        >
+          <Ionicons name="add-circle" size={16} color={accountsPalette.ink} />
           <Text style={st.actionBtnPrimaryText}>{actionLabel}</Text>
         </Pressable>
       )}
@@ -904,7 +1094,7 @@ function Empty({
 }
 
 /* ─────────────────────────────────────────────────────────────
- *  Create Fine Modal (Centered Dialog on Web)
+ *  Create Fine Modal (School Ribbon Theme)
  * ───────────────────────────────────────────────────────────── */
 function CreateFineModal({
   visible,
@@ -921,6 +1111,13 @@ function CreateFineModal({
   onClose: () => void;
   onCreated: () => void;
 }) {
+  const surface = isDark ? accountsPalette.nightPanel : '#FFFFFF';
+  const canvas = isDark ? accountsPalette.nightCanvas : accountsPalette.canvas;
+  const border = isDark ? accountsPalette.nightBorder : accountsPalette.border;
+  const muted = isDark ? accountsPalette.nightMuted : accountsPalette.muted;
+  const textStrong = isDark ? '#F8F4FB' : accountsPalette.ink;
+  const accent = isDark ? '#DFC2F3' : accountsPalette.plum;
+
   const [query, setQuery] = useState('');
   const [matches, setMatches] = useState<Student[]>([]);
   const [student, setStudent] = useState<Student | null>(null);
@@ -992,40 +1189,31 @@ function CreateFineModal({
   return (
     <Modal visible={visible} animationType="fade" transparent onRequestClose={onClose}>
       <View style={st.modalBackdrop}>
-        <View
-          style={[
-            st.modalCard,
-            {
-              backgroundColor: isDark ? '#151D2D' : '#FFFFFF',
-              borderColor: isDark ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.08)',
-            },
-          ]}
-        >
-          {/* Modal Header */}
-          <View style={st.modalHeader}>
-            <View>
-              <Text style={[st.modalTitle, { color: isDark ? '#FFFFFF' : '#0F172A' }]}>
-                Create Fine / Penalty
-              </Text>
-              <Text style={[st.modalSub, { color: isDark ? '#94A3B8' : '#64748B' }]}>
+        <View style={[st.modalCard, { backgroundColor: surface, borderColor: border }]}>
+          <LinearGradient
+            colors={[accountsPalette.ink, accountsPalette.plum, accountsPalette.primary]}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={st.modalHeaderGradient}
+          >
+            <View style={{ flex: 1 }}>
+              <Text style={st.modalTitleWhite}>Create Fine / Penalty</Text>
+              <Text style={st.modalSubWhite}>
                 Assign a disciplinary fine or adjustment to student balance
               </Text>
             </View>
             <Pressable
+              {...fineSweep('btn-gold')}
               onPress={onClose}
-              style={[
-                st.modalCloseBtn,
-                { backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : '#F1F5F9' },
-              ]}
+              style={[st.modalCloseBtn, webCursor]}
               hitSlop={8}
             >
-              <Ionicons name="close" size={18} color={isDark ? '#FFFFFF' : '#0F172A'} />
+              <Ionicons name="close" size={18} color="#FFFFFF" />
             </Pressable>
-          </View>
+          </LinearGradient>
 
           <ScrollView style={st.modalBody} showsVerticalScrollIndicator={false}>
-            {/* Student Search */}
-            <Text style={[st.fieldLabel, { color: isDark ? '#CBD5E1' : '#334155' }]}>
+            <Text style={[st.fieldLabel, { color: textStrong }]}>
               Student <Text style={{ color: '#DC2626' }}>*</Text>
             </Text>
             {student ? (
@@ -1033,66 +1221,49 @@ function CreateFineModal({
                 style={[
                   st.selectedStudentBox,
                   {
-                    backgroundColor: isDark ? 'rgba(217,119,6,0.12)' : '#FEF3C7',
-                    borderColor: '#FDE68A',
+                    backgroundColor: isDark ? accountsPalette.nightSelected : accountsPalette.selected,
+                    borderColor: accent,
                   },
                 ]}
               >
                 <View style={{ flex: 1 }}>
-                  <Text style={[st.selectedStudentName, { color: '#92400E' }]}>
+                  <Text style={[st.selectedStudentName, { color: textStrong }]}>
                     {student.display_name || `${student.first_name} ${student.last_name || ''}`}
                   </Text>
-                  <Text style={[st.selectedStudentMeta, { color: '#B45309' }]}>
+                  <Text style={[st.selectedStudentMeta, { color: accent }]}>
                     Adm: {student.admission_no}
                   </Text>
                 </View>
                 <Pressable
+                  {...fineSweep('btn-gold')}
                   onPress={() => {
                     setStudent(null);
                     setQuery('');
                   }}
-                  style={st.changeStudentBtn}
+                  style={[st.changeStudentBtn, webCursor]}
                 >
-                  <Text style={st.changeStudentText}>Change</Text>
+                  <Text style={[st.changeStudentText, { color: accountsPalette.ink }]}>Change</Text>
                 </Pressable>
               </View>
             ) : (
               <View>
-                <View
-                  style={[
-                    st.inputBox,
-                    {
-                      backgroundColor: isDark ? '#1E293B' : '#F8FAFC',
-                      borderColor: isDark ? 'rgba(255,255,255,0.1)' : '#E2E8F0',
-                    },
-                  ]}
-                >
-                  <Ionicons name="search" size={16} color="#94A3B8" />
+                <View style={[st.inputBox, { backgroundColor: canvas, borderColor: border }]}>
+                  <Ionicons name="search" size={16} color={muted} />
                   <AppTextInput
                     placeholder="Search student by name or admission no…"
-                    placeholderTextColor={isDark ? '#64748B' : '#94A3B8'}
+                    placeholderTextColor={muted}
                     value={query}
                     onChangeText={setQuery}
-                    style={[st.input, isDark && { color: '#FFFFFF' }]}
+                    style={[ds.inputInChrome, st.input, { color: textStrong }]}
                   />
                 </View>
                 {matches.length > 0 && (
-                  <View
-                    style={[
-                      st.matchDropdown,
-                      {
-                        backgroundColor: isDark ? '#1E293B' : '#FFFFFF',
-                        borderColor: isDark ? 'rgba(255,255,255,0.12)' : '#E2E8F0',
-                      },
-                    ]}
-                  >
-                    {matches.map((s) => (
+                  <View style={[st.matchDropdown, { backgroundColor: surface, borderColor: border }]}>
+                    {matches.map((s, idx) => (
                       <Pressable
                         key={s.id}
-                        style={({ hovered }: any) => [
-                          st.matchItem,
-                          hovered && (isDark ? { backgroundColor: 'rgba(255,255,255,0.06)' } : { backgroundColor: '#F8FAFC' }),
-                        ]}
+                        {...fineSweep(FINE_CARD_SWEEP_CYCLE[idx % FINE_CARD_SWEEP_CYCLE.length])}
+                        style={[st.matchItem, webCursor]}
                         onPress={() => {
                           setStudent(s);
                           setQuery('');
@@ -1100,14 +1271,16 @@ function CreateFineModal({
                         }}
                       >
                         <View style={{ flex: 1 }}>
-                          <Text style={[st.matchTitle, { color: isDark ? '#FFFFFF' : '#0F172A' }]}>
+                          <Text style={[st.matchTitle, { color: textStrong }]}>
                             {s.display_name || `${s.first_name} ${s.last_name || ''}`}
                           </Text>
-                          <Text style={[st.matchMeta, { color: isDark ? '#94A3B8' : '#64748B' }]}>
-                            Adm No: {s.admission_no}
-                          </Text>
+                          <View {...fineSubData}>
+                            <Text style={[st.matchMeta, { color: muted }]}>
+                              Adm No: {s.admission_no}
+                            </Text>
+                          </View>
                         </View>
-                        <Ionicons name="checkmark-circle-outline" size={18} color="#D97706" />
+                        <Ionicons name="checkmark-circle-outline" size={18} color={accent} />
                       </Pressable>
                     ))}
                   </View>
@@ -1115,8 +1288,7 @@ function CreateFineModal({
               </View>
             )}
 
-            {/* Category Selector */}
-            <Text style={[st.fieldLabel, { color: isDark ? '#CBD5E1' : '#334155' }]}>
+            <Text style={[st.fieldLabel, { color: textStrong }]}>
               Fine Category <Text style={{ color: '#DC2626' }}>*</Text>
             </Text>
             <ScrollView
@@ -1132,18 +1304,20 @@ function CreateFineModal({
                   return (
                     <Pressable
                       key={c.id}
+                      {...(!on ? fineSweep('chip-all') : {})}
                       onPress={() => setCategoryId(c.id)}
                       style={[
                         st.filterChip,
-                        on ? st.filterChipOn : st.filterChipOff,
-                        !on && isDark && { backgroundColor: '#1E293B', borderColor: 'rgba(255,255,255,0.08)' },
+                        on
+                          ? st.filterChipOn
+                          : { backgroundColor: canvas, borderColor: border },
+                        webCursor,
                       ]}
                     >
                       <Text
                         style={[
                           st.filterChipText,
-                          on ? st.filterChipTextOn : st.filterChipTextOff,
-                          !on && isDark && { color: '#94A3B8' },
+                          on ? st.filterChipTextOn : { color: muted },
                         ]}
                       >
                         {c.name}
@@ -1153,48 +1327,51 @@ function CreateFineModal({
                 })}
             </ScrollView>
 
-            {/* Policy Selector (Optional) */}
             {policies.filter((p) => !categoryId || p.category_id === categoryId).length > 0 && (
               <>
-                <Text style={[st.fieldLabel, { color: isDark ? '#CBD5E1' : '#334155' }]}>
+                <Text style={[st.fieldLabel, { color: textStrong }]}>
                   Preset Policy (optional)
                 </Text>
                 <View style={{ gap: 6, marginBottom: 8 }}>
                   {policies
                     .filter((p) => !categoryId || p.category_id === categoryId)
-                    .map((p) => {
+                    .map((p, idx) => {
                       const sel = policyId === p.id;
                       return (
                         <Pressable
                           key={p.id}
+                          {...(!sel
+                            ? fineSweep(FINE_CARD_SWEEP_CYCLE[idx % FINE_CARD_SWEEP_CYCLE.length])
+                            : {})}
                           onPress={() => setPolicyId(sel ? '' : p.id)}
                           style={[
                             st.policyCard,
-                            sel && st.policyCardSelected,
-                            isDark && { backgroundColor: '#1E293B', borderColor: 'rgba(255,255,255,0.08)' },
-                            sel && { borderColor: '#D97706', backgroundColor: isDark ? 'rgba(217,119,6,0.12)' : '#FEF3C7' },
+                            { backgroundColor: canvas, borderColor: border },
+                            sel && {
+                              borderColor: accountsPalette.primary,
+                              backgroundColor: isDark
+                                ? accountsPalette.nightSelected
+                                : accountsPalette.selected,
+                            },
+                            webCursor,
                           ]}
                         >
                           <View style={{ flex: 1 }}>
-                            <Text
-                              style={[
-                                st.policyName,
-                                { color: isDark ? '#FFFFFF' : '#0F172A' },
-                                sel && { color: '#92400E' },
-                              ]}
-                            >
+                            <Text style={[st.policyName, { color: sel ? accent : textStrong }]}>
                               {p.name}
                             </Text>
-                            <Text style={[st.policyMeta, { color: isDark ? '#94A3B8' : '#64748B' }]}>
-                              {p.calculation_type}
-                              {p.fixed_amount ? ` · ${fmtINR(Number(p.fixed_amount))}` : ''}
-                              {p.per_day_amount ? ` · ${fmtINR(Number(p.per_day_amount))}/day` : ''}
-                            </Text>
+                            <View {...fineSubData}>
+                              <Text style={[st.policyMeta, { color: muted }]}>
+                                {p.calculation_type}
+                                {p.fixed_amount ? ` · ${formatFineCurrency(Number(p.fixed_amount))}` : ''}
+                                {p.per_day_amount ? ` · ${formatFineCurrency(Number(p.per_day_amount))}/day` : ''}
+                              </Text>
+                            </View>
                           </View>
                           <Ionicons
                             name={sel ? 'radio-button-on' : 'radio-button-off'}
                             size={18}
-                            color={sel ? '#D97706' : '#94A3B8'}
+                            color={sel ? accent : muted}
                           />
                         </Pressable>
                       );
@@ -1203,107 +1380,69 @@ function CreateFineModal({
               </>
             )}
 
-            {/* Amount */}
-            <Text style={[st.fieldLabel, { color: isDark ? '#CBD5E1' : '#334155' }]}>
+            <Text style={[st.fieldLabel, { color: textStrong }]}>
               Fine Amount (₹) <Text style={{ color: '#DC2626' }}>*</Text>
             </Text>
-            <View
-              style={[
-                st.inputBox,
-                {
-                  backgroundColor: isDark ? '#1E293B' : '#F8FAFC',
-                  borderColor: isDark ? 'rgba(255,255,255,0.1)' : '#E2E8F0',
-                },
-              ]}
-            >
-              <Text style={{ fontWeight: '800', color: '#D97706', fontSize: 16 }}>₹</Text>
+            <View style={[st.inputBox, { backgroundColor: canvas, borderColor: border }]}>
+              <Text style={{ fontWeight: '800', color: accent, fontSize: 16 }}>₹</Text>
               <AppTextInput
                 placeholder="e.g. 250"
-                placeholderTextColor={isDark ? '#64748B' : '#94A3B8'}
+                placeholderTextColor={muted}
                 keyboardType="numeric"
                 value={amount}
                 onChangeText={setAmount}
-                style={[st.input, isDark && { color: '#FFFFFF' }]}
+                style={[ds.inputInChrome, st.input, { color: textStrong }]}
               />
             </View>
 
-            {/* Reason */}
-            <Text style={[st.fieldLabel, { color: isDark ? '#CBD5E1' : '#334155' }]}>
+            <Text style={[st.fieldLabel, { color: textStrong }]}>
               Reason <Text style={{ color: '#DC2626' }}>*</Text>{' '}
-              <Text style={st.fieldHint}>(visible to parent & on receipts)</Text>
+              <Text style={[st.fieldHint, { color: muted }]}>(visible to parent & on receipts)</Text>
             </Text>
-            <View
-              style={[
-                st.inputBox,
-                {
-                  backgroundColor: isDark ? '#1E293B' : '#F8FAFC',
-                  borderColor: isDark ? 'rgba(255,255,255,0.1)' : '#E2E8F0',
-                },
-              ]}
-            >
+            <View style={[st.inputBox, { backgroundColor: canvas, borderColor: border }]}>
               <AppTextInput
                 placeholder="e.g. Broken laboratory apparatus / Late book return"
-                placeholderTextColor={isDark ? '#64748B' : '#94A3B8'}
+                placeholderTextColor={muted}
                 value={reason}
                 onChangeText={setReason}
-                style={[st.input, isDark && { color: '#FFFFFF' }]}
+                style={[ds.inputInChrome, st.input, { color: textStrong }]}
               />
             </View>
 
-            {/* Internal Note */}
-            <Text style={[st.fieldLabel, { color: isDark ? '#CBD5E1' : '#334155' }]}>
-              Internal Note <Text style={st.fieldHint}>(staff only)</Text>
+            <Text style={[st.fieldLabel, { color: textStrong }]}>
+              Internal Note <Text style={[st.fieldHint, { color: muted }]}>(staff only)</Text>
             </Text>
-            <View
-              style={[
-                st.inputBox,
-                {
-                  backgroundColor: isDark ? '#1E293B' : '#F8FAFC',
-                  borderColor: isDark ? 'rgba(255,255,255,0.1)' : '#E2E8F0',
-                },
-              ]}
-            >
+            <View style={[st.inputBox, { backgroundColor: canvas, borderColor: border }]}>
               <AppTextInput
                 placeholder="Optional notes for audit logs…"
-                placeholderTextColor={isDark ? '#64748B' : '#94A3B8'}
+                placeholderTextColor={muted}
                 value={note}
                 onChangeText={setNote}
-                style={[st.input, isDark && { color: '#FFFFFF' }]}
+                style={[ds.inputInChrome, st.input, { color: textStrong }]}
               />
             </View>
           </ScrollView>
 
-          {/* Modal Footer Actions */}
-          <View
-            style={[
-              st.modalFooter,
-              {
-                borderTopColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)',
-              },
-            ]}
-          >
+          <View style={[st.modalFooter, { borderTopColor: border }]}>
             <Pressable
+              {...fineSweep('btn-gold')}
               onPress={onClose}
-              style={[
-                st.modalCancelBtn,
-                { backgroundColor: isDark ? '#1E293B' : '#F1F5F9' },
-              ]}
+              style={[st.modalCancelBtn, { backgroundColor: canvas, borderColor: border }, webCursor]}
             >
-              <Text style={[st.modalCancelText, { color: isDark ? '#CBD5E1' : '#475569' }]}>
-                Cancel
-              </Text>
+              <Text style={[st.modalCancelText, { color: accent }]}>Cancel</Text>
             </Pressable>
 
             <Pressable
-              style={[st.actionBtnPrimary, saving && { opacity: 0.7 }]}
+              {...(!saving ? fineSweep('btn-ink') : {})}
+              style={[st.actionBtnPrimary, saving && { opacity: 0.7 }, webCursor]}
               onPress={() => submit(false)}
               disabled={saving}
             >
               {saving ? (
-                <ActivityIndicator color="#FFFFFF" size="small" />
+                <ActivityIndicator color={accountsPalette.ink} size="small" />
               ) : (
                 <>
-                  <Ionicons name="checkmark-circle" size={18} color="#FFFFFF" />
+                  <Ionicons name="checkmark-circle" size={18} color={accountsPalette.ink} />
                   <Text style={st.actionBtnPrimaryText}>Post Fine</Text>
                 </>
               )}
@@ -1331,62 +1470,57 @@ function PoliciesTab({
   isDark: boolean;
   onReload: () => void;
 }) {
+  const surface = isDark ? accountsPalette.nightPanel : '#FFFFFF';
+  const canvas = isDark ? accountsPalette.nightCanvas : accountsPalette.canvas;
+  const border = isDark ? accountsPalette.nightBorder : accountsPalette.border;
+  const muted = isDark ? accountsPalette.nightMuted : accountsPalette.muted;
+  const textStrong = isDark ? '#F8F4FB' : accountsPalette.ink;
+  const accent = isDark ? '#DFC2F3' : accountsPalette.plum;
+
   const [name, setName] = useState('');
   const [code, setCode] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
   return (
-    <ScrollView contentContainerStyle={st.scrollContent}>
+    <ScrollView contentContainerStyle={[st.scrollContent, st.maxWidthWrap]}>
       {canManage && (
-        <View
-          style={[
-            st.cardSection,
-            {
-              backgroundColor: isDark ? '#151D2D' : '#FFFFFF',
-              borderColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)',
-            },
-          ]}
-        >
-          <Text style={[st.sectionTitle, { color: isDark ? '#FFFFFF' : '#0F172A' }]}>
-            Add Fine Category
-          </Text>
-          <Text style={[st.sectionSub, { color: isDark ? '#94A3B8' : '#64748B', marginBottom: 12 }]}>
+        <View style={[st.cardSection, { backgroundColor: surface, borderColor: border }]}>
+          <Text style={[st.sectionTitle, { color: textStrong }]}>Add Fine Category</Text>
+          <Text style={[st.sectionSub, { color: muted, marginBottom: 12 }]}>
             Categories group fines for reporting and policy rules
           </Text>
 
           <View style={st.formRow}>
             <AppTextInput
               placeholder="Category Name (e.g. Lab Damage)"
-              placeholderTextColor={isDark ? '#64748B' : '#94A3B8'}
+              placeholderTextColor={muted}
               value={name}
               onChangeText={setName}
               style={[
                 st.formInput,
-                {
-                  backgroundColor: isDark ? '#1E293B' : '#F8FAFC',
-                  borderColor: isDark ? 'rgba(255,255,255,0.1)' : '#E2E8F0',
-                  color: isDark ? '#FFFFFF' : '#0F172A',
-                },
+                { backgroundColor: canvas, borderColor: border, color: textStrong },
               ]}
             />
             <AppTextInput
               placeholder="Category Code (e.g. LAB_DAMAGE)"
-              placeholderTextColor={isDark ? '#64748B' : '#94A3B8'}
+              placeholderTextColor={muted}
               value={code}
               onChangeText={setCode}
               style={[
                 st.formInput,
-                {
-                  backgroundColor: isDark ? '#1E293B' : '#F8FAFC',
-                  borderColor: isDark ? 'rgba(255,255,255,0.1)' : '#E2E8F0',
-                  color: isDark ? '#FFFFFF' : '#0F172A',
-                },
+                { backgroundColor: canvas, borderColor: border, color: textStrong },
               ]}
             />
           </View>
 
           <Pressable
-            style={[st.actionBtnPrimary, { alignSelf: 'flex-start' }, submitting && { opacity: 0.6 }]}
+            {...(!submitting ? fineSweep('btn-ink') : {})}
+            style={[
+              st.actionBtnPrimary,
+              { alignSelf: 'flex-start' },
+              submitting && { opacity: 0.6 },
+              webCursor,
+            ]}
             disabled={submitting}
             onPress={async () => {
               if (!name || !code) {
@@ -1405,10 +1539,10 @@ function PoliciesTab({
             }}
           >
             {submitting ? (
-              <ActivityIndicator color="#FFFFFF" size="small" />
+              <ActivityIndicator color={accountsPalette.ink} size="small" />
             ) : (
               <>
-                <Ionicons name="add-circle" size={16} color="#FFFFFF" />
+                <Ionicons name="add-circle" size={16} color={accountsPalette.ink} />
                 <Text style={st.actionBtnPrimaryText}>Add Category</Text>
               </>
             )}
@@ -1416,50 +1550,71 @@ function PoliciesTab({
         </View>
       )}
 
-      {/* Categories List */}
-      <Text style={[st.sectionTitle, { color: isDark ? '#FFFFFF' : '#0F172A', marginHorizontal: 16, marginTop: 14 }]}>
+      <Text style={[st.sectionTitle, { color: textStrong, marginTop: 16, marginBottom: 8 }]}>
         Active Categories ({categories.length})
       </Text>
       <View style={st.listWrap}>
-        {categories.map((c) => (
+        {categories.map((c, idx) => (
           <View
             key={c.id}
+            {...fineSweep(PANEL_SWEEP_CYCLE[idx % PANEL_SWEEP_CYCLE.length])}
             style={[
               st.rowCard,
-              isDark ? st.rowCardDark : st.rowCardLight,
-              { alignItems: 'center' },
+              {
+                backgroundColor: surface,
+                borderColor: border,
+                borderLeftColor: c.active ? '#087856' : muted,
+                alignItems: 'center',
+              },
             ]}
           >
-            <View style={[st.statIconWrap, { backgroundColor: c.active ? '#D1FAE5' : '#F1F5F9' }]}>
-              <Ionicons
-                name={c.active ? 'folder-outline' : 'folder'}
-                size={18}
-                color={c.active ? '#059669' : '#64748B'}
-              />
+            <View {...fineBodyData} style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+              <View
+                {...fineChipData}
+                style={[
+                  st.statIconWrap,
+                  {
+                    backgroundColor: c.active
+                      ? '#DCFCE7'
+                      : isDark
+                        ? 'rgba(255,255,255,0.08)'
+                        : '#F1EFF7',
+                  },
+                ]}
+              >
+                <Ionicons
+                  name={c.active ? 'folder-open-outline' : 'folder-outline'}
+                  size={18}
+                  color={c.active ? '#087856' : muted}
+                />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={[st.rowTitle, { color: textStrong }]}>{c.name}</Text>
+                <View {...fineSubData}>
+                  <Text style={[st.rowMeta, { color: muted }]}>
+                    Code: {c.code} · {c.active ? 'Active' : 'Disabled'}
+                  </Text>
+                </View>
+              </View>
             </View>
-            <View style={{ flex: 1 }}>
-              <Text style={[st.rowTitle, { color: isDark ? '#FFFFFF' : '#0F172A' }]}>
-                {c.name}
-              </Text>
-              <Text style={[st.rowMeta, { color: isDark ? '#94A3B8' : '#64748B' }]}>
-                Code: {c.code} · {c.active ? 'Active' : 'Disabled'}
-              </Text>
-            </View>
+
             {canManage && (
               <Pressable
+                {...fineSweep(c.active ? 'btn-crimson' : 'btn-emerald')}
                 onPress={async () => {
                   await FineService.updateCategory(c.id, { active: !c.active });
                   onReload();
                 }}
                 style={[
                   st.pillBtn,
-                  { backgroundColor: c.active ? '#FEE2E2' : '#D1FAE5' },
+                  { backgroundColor: c.active ? '#FEE2E2' : '#DCFCE7' },
+                  webCursor,
                 ]}
               >
                 <Text
                   style={[
                     st.pillBtnText,
-                    { color: c.active ? '#DC2626' : '#059669' },
+                    { color: c.active ? '#DC2626' : '#065F46' },
                   ]}
                 >
                   {c.active ? 'Deactivate' : 'Activate'}
@@ -1470,35 +1625,45 @@ function PoliciesTab({
         ))}
       </View>
 
-      {/* Policies List */}
-      <Text style={[st.sectionTitle, { color: isDark ? '#FFFFFF' : '#0F172A', marginHorizontal: 16, marginTop: 18 }]}>
+      <Text style={[st.sectionTitle, { color: textStrong, marginTop: 20, marginBottom: 8 }]}>
         Configured Policies ({policies.length})
       </Text>
       <View style={st.listWrap}>
-        {policies.map((p) => (
+        {policies.map((p, idx) => (
           <View
             key={p.id}
+            {...fineSweep(FINE_CARD_SWEEP_CYCLE[idx % FINE_CARD_SWEEP_CYCLE.length])}
             style={[
               st.rowCard,
-              isDark ? st.rowCardDark : st.rowCardLight,
-              { alignItems: 'center' },
+              {
+                backgroundColor: surface,
+                borderColor: border,
+                borderLeftColor: accountsPalette.primary,
+                alignItems: 'center',
+              },
             ]}
           >
-            <View style={[st.statIconWrap, { backgroundColor: '#EEF2FF' }]}>
-              <Ionicons name="shield-checkmark-outline" size={18} color="#4F46E5" />
+            <View
+              {...fineChipData}
+              style={[
+                st.statIconWrap,
+                { backgroundColor: isDark ? accountsPalette.nightSelected : accountsPalette.selected },
+              ]}
+            >
+              <Ionicons name="shield-checkmark-outline" size={18} color={accent} />
             </View>
             <View style={{ flex: 1 }}>
-              <Text style={[st.rowTitle, { color: isDark ? '#FFFFFF' : '#0F172A' }]}>
-                {p.name}
-              </Text>
-              <Text style={[st.rowMeta, { color: isDark ? '#94A3B8' : '#64748B' }]}>
-                {p.category_name || 'Category'} · Formula: {p.calculation_type}
-                {p.fixed_amount ? ` · ${fmtINR(Number(p.fixed_amount))}` : ''}
-                {p.per_day_amount ? ` · ${fmtINR(Number(p.per_day_amount))}/day` : ''}
-                {' · '}
-                {p.auto_apply ? 'Auto-apply' : 'Manual'}
-                {p.approval_required ? ' · Approval required' : ''}
-              </Text>
+              <Text style={[st.rowTitle, { color: textStrong }]}>{p.name}</Text>
+              <View {...fineSubData}>
+                <Text style={[st.rowMeta, { color: muted }]}>
+                  {p.category_name || 'Category'} · Formula: {p.calculation_type}
+                  {p.fixed_amount ? ` · ${formatFineCurrency(Number(p.fixed_amount))}` : ''}
+                  {p.per_day_amount ? ` · ${formatFineCurrency(Number(p.per_day_amount))}/day` : ''}
+                  {' · '}
+                  {p.auto_apply ? 'Auto-apply' : 'Manual'}
+                  {p.approval_required ? ' · Approval required' : ''}
+                </Text>
+              </View>
             </View>
           </View>
         ))}
@@ -1520,6 +1685,12 @@ function PoliciesTab({
  *  Tab 5: Waivers Component
  * ───────────────────────────────────────────────────────────── */
 function WaiversTab({ isDark }: { isDark: boolean }) {
+  const surface = isDark ? accountsPalette.nightPanel : '#FFFFFF';
+  const border = isDark ? accountsPalette.nightBorder : accountsPalette.border;
+  const muted = isDark ? accountsPalette.nightMuted : accountsPalette.muted;
+  const textStrong = isDark ? '#F8F4FB' : accountsPalette.ink;
+  const accent = isDark ? '#DFC2F3' : accountsPalette.plum;
+
   const [rows, setRows] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -1533,19 +1704,21 @@ function WaiversTab({ isDark }: { isDark: boolean }) {
   if (loading) {
     return (
       <View style={st.center}>
-        <ActivityIndicator size="large" color="#D97706" />
+        <ActivityIndicator size="large" color={accent} />
       </View>
     );
   }
 
   if (!rows.length) {
     return (
-      <Empty
-        icon="gift-outline"
-        title="No waivers recorded"
-        text="When principal or authorized accountants waive fines, waiver audit entries will appear here."
-        isDark={isDark}
-      />
+      <View style={st.maxWidthWrap}>
+        <Empty
+          icon="gift-outline"
+          title="No waivers recorded"
+          text="When principal or authorized accountants waive fines, waiver audit entries will appear here."
+          isDark={isDark}
+        />
+      </View>
     );
   }
 
@@ -1553,32 +1726,41 @@ function WaiversTab({ isDark }: { isDark: boolean }) {
     <FlatList
       data={rows}
       keyExtractor={(i) => i.id}
-      contentContainerStyle={{ padding: 16, paddingBottom: 60 }}
-      renderItem={({ item }) => {
+      contentContainerStyle={[st.scrollContent, st.maxWidthWrap]}
+      renderItem={({ item, index }) => {
         const avatar = getStudentColor(item.student_name);
         return (
           <View
+            {...fineSweep(FINE_CARD_SWEEP_CYCLE[index % FINE_CARD_SWEEP_CYCLE.length])}
             style={[
               st.rowCard,
-              isDark ? st.rowCardDark : st.rowCardLight,
-              { alignItems: 'center' },
+              {
+                backgroundColor: surface,
+                borderColor: border,
+                borderLeftColor: '#087856',
+                alignItems: 'center',
+                marginBottom: 10,
+              },
             ]}
           >
-            <View style={[st.avatarBadge, { backgroundColor: avatar.bg, borderColor: avatar.border }]}>
+            <View
+              {...fineChipData}
+              style={[st.avatarBadge, { backgroundColor: avatar.bg, borderColor: avatar.border }]}
+            >
               <Text style={[st.avatarText, { color: avatar.text }]}>
-                {getInitials(item.student_name)}
+                {getFineStudentInitials(item.student_name)}
               </Text>
             </View>
             <View style={{ flex: 1 }}>
-              <Text style={[st.rowTitle, { color: isDark ? '#FFFFFF' : '#0F172A' }]}>
-                {item.student_name}
-              </Text>
-              <Text style={[st.rowMeta, { color: isDark ? '#94A3B8' : '#64748B' }]}>
-                Fine: {item.fine_no} · Reason: {item.reason || 'Management approval'}
-              </Text>
+              <Text style={[st.rowTitle, { color: textStrong }]}>{item.student_name}</Text>
+              <View {...fineSubData}>
+                <Text style={[st.rowMeta, { color: muted }]}>
+                  Fine: {item.fine_no} · Reason: {item.reason || 'Management approval'}
+                </Text>
+              </View>
             </View>
-            <Text style={[st.rowAmt, { color: '#059669' }]}>
-              -{fmtINR(Number(item.amount))}
+            <Text style={[st.rowAmt, { color: isDark ? '#6EE7B7' : '#087856' }]}>
+              -{formatFineCurrency(Number(item.amount))}
             </Text>
           </View>
         );
@@ -1597,6 +1779,13 @@ function DisputesTab({
   canResolve: boolean;
   isDark: boolean;
 }) {
+  const surface = isDark ? accountsPalette.nightPanel : '#FFFFFF';
+  const canvas = isDark ? accountsPalette.nightCanvas : accountsPalette.canvas;
+  const border = isDark ? accountsPalette.nightBorder : accountsPalette.border;
+  const muted = isDark ? accountsPalette.nightMuted : accountsPalette.muted;
+  const textStrong = isDark ? '#F8F4FB' : accountsPalette.ink;
+  const accent = isDark ? '#DFC2F3' : accountsPalette.plum;
+
   const [rows, setRows] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -1614,19 +1803,21 @@ function DisputesTab({
   if (loading) {
     return (
       <View style={st.center}>
-        <ActivityIndicator size="large" color="#D97706" />
+        <ActivityIndicator size="large" color={accent} />
       </View>
     );
   }
 
   if (!rows.length) {
     return (
-      <Empty
-        icon="checkmark-circle-outline"
-        title="No active disputes"
-        text="Parents can request reviews for disputed fines from the student portal. None are currently pending."
-        isDark={isDark}
-      />
+      <View style={st.maxWidthWrap}>
+        <Empty
+          icon="checkmark-circle-outline"
+          title="No active disputes"
+          text="Parents can request reviews for disputed fines from the student portal. None are currently pending."
+          isDark={isDark}
+        />
+      </View>
     );
   }
 
@@ -1634,49 +1825,50 @@ function DisputesTab({
     <FlatList
       data={rows}
       keyExtractor={(i) => i.id}
-      contentContainerStyle={{ padding: 16, paddingBottom: 60 }}
-      renderItem={({ item }) => (
+      contentContainerStyle={[st.scrollContent, st.maxWidthWrap]}
+      renderItem={({ item, index }) => (
         <View
+          {...fineSweep(PANEL_SWEEP_CYCLE[index % PANEL_SWEEP_CYCLE.length])}
           style={[
             st.rowCard,
-            isDark ? st.rowCardDark : st.rowCardLight,
-            { flexDirection: 'column', alignItems: 'stretch', gap: 10 },
+            {
+              backgroundColor: surface,
+              borderColor: border,
+              borderLeftColor: '#9D174D',
+              flexDirection: 'column',
+              alignItems: 'stretch',
+              gap: 10,
+              marginBottom: 10,
+            },
           ]}
         >
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-            <View style={[st.statIconWrap, { backgroundColor: '#FCE7F3' }]}>
-              <Ionicons name="alert-circle-outline" size={18} color="#9D174D" />
+          <View {...fineBodyData} style={{ gap: 10 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+              <View {...fineChipData} style={[st.statIconWrap, { backgroundColor: '#FCE7F3' }]}>
+                <Ionicons name="alert-circle-outline" size={18} color="#9D174D" />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={[st.rowTitle, { color: textStrong }]}>{item.student_name}</Text>
+                <View {...fineSubData}>
+                  <Text style={[st.rowMeta, { color: muted }]}>
+                    Fine: {item.fine_no} · Type: {item.reason_type || item.reason}
+                  </Text>
+                </View>
+              </View>
             </View>
-            <View style={{ flex: 1 }}>
-              <Text style={[st.rowTitle, { color: isDark ? '#FFFFFF' : '#0F172A' }]}>
-                {item.student_name}
-              </Text>
-              <Text style={[st.rowMeta, { color: isDark ? '#94A3B8' : '#64748B' }]}>
-                Fine: {item.fine_no} · Type: {item.reason_type || item.reason}
-              </Text>
-            </View>
-          </View>
 
-          {Boolean(item.message) && (
-            <View
-              style={[
-                st.quoteBox,
-                {
-                  backgroundColor: isDark ? '#1E293B' : '#F8FAFC',
-                  borderColor: isDark ? 'rgba(255,255,255,0.08)' : '#E2E8F0',
-                },
-              ]}
-            >
-              <Text style={[st.quoteText, { color: isDark ? '#CBD5E1' : '#334155' }]}>
-                "{item.message}"
-              </Text>
-            </View>
-          )}
+            {Boolean(item.message) && (
+              <View style={[st.quoteBox, { backgroundColor: canvas, borderColor: border }]}>
+                <Text style={[st.quoteText, { color: textStrong }]}>{`"${item.message}"`}</Text>
+              </View>
+            )}
+          </View>
 
           {canResolve && (
             <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 8 }}>
               <Pressable
-                style={[st.pillBtn, { backgroundColor: '#FEE2E2' }]}
+                {...fineSweep('btn-crimson')}
+                style={[st.pillBtn, { backgroundColor: '#FEE2E2' }, webCursor]}
                 onPress={async () => {
                   await FineService.resolveDispute(item.id, {
                     resolution_action: 'DISMISSED',
@@ -1699,6 +1891,13 @@ function DisputesTab({
  *  Tab 7: Reports Component
  * ───────────────────────────────────────────────────────────── */
 function ReportsTab({ isDark }: { isDark: boolean }) {
+  const surface = isDark ? accountsPalette.nightPanel : '#FFFFFF';
+  const canvas = isDark ? accountsPalette.nightCanvas : accountsPalette.canvas;
+  const border = isDark ? accountsPalette.nightBorder : accountsPalette.border;
+  const muted = isDark ? accountsPalette.nightMuted : accountsPalette.muted;
+  const textStrong = isDark ? '#F8F4FB' : accountsPalette.ink;
+  const accent = isDark ? '#DFC2F3' : accountsPalette.plum;
+
   const [aging, setAging] = useState<any>(null);
   const [cats, setCats] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -1717,100 +1916,77 @@ function ReportsTab({ isDark }: { isDark: boolean }) {
   if (loading) {
     return (
       <View style={st.center}>
-        <ActivityIndicator size="large" color="#D97706" />
+        <ActivityIndicator size="large" color={accent} />
       </View>
     );
   }
 
   return (
-    <ScrollView contentContainerStyle={st.scrollContent}>
-      {/* Aging Report */}
-      <View
-        style={[
-          st.cardSection,
-          {
-            backgroundColor: isDark ? '#151D2D' : '#FFFFFF',
-            borderColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)',
-          },
-        ]}
-      >
-        <Text style={[st.sectionTitle, { color: isDark ? '#FFFFFF' : '#0F172A' }]}>
-          Aging Analysis (Overdue Fines)
-        </Text>
-        <Text style={[st.sectionSub, { color: isDark ? '#94A3B8' : '#64748B', marginBottom: 12 }]}>
+    <ScrollView contentContainerStyle={[st.scrollContent, st.maxWidthWrap]}>
+      <View style={[st.cardSection, { backgroundColor: surface, borderColor: border }]}>
+        <Text style={[st.sectionTitle, { color: textStrong }]}>Aging Analysis (Overdue Fines)</Text>
+        <Text style={[st.sectionSub, { color: muted, marginBottom: 12 }]}>
           Breakdown of unpaid fine amounts by duration since posted
         </Text>
 
-        {aging &&
-          Object.entries(aging).map(([k, v]: any) => (
-            <View
-              key={k}
-              style={[
-                st.reportRow,
-                {
-                  borderBottomColor: isDark ? 'rgba(255,255,255,0.06)' : '#F1F5F9',
-                },
-              ]}
-            >
-              <Text style={[st.reportRowLabel, { color: isDark ? '#FFFFFF' : '#0F172A' }]}>
-                {v.label || k}
-              </Text>
-              <View style={{ alignItems: 'flex-end' }}>
-                <Text style={[st.reportRowVal, { color: isDark ? '#FFFFFF' : '#0F172A' }]}>
-                  {fmtINR(v.total_amount || 0)}
-                </Text>
-                <Text style={[st.reportRowSub, { color: isDark ? '#94A3B8' : '#64748B' }]}>
-                  {v.count || 0} fines
-                </Text>
+        <View style={{ gap: 8 }}>
+          {aging &&
+            Object.entries(aging).map(([k, v]: any, idx: number) => (
+              <View
+                key={k}
+                {...fineSweep(FINE_CARD_SWEEP_CYCLE[idx % FINE_CARD_SWEEP_CYCLE.length])}
+                style={[
+                  st.reportRowCard,
+                  { backgroundColor: canvas, borderColor: border },
+                ]}
+              >
+                <Text style={[st.reportRowLabel, { color: textStrong }]}>{v.label || k}</Text>
+                <View style={{ alignItems: 'flex-end' }}>
+                  <Text style={[st.reportRowVal, { color: textStrong }]}>
+                    {formatFineCurrency(v.total_amount || 0)}
+                  </Text>
+                  <View {...fineSubData}>
+                    <Text style={[st.reportRowSub, { color: muted }]}>{v.count || 0} fines</Text>
+                  </View>
+                </View>
               </View>
-            </View>
-          ))}
+            ))}
+        </View>
       </View>
 
-      {/* By Category */}
-      <View
-        style={[
-          st.cardSection,
-          {
-            backgroundColor: isDark ? '#151D2D' : '#FFFFFF',
-            borderColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)',
-            marginTop: 14,
-          },
-        ]}
-      >
-        <Text style={[st.sectionTitle, { color: isDark ? '#FFFFFF' : '#0F172A' }]}>
-          Distribution by Category
-        </Text>
-        <Text style={[st.sectionSub, { color: isDark ? '#94A3B8' : '#64748B', marginBottom: 12 }]}>
+      <View style={[st.cardSection, { backgroundColor: surface, borderColor: border, marginTop: 14 }]}>
+        <Text style={[st.sectionTitle, { color: textStrong }]}>Distribution by Category</Text>
+        <Text style={[st.sectionSub, { color: muted, marginBottom: 12 }]}>
           Revenue and outstanding amounts per penalty classification
         </Text>
 
-        {cats.map((c) => (
-          <View
-            key={c.category_id}
-            style={[
-              st.reportRow,
-              {
-                borderBottomColor: isDark ? 'rgba(255,255,255,0.06)' : '#F1F5F9',
-              },
-            ]}
-          >
-            <View>
-              <Text style={[st.reportRowLabel, { color: isDark ? '#FFFFFF' : '#0F172A' }]}>
-                {c.category_name}
-              </Text>
-              <Text style={[st.reportRowSub, { color: isDark ? '#94A3B8' : '#64748B' }]}>
-                {c.fines_count || 0} total posted
+        <View style={{ gap: 8 }}>
+          {cats.map((c, idx) => (
+            <View
+              key={c.category_id}
+              {...fineSweep(FINE_CARD_SWEEP_CYCLE[(idx + 2) % FINE_CARD_SWEEP_CYCLE.length])}
+              style={[
+                st.reportRowCard,
+                { backgroundColor: canvas, borderColor: border },
+              ]}
+            >
+              <View>
+                <Text style={[st.reportRowLabel, { color: textStrong }]}>{c.category_name}</Text>
+                <View {...fineSubData}>
+                  <Text style={[st.reportRowSub, { color: muted }]}>
+                    {c.fines_count || 0} total posted
+                  </Text>
+                </View>
+              </View>
+              <Text style={[st.reportRowVal, { color: isDark ? '#FCA5A5' : '#DC2626' }]}>
+                {formatFineCurrency(Number(c.total_outstanding || 0))}
               </Text>
             </View>
-            <Text style={[st.reportRowVal, { color: '#DC2626' }]}>
-              {fmtINR(Number(c.total_outstanding || 0))}
-            </Text>
-          </View>
-        ))}
+          ))}
+        </View>
 
         {cats.length === 0 && (
-          <Text style={[st.emptyText, { color: isDark ? '#94A3B8' : '#64748B' }]}>
+          <Text style={[st.emptyText, { color: muted, marginTop: 8 }]}>
             No fine category metrics available yet.
           </Text>
         )}
@@ -1824,105 +2000,159 @@ function ReportsTab({ isDark }: { isDark: boolean }) {
  * ───────────────────────────────────────────────────────────── */
 const st = StyleSheet.create({
   root: { flex: 1 },
-  center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  flexMain: { flex: 1 },
+  maxWidthWrap: {
+    width: '100%',
+    maxWidth: 1440,
+    alignSelf: 'center',
+  },
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 10 },
+  loadingHint: { fontSize: 13, fontWeight: '600' },
   scrollContent: { padding: 16, paddingBottom: 60 },
+  pressed: { opacity: 0.76 },
 
-  /* Header Bar */
-  headerBar: {
+  /* Top Chrome & Hero */
+  topChrome: {
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    paddingBottom: 10,
+    borderBottomWidth: 1,
+  },
+  heroBanner: {
+    borderRadius: 18,
+    borderTopWidth: 2,
+    borderTopColor: SCHOOL_CONFIG.theme.accent,
     paddingHorizontal: 16,
     paddingVertical: 14,
-    borderBottomWidth: 1,
+    gap: 12,
+    marginBottom: 12,
+  },
+  heroBannerWide: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     flexWrap: 'wrap',
-    gap: 12,
   },
-  headerTextGroup: { flex: 1, minWidth: 260 },
-  headerTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  headerIconBox: {
-    width: 32,
-    height: 32,
-    borderRadius: 10,
-    backgroundColor: '#FEF3C7',
+  heroTextGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    flex: 1,
+    minWidth: 260,
+  },
+  heroIconOrb: {
+    width: 42,
+    height: 42,
+    borderRadius: 13,
+    backgroundColor: 'rgba(255,255,255,0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.22)',
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
-  headerTitle: { fontSize: 18, fontWeight: '800', letterSpacing: -0.3 },
-  headerSub: { fontSize: 12, marginTop: 3, fontWeight: '500' },
-  headerActionRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-
-  /* Action Buttons */
-  actionBtnPrimary: {
-    backgroundColor: '#D97706',
+  heroTitleLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  heroTitle: {
+    fontSize: 19,
+    fontWeight: '800',
+    color: '#FFFFFF',
+    letterSpacing: -0.3,
+  },
+  heroCountPill: {
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255,255,255,0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.24)',
+  },
+  heroCountText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: accountsPalette.gold,
+    fontVariant: ['tabular-nums'],
+  },
+  heroSub: {
+    fontSize: 12,
+    marginTop: 3,
+    fontWeight: '600',
+    color: 'rgba(255,255,255,0.84)',
+  },
+  headerActionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flexShrink: 0,
+  },
+  heroPrimaryBtn: {
+    backgroundColor: accountsPalette.gold,
+    borderWidth: 1,
+    borderColor: SCHOOL_CONFIG.theme.accent,
     borderRadius: 12,
-    paddingVertical: 8,
+    minHeight: 40,
     paddingHorizontal: 14,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    cursor: Platform.OS === 'web' ? 'pointer' : undefined,
-    ...Shadows.sm,
   },
-  actionBtnPrimaryHover: {
-    backgroundColor: '#B45309',
-  },
-  actionBtnPrimaryText: {
-    color: '#FFFFFF',
-    fontWeight: '700',
+  heroPrimaryBtnText: {
+    color: accountsPalette.ink,
+    fontWeight: '800',
     fontSize: 13,
   },
-  actionBtnGhost: {
-    backgroundColor: '#FFFFFF',
+  heroGhostBtn: {
+    backgroundColor: 'rgba(255,255,255,0.14)',
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: 'rgba(255,255,255,0.24)',
     borderRadius: 12,
-    paddingVertical: 8,
+    minHeight: 40,
     paddingHorizontal: 12,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    cursor: Platform.OS === 'web' ? 'pointer' : undefined,
   },
-  actionBtnGhostHover: {
-    backgroundColor: '#F8FAFC',
-    borderColor: '#CBD5E1',
-  },
-  actionBtnGhostDark: {
-    backgroundColor: '#1E293B',
-    borderColor: 'rgba(255,255,255,0.1)',
-  },
-  actionBtnGhostText: {
-    color: '#334155',
-    fontWeight: '600',
+  heroGhostBtnText: {
+    color: '#FFFFFF',
+    fontWeight: '700',
     fontSize: 12,
   },
+
+  /* Action Buttons inside tabs & modals */
+  actionBtnPrimary: {
+    backgroundColor: accountsPalette.gold,
+    borderWidth: 1,
+    borderColor: SCHOOL_CONFIG.theme.accent,
+    borderRadius: 12,
+    minHeight: 42,
+    paddingVertical: 9,
+    paddingHorizontal: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  actionBtnPrimaryText: {
+    color: accountsPalette.ink,
+    fontWeight: '800',
+    fontSize: 13,
+  },
   iconBtnGhost: {
-    width: 38,
-    height: 38,
+    width: 42,
+    height: 42,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
-    backgroundColor: '#FFFFFF',
     alignItems: 'center',
     justifyContent: 'center',
-    cursor: Platform.OS === 'web' ? 'pointer' : undefined,
-  },
-  spinAnim: {
-    transform: [{ rotate: '45deg' }],
   },
 
-  /* Tabs Bar */
-  tabsBar: {
-    borderBottomWidth: 1,
-    paddingVertical: 6,
-  },
-  tabsScroll: {
-    flexGrow: 0,
-  },
+  /* Tabs */
+  tabsScroll: { flexGrow: 0 },
   tabsContent: {
-    paddingHorizontal: 16,
-    paddingVertical: 4,
+    paddingVertical: 2,
     gap: 8,
     flexDirection: 'row',
     alignItems: 'center',
@@ -1930,30 +2160,18 @@ const st = StyleSheet.create({
   tabPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 999,
+    minHeight: 38,
+    paddingHorizontal: 13,
+    paddingVertical: 7,
+    borderRadius: 12,
     gap: 6,
     borderWidth: 1,
-    cursor: Platform.OS === 'web' ? 'pointer' : undefined,
   },
   tabPillActive: {
-    backgroundColor: '#D97706',
-    borderColor: '#D97706',
-    ...Shadows.sm,
+    backgroundColor: accountsPalette.plum,
+    borderColor: accountsPalette.plum,
   },
-  tabPillInactive: {
-    backgroundColor: '#F8FAFC',
-    borderColor: 'rgba(0,0,0,0.06)',
-  },
-  tabPillInactiveDark: {
-    backgroundColor: '#1E293B',
-    borderColor: 'rgba(255,255,255,0.08)',
-  },
-  tabPillHover: {
-    backgroundColor: '#EEF2FF',
-    borderColor: '#C7D2FE',
-  },
+  tabPillInactive: {},
   tabLabel: {
     fontSize: 13,
     fontWeight: '700',
@@ -1962,25 +2180,23 @@ const st = StyleSheet.create({
   tabLabelActive: {
     color: '#FFFFFF',
   },
-  tabLabelInactive: {
-    color: '#475569',
-  },
   tabBadge: {
-    backgroundColor: '#D97706',
+    backgroundColor: accountsPalette.primary,
     paddingHorizontal: 6,
     paddingVertical: 1,
     borderRadius: 999,
   },
   tabBadgeActive: {
-    backgroundColor: 'rgba(255,255,255,0.3)',
+    backgroundColor: accountsPalette.gold,
   },
   tabBadgeText: {
     color: '#FFFFFF',
     fontSize: 10,
     fontWeight: '800',
+    fontVariant: ['tabular-nums'],
   },
   tabBadgeTextActive: {
-    color: '#FFFFFF',
+    color: accountsPalette.ink,
   },
 
   /* Stat Cards Grid */
@@ -1988,54 +2204,56 @@ const st = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 12,
-    marginBottom: 20,
+    marginBottom: 22,
   },
   statCard: {
     borderRadius: 18,
-    padding: 16,
+    padding: 15,
     borderWidth: 1,
-    minHeight: 110,
+    minHeight: 116,
     justifyContent: 'space-between',
-    ...Shadows.sm,
-  },
-  statCardLight: {
-    backgroundColor: '#FFFFFF',
-    borderColor: 'rgba(0,0,0,0.06)',
-  },
-  statCardDark: {
-    backgroundColor: '#151D2D',
-    borderColor: 'rgba(255,255,255,0.08)',
+    gap: 6,
   },
   statCardHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 9,
   },
   statIconWrap: {
-    width: 32,
-    height: 32,
-    borderRadius: 10,
+    width: 34,
+    height: 34,
+    borderRadius: 11,
     alignItems: 'center',
     justifyContent: 'center',
   },
   statLabel: {
     fontSize: 12,
-    fontWeight: '600',
+    fontWeight: '700',
     flex: 1,
   },
   statValue: {
     fontSize: 22,
     fontWeight: '800',
     letterSpacing: -0.5,
-    marginVertical: 4,
+    fontVariant: ['tabular-nums'],
+  },
+  statFooterRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 6,
   },
   statSub: {
     fontSize: 11,
     fontWeight: '500',
+    flex: 1,
   },
-  progressContainer: {
-    gap: 4,
+  statHint: {
+    fontSize: 11,
+    fontWeight: '800',
+    flexShrink: 0,
   },
+  progressContainer: { gap: 5 },
   progressTrack: {
     height: 6,
     borderRadius: 999,
@@ -2052,6 +2270,7 @@ const st = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     marginBottom: 12,
+    gap: 12,
   },
   sectionTitle: {
     fontSize: 16,
@@ -2066,66 +2285,46 @@ const st = StyleSheet.create({
   viewAllBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    paddingVertical: 4,
-    paddingHorizontal: 8,
-    cursor: Platform.OS === 'web' ? 'pointer' : undefined,
-  },
-  viewAllBtnHover: {
-    opacity: 0.8,
+    gap: 5,
+    minHeight: 36,
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+    borderRadius: 10,
+    borderWidth: 1,
   },
   viewAllText: {
-    color: '#D97706',
-    fontWeight: '700',
-    fontSize: 13,
+    fontWeight: '800',
+    fontSize: 12,
   },
 
   /* List & Cards */
-  listWrap: {
-    gap: 10,
-  },
+  listWrap: { gap: 10 },
   rowCard: {
     borderRadius: 16,
     padding: 14,
     borderWidth: 1,
+    borderLeftWidth: 4,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    cursor: Platform.OS === 'web' ? 'pointer' : undefined,
-    ...Shadows.sm,
-  },
-  rowCardLight: {
-    backgroundColor: '#FFFFFF',
-    borderColor: 'rgba(0,0,0,0.06)',
-  },
-  rowCardDark: {
-    backgroundColor: '#151D2D',
-    borderColor: 'rgba(255,255,255,0.08)',
-  },
-  rowCardLightHover: {
-    borderColor: 'rgba(217,119,6,0.35)',
-    backgroundColor: '#FFFCF7',
-  },
-  rowCardDarkHover: {
-    borderColor: 'rgba(217,119,6,0.5)',
-    backgroundColor: '#1C2438',
   },
   avatarBadge: {
     width: 42,
     height: 42,
-    borderRadius: 12,
+    borderRadius: 13,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   avatarText: {
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: '800',
   },
   rowTitleRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 7,
     flexWrap: 'wrap',
   },
   rowTitle: {
@@ -2136,14 +2335,36 @@ const st = StyleSheet.create({
   classBadge: {
     paddingHorizontal: 7,
     paddingVertical: 2,
-    borderRadius: 6,
+    borderRadius: 7,
   },
   classBadgeText: {
     fontSize: 11,
     fontWeight: '700',
   },
-  rowMeta: {
+  dateMeta: {
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  rowMetaLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  fineNoText: {
     fontSize: 12,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  rowMeta: { fontSize: 12, fontWeight: '500' },
+  categoryTag: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  categoryTagText: {
+    fontSize: 11,
+    fontWeight: '700',
   },
   rowReason: {
     fontSize: 12,
@@ -2152,14 +2373,21 @@ const st = StyleSheet.create({
   rowRight: {
     alignItems: 'flex-end',
     gap: 4,
+    flexShrink: 0,
   },
   rowAmt: {
     fontSize: 16,
     fontWeight: '800',
     letterSpacing: -0.3,
+    fontVariant: ['tabular-nums'],
+  },
+  rowSubAmt: {
+    fontSize: 11,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
   },
 
-  /* Chip */
+  /* Status Chip */
   chip: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -2173,7 +2401,7 @@ const st = StyleSheet.create({
     fontWeight: '700',
   },
 
-  /* Toolbar Card in Transactions */
+  /* Toolbar Card */
   toolbarCard: {
     margin: 16,
     marginBottom: 10,
@@ -2181,7 +2409,6 @@ const st = StyleSheet.create({
     padding: 12,
     borderWidth: 1,
     gap: 10,
-    ...Shadows.sm,
   },
   searchRow: {
     flexDirection: 'row',
@@ -2194,8 +2421,8 @@ const st = StyleSheet.create({
     alignItems: 'center',
     borderRadius: 12,
     borderWidth: 1,
+    minHeight: 42,
     paddingHorizontal: 12,
-    paddingVertical: Platform.OS === 'web' ? 8 : 4,
     gap: 8,
   },
   searchInput: {
@@ -2204,40 +2431,27 @@ const st = StyleSheet.create({
     paddingVertical: 0,
     backgroundColor: 'transparent',
   },
-  filterScroll: {
-    flexGrow: 0,
-  },
-  filterRow: {
-    gap: 8,
-    flexDirection: 'row',
-  },
+  filterScroll: { flexGrow: 0 },
+  filterRow: { gap: 7, flexDirection: 'row' },
   filterChip: {
+    minHeight: 32,
+    justifyContent: 'center',
     paddingHorizontal: 12,
     paddingVertical: 6,
-    borderRadius: 999,
+    borderRadius: 10,
     borderWidth: 1,
-    cursor: Platform.OS === 'web' ? 'pointer' : undefined,
   },
   filterChipOn: {
-    backgroundColor: '#D97706',
-    borderColor: '#D97706',
-  },
-  filterChipOff: {
-    backgroundColor: '#F8FAFC',
-    borderColor: '#E2E8F0',
+    backgroundColor: accountsPalette.plum,
+    borderColor: accountsPalette.plum,
   },
   filterChipText: {
     fontSize: 12,
     fontWeight: '700',
   },
-  filterChipTextOn: {
-    color: '#FFFFFF',
-  },
-  filterChipTextOff: {
-    color: '#475569',
-  },
+  filterChipTextOn: { color: '#FFFFFF' },
 
-  /* Pagination Bar */
+  /* Pagination */
   paginationBar: {
     paddingHorizontal: 16,
     paddingVertical: 10,
@@ -2248,36 +2462,22 @@ const st = StyleSheet.create({
     flexWrap: 'wrap',
     gap: 8,
   },
-  pageHint: {
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  paginationBtns: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
+  pageHint: { fontSize: 12, fontWeight: '600' },
+  paginationBtns: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   pageBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
+    minHeight: 36,
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
-    backgroundColor: '#FFFFFF',
-    cursor: Platform.OS === 'web' ? 'pointer' : undefined,
   },
   pageBtnDisabled: {
     opacity: 0.4,
-    cursor: Platform.OS === 'web' ? 'auto' : undefined,
   },
-  pageBtnText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#0F172A',
-  },
+  pageBtnText: { fontSize: 12, fontWeight: '700' },
 
   /* Empty State */
   emptyCard: {
@@ -2287,7 +2487,7 @@ const st = StyleSheet.create({
     justifyContent: 'center',
     borderWidth: 1,
     marginVertical: 12,
-    gap: 8,
+    gap: 10,
   },
   emptyIconBox: {
     width: 60,
@@ -2295,12 +2495,9 @@ const st = StyleSheet.create({
     borderRadius: 18,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 4,
+    marginBottom: 2,
   },
-  emptyTitle: {
-    fontSize: 16,
-    fontWeight: '800',
-  },
+  emptyTitle: { fontSize: 16, fontWeight: '800' },
   emptyText: {
     fontSize: 13,
     textAlign: 'center',
@@ -2311,7 +2508,7 @@ const st = StyleSheet.create({
   /* Centered Modal */
   modalBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(15,23,42,0.5)',
+    backgroundColor: 'rgba(15,10,24,0.56)',
     justifyContent: 'center',
     alignItems: 'center',
     padding: 16,
@@ -2319,40 +2516,32 @@ const st = StyleSheet.create({
   modalCard: {
     width: '100%',
     maxWidth: 560,
-    borderRadius: 20,
+    borderRadius: 22,
     borderWidth: 1,
     maxHeight: '90%',
-    display: 'flex',
-    flexDirection: 'column',
     overflow: 'hidden',
-    ...Shadows.lg,
+    ...(IS_WEB ? { boxShadow: '0 24px 60px rgba(15,10,24,0.35)' } : { elevation: 12 }),
   },
-  modalHeader: {
+  modalHeaderGradient: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    padding: 18,
-    borderBottomWidth: 1,
-    borderBottomColor: 'rgba(0,0,0,0.06)',
+    paddingHorizontal: 18,
+    paddingVertical: 15,
+    borderBottomWidth: 2,
+    borderBottomColor: SCHOOL_CONFIG.theme.accent,
   },
-  modalTitle: {
-    fontSize: 18,
-    fontWeight: '800',
-  },
-  modalSub: {
-    fontSize: 12,
-    marginTop: 2,
-  },
+  modalTitleWhite: { fontSize: 18, fontWeight: '800', color: '#FFFFFF' },
+  modalSubWhite: { fontSize: 12, marginTop: 2, color: 'rgba(255,255,255,0.84)' },
   modalCloseBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 10,
+    width: 34,
+    height: 34,
+    borderRadius: 11,
+    backgroundColor: 'rgba(255,255,255,0.16)',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  modalBody: {
-    padding: 18,
-  },
+  modalBody: { padding: 18 },
   modalFooter: {
     flexDirection: 'row',
     justifyContent: 'flex-end',
@@ -2362,32 +2551,23 @@ const st = StyleSheet.create({
     borderTopWidth: 1,
   },
   modalCancelBtn: {
+    minHeight: 42,
+    justifyContent: 'center',
     paddingHorizontal: 16,
     paddingVertical: 10,
     borderRadius: 12,
+    borderWidth: 1,
   },
-  modalCancelText: {
-    fontWeight: '700',
-    fontSize: 13,
-  },
-  fieldLabel: {
-    fontSize: 12,
-    fontWeight: '700',
-    marginTop: 10,
-    marginBottom: 6,
-  },
-  fieldHint: {
-    fontWeight: '400',
-    color: '#94A3B8',
-    fontSize: 11,
-  },
+  modalCancelText: { fontWeight: '800', fontSize: 13 },
+  fieldLabel: { fontSize: 12, fontWeight: '700', marginTop: 10, marginBottom: 6 },
+  fieldHint: { fontWeight: '400', fontSize: 11 },
   inputBox: {
     flexDirection: 'row',
     alignItems: 'center',
     borderRadius: 12,
     borderWidth: 1,
+    minHeight: 44,
     paddingHorizontal: 12,
-    paddingVertical: Platform.OS === 'web' ? 8 : 4,
     gap: 8,
   },
   input: {
@@ -2404,26 +2584,15 @@ const st = StyleSheet.create({
     padding: 12,
     gap: 10,
   },
-  selectedStudentName: {
-    fontSize: 14,
-    fontWeight: '800',
-  },
-  selectedStudentMeta: {
-    fontSize: 12,
-    fontWeight: '600',
-    marginTop: 1,
-  },
+  selectedStudentName: { fontSize: 14, fontWeight: '800' },
+  selectedStudentMeta: { fontSize: 12, fontWeight: '600', marginTop: 1 },
   changeStudentBtn: {
     paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 8,
-    backgroundColor: '#FFFFFF',
+    paddingVertical: 6,
+    borderRadius: 9,
+    backgroundColor: accountsPalette.gold,
   },
-  changeStudentText: {
-    fontSize: 11,
-    fontWeight: '800',
-    color: '#92400E',
-  },
+  changeStudentText: { fontSize: 11, fontWeight: '800' },
   matchDropdown: {
     borderRadius: 12,
     borderWidth: 1,
@@ -2435,17 +2604,10 @@ const st = StyleSheet.create({
     alignItems: 'center',
     padding: 10,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: 'rgba(0,0,0,0.06)',
-    cursor: Platform.OS === 'web' ? 'pointer' : undefined,
+    borderBottomColor: 'rgba(107,47,160,0.12)',
   },
-  matchTitle: {
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  matchMeta: {
-    fontSize: 11,
-    marginTop: 1,
-  },
+  matchTitle: { fontSize: 13, fontWeight: '700' },
+  matchMeta: { fontSize: 11, marginTop: 1 },
   policyCard: {
     borderRadius: 12,
     borderWidth: 1,
@@ -2453,74 +2615,48 @@ const st = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    cursor: Platform.OS === 'web' ? 'pointer' : undefined,
   },
-  policyCardSelected: {
-    borderColor: '#D97706',
-  },
-  policyName: {
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  policyMeta: {
-    fontSize: 11,
-    marginTop: 2,
-  },
+  policyName: { fontSize: 13, fontWeight: '700' },
+  policyMeta: { fontSize: 11, marginTop: 2 },
 
-  /* Policies & Reports Section Styles */
+  /* Policies & Reports */
   cardSection: {
     borderRadius: 18,
     padding: 18,
     borderWidth: 1,
-    ...Shadows.sm,
   },
-  formRow: {
-    gap: 10,
-    marginBottom: 12,
-  },
+  formRow: { gap: 10, marginBottom: 12 },
   formInput: {
     borderRadius: 12,
     borderWidth: 1,
     paddingHorizontal: 12,
     paddingVertical: 10,
     fontSize: 13,
+    minHeight: 44,
   },
   pillBtn: {
+    minHeight: 34,
+    justifyContent: 'center',
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 999,
   },
-  pillBtnText: {
-    fontSize: 12,
-    fontWeight: '700',
-  },
+  pillBtnText: { fontSize: 12, fontWeight: '800' },
   quoteBox: {
     borderRadius: 12,
     borderWidth: 1,
     padding: 12,
   },
-  quoteText: {
-    fontSize: 13,
-    fontStyle: 'italic',
-    lineHeight: 18,
-  },
-  reportRow: {
+  quoteText: { fontSize: 13, fontStyle: 'italic', lineHeight: 18 },
+  reportRowCard: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingVertical: 10,
-    borderBottomWidth: 1,
+    padding: 12,
+    borderRadius: 12,
+    borderWidth: 1,
   },
-  reportRowLabel: {
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  reportRowVal: {
-    fontSize: 15,
-    fontWeight: '800',
-  },
-  reportRowSub: {
-    fontSize: 11,
-    marginTop: 1,
-  },
+  reportRowLabel: { fontSize: 14, fontWeight: '700' },
+  reportRowVal: { fontSize: 15, fontWeight: '800', fontVariant: ['tabular-nums'] },
+  reportRowSub: { fontSize: 11, marginTop: 1 },
 });

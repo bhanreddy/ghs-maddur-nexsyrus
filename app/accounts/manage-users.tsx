@@ -1,47 +1,78 @@
-import { TourTarget } from '@/src/features/app-tour';
-import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
+import { TourScrollView, TourTarget } from '@/src/features/app-tour';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import AppTextInput from '@/src/components/AppTextInput';
 import { styles as ds } from '@/src/theme/styles';
-
 import {
-  View,
-  Text,
-  StyleSheet,
-  FlatList,
-  TouchableOpacity,
-  StatusBar,
   ActivityIndicator,
-  Pressable,
-  Platform,
+  FlatList,
   Modal,
+  Platform,
+  Pressable,
+  RefreshControl,
   ScrollView,
+  StatusBar,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
   useWindowDimensions,
+  type ScrollViewProps,
 } from 'react-native';
-import { alertCompat } from '../../src/utils/crossPlatformAlert';
+import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
+import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
+
 import AdminHeader from '../../src/components/AdminHeader';
-import { useAuth } from '../../src/hooks/useAuth';
-import { StudentService } from '../../src/services/studentService';
-import { StaffService } from '../../src/services/staffService';
-import { ClassService, ClassInfo, Section } from '../../src/services/classService';
-import { APIError } from '../../src/services/apiClient';
-import { useTheme } from '../../src/hooks/useTheme';
-import { useAccountsWebChrome } from '../../src/contexts/AccountsWebChromeContext';
-import { Theme, Radii, Spacing, Elevation } from '../../src/theme/themes';
-import LogoLoader from '../../src/components/LogoLoader';
-import Avatar from '../../src/components/Avatar';
 import HardDeleteStudentModal from '../../src/components/accounts/HardDeleteStudentModal';
 import {
-  personListDisplayName,
-  safeField,
-  staffRoleCodeLine,
-} from '../../src/utils/displayHelpers';
+  ManageUsersHoverStyles,
+  USER_CARD_SWEEP_CYCLE,
+  UserControlSweepVariant,
+  userSweep,
+} from '../../src/components/accounts/users/ManageUsersHoverStyles';
+import { UserDirectoryCard } from '../../src/components/accounts/users/UserDirectoryCard';
+import { UsersSkeleton } from '../../src/components/accounts/users/UsersSkeleton';
+import { SCHOOL_CONFIG } from '../../src/constants/schoolConfig';
+import { useAccountsWebChrome } from '../../src/contexts/AccountsWebChromeContext';
+import { useAuth } from '../../src/hooks/useAuth';
+import { useTheme } from '../../src/hooks/useTheme';
+import { APIError } from '../../src/services/apiClient';
+import { ClassInfo, ClassService, Section } from '../../src/services/classService';
+import { StaffService } from '../../src/services/staffService';
+import { StudentService } from '../../src/services/studentService';
+import { accountsPalette } from '../../src/styles/clayTokens';
+import { Elevation } from '../../src/theme/themes';
+import { alertCompat } from '../../src/utils/crossPlatformAlert';
+import { personListDisplayName } from '../../src/utils/displayHelpers';
+import * as Haptics from '../../src/utils/haptics';
+import {
+  DirectorySort,
+  DirectoryTab,
+  extractEnrollmentMeta,
+  formatDirectoryCount,
+  sortDirectoryUsers,
+} from '../../src/utils/manageUsersPresentation';
 
 const SEARCH_DEBOUNCE_MS = 400;
 const IS_WEB = Platform.OS === 'web';
+const webCursor = IS_WEB ? ({ cursor: 'pointer' } as const) : undefined;
+const renderUsersScroll = (props: ScrollViewProps) => <TourScrollView {...props} />;
 
 type FilterOption = { id: string; name: string };
+
+const CLASS_CHIP_SWEEPS: readonly UserControlSweepVariant[] = ['chip-0', 'chip-1', 'chip-2'];
+
+const SORT_CYCLE_STUDENT: readonly { key: DirectorySort; label: string }[] = [
+  { key: 'name_asc', label: 'Name A–Z' },
+  { key: 'code_asc', label: 'Adm No.' },
+  { key: 'class_asc', label: 'Class' },
+];
+
+const SORT_CYCLE_STAFF: readonly { key: DirectorySort; label: string }[] = [
+  { key: 'name_asc', label: 'Name A–Z' },
+  { key: 'code_asc', label: 'Staff Code' },
+];
 
 function FilterDropdown({
   label,
@@ -49,77 +80,128 @@ function FilterDropdown({
   options,
   allLabel,
   onChange,
-  primary,
   isDark,
+  sweepVariant,
 }: {
   label: string;
   value: string | null;
   options: FilterOption[];
   allLabel: string;
   onChange: (id: string | null) => void;
-  primary: string;
   isDark: boolean;
+  sweepVariant: UserControlSweepVariant;
 }) {
   const [open, setOpen] = useState(false);
   const selected = value ? options.find((o) => o.id === value) : null;
   const display = selected?.name ?? allLabel;
 
+  const surface = isDark ? accountsPalette.nightPanel : '#FFFFFF';
+  const canvas = isDark ? accountsPalette.nightCanvas : accountsPalette.canvas;
+  const border = isDark ? accountsPalette.nightBorder : accountsPalette.border;
+  const muted = isDark ? accountsPalette.nightMuted : accountsPalette.muted;
+  const textStrong = isDark ? '#F8F4FB' : accountsPalette.ink;
+  const accent = isDark ? '#DFC2F3' : accountsPalette.plum;
+  const selectedBg = isDark ? accountsPalette.nightSelected : accountsPalette.selected;
+
   return (
     <View style={ddStyles.wrap}>
-      <Text style={ddStyles.label}>{label}</Text>
+      <Text style={[ddStyles.label, { color: muted }]}>{label}</Text>
       <Pressable
+        {...userSweep(sweepVariant)}
         onPress={() => setOpen(true)}
         accessibilityRole="button"
         accessibilityLabel={`${label}: ${display}`}
-        style={({ hovered, pressed }) => [
+        style={({ pressed }) => [
           ddStyles.trigger,
-          value ? { borderColor: primary, backgroundColor: isDark ? 'rgba(79,70,229,0.12)' : '#EEF2FF' } : null,
-          (hovered || pressed) && { borderColor: primary },
+          { backgroundColor: value ? selectedBg : canvas, borderColor: value ? accent : border },
+          webCursor,
+          pressed && { opacity: 0.78 },
         ]}
       >
-        <Text style={[ddStyles.triggerText, value && { color: primary }]} numberOfLines={1}>
+        <Text
+          style={[ddStyles.triggerText, { color: value ? accent : textStrong }]}
+          numberOfLines={1}
+        >
           {display}
         </Text>
-        <Ionicons name="chevron-down" size={16} color={value ? primary : '#94A3B8'} />
+        <Ionicons name="chevron-down" size={16} color={value ? accent : muted} />
       </Pressable>
 
       <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
         <Pressable style={ddStyles.overlay} onPress={() => setOpen(false)}>
-          <Pressable style={ddStyles.sheet} onPress={() => {}}>
-            <View style={ddStyles.sheetHeader}>
+          <Pressable
+            style={[ddStyles.sheet, { backgroundColor: surface, borderColor: border }]}
+            onPress={() => {}}
+          >
+            <LinearGradient
+              colors={[accountsPalette.ink, accountsPalette.plum, accountsPalette.primary]}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              style={ddStyles.sheetHeader}
+            >
               <Text style={ddStyles.sheetTitle}>{label}</Text>
-              <Pressable onPress={() => setOpen(false)} hitSlop={8} accessibilityLabel="Close">
-                <Ionicons name="close" size={20} color="#64748B" />
+              <Pressable
+                {...userSweep('btn-gold')}
+                onPress={() => setOpen(false)}
+                hitSlop={8}
+                accessibilityLabel="Close"
+                style={[ddStyles.closeBtn, webCursor]}
+              >
+                <Ionicons name="close" size={18} color="#FFFFFF" />
               </Pressable>
-            </View>
+            </LinearGradient>
             <ScrollView style={ddStyles.optionList} keyboardShouldPersistTaps="handled">
               <Pressable
-                style={[ddStyles.option, !value && { backgroundColor: '#EEF2FF' }]}
+                {...userSweep('card-purple')}
+                style={[
+                  ddStyles.option,
+                  { borderBottomColor: border },
+                  !value && { backgroundColor: selectedBg },
+                  webCursor,
+                ]}
                 onPress={() => {
                   onChange(null);
                   setOpen(false);
                 }}
               >
-                <Text style={[ddStyles.optionText, !value && { color: primary, fontWeight: '700' }]}>
+                <Text
+                  style={[
+                    ddStyles.optionText,
+                    { color: !value ? accent : textStrong },
+                    !value && { fontWeight: '800' },
+                  ]}
+                >
                   {allLabel}
                 </Text>
-                {!value ? <Ionicons name="checkmark" size={18} color={primary} /> : null}
+                {!value ? <Ionicons name="checkmark" size={18} color={accent} /> : null}
               </Pressable>
-              {options.map((opt) => {
+              {options.map((opt, idx) => {
                 const active = value === opt.id;
                 return (
                   <Pressable
                     key={opt.id}
-                    style={[ddStyles.option, active && { backgroundColor: '#EEF2FF' }]}
+                    {...userSweep(USER_CARD_SWEEP_CYCLE[(idx + 1) % USER_CARD_SWEEP_CYCLE.length])}
+                    style={[
+                      ddStyles.option,
+                      { borderBottomColor: border },
+                      active && { backgroundColor: selectedBg },
+                      webCursor,
+                    ]}
                     onPress={() => {
                       onChange(opt.id);
                       setOpen(false);
                     }}
                   >
-                    <Text style={[ddStyles.optionText, active && { color: primary, fontWeight: '700' }]}>
+                    <Text
+                      style={[
+                        ddStyles.optionText,
+                        { color: active ? accent : textStrong },
+                        active && { fontWeight: '800' },
+                      ]}
+                    >
                       {opt.name}
                     </Text>
-                    {active ? <Ionicons name="checkmark" size={18} color={primary} /> : null}
+                    {active ? <Ionicons name="checkmark" size={18} color={accent} /> : null}
                   </Pressable>
                 );
               })}
@@ -135,12 +217,11 @@ const ddStyles = StyleSheet.create({
   wrap: {
     flex: 1,
     minWidth: 0,
-    gap: 6,
+    gap: 5,
   },
   label: {
     fontSize: 11,
     fontWeight: '700',
-    color: '#94A3B8',
     letterSpacing: 0.4,
     textTransform: 'uppercase',
     paddingLeft: 2,
@@ -152,33 +233,30 @@ const ddStyles = StyleSheet.create({
     gap: 8,
     minHeight: 42,
     paddingHorizontal: 12,
-    borderRadius: Radii.md,
+    borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
-    backgroundColor: '#fff',
   },
   triggerText: {
     flex: 1,
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#334155',
+    fontSize: 13,
+    fontWeight: '700',
   },
   overlay: {
     flex: 1,
-    backgroundColor: 'rgba(15, 23, 42, 0.35)',
+    backgroundColor: 'rgba(15, 10, 24, 0.52)',
     justifyContent: 'center',
     alignItems: 'center',
     padding: 24,
   },
   sheet: {
     width: '100%',
-    maxWidth: 360,
-    maxHeight: '70%',
-    backgroundColor: '#fff',
-    borderRadius: Radii.lg,
+    maxWidth: 380,
+    maxHeight: '72%',
+    borderRadius: 20,
+    borderWidth: 1,
     overflow: 'hidden',
     ...Platform.select({
-      web: { boxShadow: '0 16px 40px rgba(15,23,42,0.18)' } as object,
+      web: { boxShadow: '0 20px 50px rgba(15,10,24,0.28)' } as object,
       default: Elevation.level3,
     }),
   },
@@ -188,16 +266,24 @@ const ddStyles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingHorizontal: 16,
     paddingVertical: 14,
-    borderBottomWidth: 1,
-    borderBottomColor: '#E2E8F0',
+    borderBottomWidth: 2,
+    borderBottomColor: SCHOOL_CONFIG.theme.accent,
   },
   sheetTitle: {
     fontSize: 16,
     fontWeight: '800',
-    color: '#0F172A',
+    color: '#FFFFFF',
+  },
+  closeBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 10,
+    backgroundColor: 'rgba(255,255,255,0.16)',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   optionList: {
-    maxHeight: 320,
+    maxHeight: 340,
   },
   option: {
     flexDirection: 'row',
@@ -206,97 +292,55 @@ const ddStyles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 13,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#F1F5F9',
   },
   optionText: {
-    fontSize: 15,
-    fontWeight: '500',
-    color: '#334155',
+    fontSize: 14,
+    fontWeight: '600',
   },
 });
-
-function MetaPill({ label, value }: { label: string; value: string }) {
-  return (
-    <View style={metaStyles.pill}>
-      <Text style={metaStyles.label}>{label}</Text>
-      <Text style={metaStyles.value} numberOfLines={1}>
-        {value}
-      </Text>
-    </View>
-  );
-}
-
-const metaStyles = StyleSheet.create({
-  pill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: Radii.sm,
-    backgroundColor: '#F1F5F9',
-    maxWidth: 160,
-  },
-  label: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#94A3B8',
-    letterSpacing: 0.2,
-  },
-  value: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#334155',
-    flexShrink: 1,
-  },
-});
-
-function enrollmentMeta(enrollment: unknown): { classLabel: string; section: string; roll: string } {
-  if (!enrollment || typeof enrollment !== 'object') {
-    return { classLabel: 'N/A', section: 'N/A', roll: 'N/A' };
-  }
-  const e = enrollment as Record<string, unknown>;
-  return {
-    classLabel: safeField(
-      e.class_name ?? e.class_code ?? (e.class as Record<string, unknown> | undefined)?.name ?? e.class_id
-    ),
-    section: safeField(e.section_name ?? e.section),
-    roll: safeField(e.roll_number ?? e.roll_no ?? e.roll),
-  };
-}
-
-function resolvePhotoUrl(row: Record<string, unknown>): string | null {
-  if (typeof row.photo_url === 'string' && row.photo_url.trim()) return row.photo_url;
-  const person = row.person;
-  if (person && typeof person === 'object' && !Array.isArray(person)) {
-    const url = (person as Record<string, unknown>).photo_url;
-    if (typeof url === 'string' && url.trim()) return url;
-  }
-  return null;
-}
 
 export default function ManageUsersScreen() {
-  const { theme, isDark } = useTheme();
+  const { isDark } = useTheme();
   const { width: windowWidth } = useWindowDimensions();
-  const isNarrow = windowWidth < 768;
-  const styles = useMemo(() => getStyles(theme, isDark, isNarrow), [theme, isDark, isNarrow]);
-  const { shellActive, openMobileNav } = useAccountsWebChrome();
+  const { shellActive, sidebarCollapsed, openMobileNav } = useAccountsWebChrome();
+  const sidebarWidth = sidebarCollapsed ? 76 : 256;
+  const contentWidth = shellActive ? windowWidth - sidebarWidth : windowWidth;
+  const isNarrow = contentWidth < 680;
+  const wide = contentWidth >= 760;
+
+  const styles = useMemo(() => getStyles(isDark, isNarrow), [isDark, isNarrow]);
   const router = useRouter();
   const { user } = useAuth();
-  const primary = theme.colors.primary;
 
-  const [activeTab, setActiveTab] = useState<'student' | 'staff'>('student');
-  const [users, setUsers] = useState<any[]>([]);
+  const [activeTab, setActiveTab] = useState<DirectoryTab>('student');
+  const [users, setUsers] = useState<Record<string, unknown>[]>([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [searching, setSearching] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [sortBy, setSortBy] = useState<DirectorySort>('name_asc');
   const [classes, setClasses] = useState<ClassInfo[]>([]);
   const [sections, setSections] = useState<Section[]>([]);
   const [selectedClassId, setSelectedClassId] = useState<string | null>(null);
   const [selectedSectionId, setSelectedSectionId] = useState<string | null>(null);
-  const [deleteTarget, setDeleteTarget] = useState<{ id: string; name: string; subtitle: string } | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<{
+    id: string;
+    name: string;
+    subtitle: string;
+  } | null>(null);
 
   const requestSeq = useRef(0);
+  const searchFocus = useSharedValue(0);
+  const searchBorderAnim = useAnimatedStyle(() => ({
+    borderColor:
+      searchFocus.value === 1
+        ? isDark
+          ? '#DFC2F3'
+          : accountsPalette.primary
+        : isDark
+          ? accountsPalette.nightBorder
+          : accountsPalette.border,
+  }));
 
   useEffect(() => {
     let cancelled = false;
@@ -324,42 +368,47 @@ export default function ManageUsersScreen() {
 
   const loadUsers = useCallback(
     async (
-      tab: 'student' | 'staff',
+      tab: DirectoryTab,
       search: string,
       {
         isSearch,
+        isRefresh,
         classId,
         sectionId,
       }: {
         isSearch?: boolean;
+        isRefresh?: boolean;
         classId?: string | null;
         sectionId?: string | null;
-      } = {}
+      } = {},
     ) => {
       if (!user?.userId) {
         setLoading(false);
         setSearching(false);
+        setRefreshing(false);
         return;
       }
       const seq = ++requestSeq.current;
       if (isSearch) setSearching(true);
+      else if (isRefresh) setRefreshing(true);
       else setLoading(true);
+
       try {
         const trimmed = search.trim();
-        let list: any[] = [];
+        let list: Record<string, unknown>[] = [];
         if (tab === 'student') {
           const resolvedClassId = classId !== undefined ? classId : selectedClassId;
           const resolvedSectionId = sectionId !== undefined ? sectionId : selectedSectionId;
-          list = await StudentService.getAllPages({
+          list = (await StudentService.getAllPages({
             search: trimmed || undefined,
             lifecycle: 'active',
             class_id: resolvedClassId || undefined,
             section_id: resolvedSectionId || undefined,
-          });
+          })) as unknown as Record<string, unknown>[];
         } else {
-          list = await StaffService.getAllPages({
+          list = (await StaffService.getAllPages({
             search: trimmed || undefined,
-          });
+          })) as unknown as Record<string, unknown>[];
         }
         if (seq !== requestSeq.current) return;
         setUsers(list);
@@ -371,18 +420,20 @@ export default function ManageUsersScreen() {
         if (seq === requestSeq.current) {
           setLoading(false);
           setSearching(false);
+          setRefreshing(false);
         }
       }
     },
-    [user?.userId, selectedClassId, selectedSectionId]
+    [user?.userId, selectedClassId, selectedSectionId],
   );
 
   useEffect(() => {
     setSearchQuery('');
     setSelectedClassId(null);
     setSelectedSectionId(null);
+    setSortBy('name_asc');
     loadUsers(activeTab, '', { classId: null, sectionId: null });
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- only re-run on tab/user; loadUsers identity changes with filters
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only re-run on tab/user
   }, [activeTab, user?.userId]);
 
   const filtersMountedRef = useRef(false);
@@ -412,152 +463,133 @@ export default function ManageUsersScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchQuery]);
 
-  const hasActiveFilters = !!(selectedClassId || selectedSectionId || searchQuery.trim());
+  const hasActiveFilters = Boolean(selectedClassId || selectedSectionId || searchQuery.trim());
   const selectedClassName = classes.find((c) => c.id === selectedClassId)?.name;
   const selectedSectionName = sections.find((s) => s.id === selectedSectionId)?.name;
 
-  const clearFilters = () => {
+  const sortedUsers = useMemo(
+    () => sortDirectoryUsers(users, activeTab, sortBy),
+    [users, activeTab, sortBy],
+  );
+
+  const sortOptions = activeTab === 'student' ? SORT_CYCLE_STUDENT : SORT_CYCLE_STAFF;
+  const currentSortLabel = useMemo(
+    () => sortOptions.find((opt) => opt.key === sortBy)?.label || 'Name A–Z',
+    [sortBy, sortOptions],
+  );
+
+  const cycleSort = useCallback(() => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    const idx = sortOptions.findIndex((opt) => opt.key === sortBy);
+    const next = sortOptions[(idx + 1) % sortOptions.length];
+    setSortBy(next.key);
+  }, [sortBy, sortOptions]);
+
+  const clearFilters = useCallback(() => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     setSearchQuery('');
     setSelectedClassId(null);
     setSelectedSectionId(null);
-  };
+  }, []);
 
-  const handleEdit = (target: any) => {
-    if (activeTab === 'student') {
+  const handleRefresh = useCallback(() => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    loadUsers(activeTab, searchQuery, { isRefresh: true });
+  }, [activeTab, loadUsers, searchQuery]);
+
+  const handleEdit = useCallback(
+    (target: Record<string, unknown>) => {
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+      const id = String(target.id || '');
+      if (activeTab === 'student') {
+        router.push({
+          pathname: '/accounts/addStudent',
+          params: { id },
+        });
+      } else {
+        router.push({
+          pathname: '/accounts/addStaff',
+          params: { id },
+        });
+      }
+    },
+    [activeTab, router],
+  );
+
+  const handleOpenLedger = useCallback(
+    (target: Record<string, unknown>) => {
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+      const studentId = String(target.id || '');
+      const name = personListDisplayName(target);
       router.push({
-        pathname: '/accounts/addStudent',
-        params: { id: target.id },
+        pathname: '/accounts/fees/details' as any,
+        params: { studentId, name },
       });
-    } else {
-      router.push({
-        pathname: '/accounts/addStaff',
-        params: { id: target.id },
-      });
-    }
-  };
+    },
+    [router],
+  );
 
-  const handleDelete = (targetUser: any) => {
-    const nm = personListDisplayName(targetUser as Record<string, unknown>);
+  const handleDelete = useCallback(
+    (targetUser: Record<string, unknown>) => {
+      const nm = personListDisplayName(targetUser);
 
-    if (activeTab === 'student') {
-      const meta = enrollmentMeta(targetUser.current_enrollment);
-      setDeleteTarget({
-        id: targetUser.id,
-        name: nm,
-        subtitle: `Class: ${meta.classLabel} - ${meta.section} • Roll: ${meta.roll}`,
-      });
-      return;
-    }
+      if (activeTab === 'student') {
+        const meta = extractEnrollmentMeta(targetUser.current_enrollment);
+        setDeleteTarget({
+          id: String(targetUser.id || ''),
+          name: nm,
+          subtitle: `Class: ${meta.classLabel} - ${meta.section} • Roll: ${meta.roll}`,
+        });
+        return;
+      }
 
-    alertCompat('Confirm Delete', `Are you sure you want to delete ${nm}?`, [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Delete',
-        style: 'destructive',
-        onPress: async () => {
-          try {
-            await StaffService.delete(targetUser.id);
-            loadUsers(activeTab, searchQuery);
-            alertCompat('Success', 'User deleted.');
-          } catch (e) {
-            const message = e instanceof APIError ? e.message : 'Failed to delete user';
-            alertCompat('Error', message);
-          }
+      alertCompat('Confirm Delete', `Are you sure you want to delete ${nm}?`, [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await StaffService.delete(String(targetUser.id || ''));
+              loadUsers(activeTab, searchQuery);
+              alertCompat('Success', 'User deleted.');
+            } catch (e) {
+              const message = e instanceof APIError ? e.message : 'Failed to delete user';
+              alertCompat('Error', message);
+            }
+          },
         },
-      },
-    ]);
-  };
+      ]);
+    },
+    [activeTab, loadUsers, searchQuery],
+  );
 
-  const handleAdd = () => {
+  const handleAdd = useCallback(() => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     if (activeTab === 'student') router.push('/accounts/addStudent');
     else router.push('/accounts/addStaff');
-  };
+  }, [activeTab, router]);
 
-  const resultLabel = useMemo(() => {
-    const n = users.length;
-    const noun = activeTab === 'student' ? (n === 1 ? 'student' : 'students') : n === 1 ? 'staff member' : 'staff members';
-    return `${n} ${noun}`;
-  }, [users.length, activeTab]);
+  const resultLabel = useMemo(
+    () => formatDirectoryCount(sortedUsers.length, activeTab),
+    [sortedUsers.length, activeTab],
+  );
 
-  const renderItem = ({ item }: { item: any }) => {
-    const row = item as Record<string, unknown>;
-    const displayName = personListDisplayName(row);
-    const photoUrl = resolvePhotoUrl(row);
-    const admission =
-      typeof row.admission_no === 'string' && row.admission_no.trim()
-        ? row.admission_no.trim()
-        : null;
-    const meta = activeTab === 'student' ? enrollmentMeta(row.current_enrollment) : null;
-
-    return (
-      <Pressable
-        onPress={() => handleEdit(item)}
-        accessibilityRole="button"
-        accessibilityLabel={`Edit ${displayName}`}
-        style={({ hovered, pressed }) => [
-          styles.userCard,
-          (hovered || pressed) && styles.userCardHover,
-        ]}
-      >
-        <Avatar
-          photoUrl={photoUrl}
-          name={displayName}
-          size={42}
-          ringColor={theme.colors.border}
-          ringWidth={1}
-          style={styles.avatar}
-        />
-        <View style={styles.userInfo}>
-          <View style={styles.nameRow}>
-            <Text style={styles.userName} numberOfLines={1}>
-              {displayName}
-            </Text>
-            {admission ? (
-              <Text style={styles.admissionBadge} numberOfLines={1}>
-                {admission}
-              </Text>
-            ) : null}
-          </View>
-          {activeTab === 'student' && meta ? (
-            <View style={styles.metaRow}>
-              <MetaPill label="Class" value={meta.classLabel} />
-              <MetaPill label="Sec" value={meta.section} />
-              <MetaPill label="Roll" value={meta.roll} />
-            </View>
-          ) : (
-            <Text style={styles.userSub} numberOfLines={1}>
-              {staffRoleCodeLine(row)}
-            </Text>
-          )}
-        </View>
-        <View style={styles.actions}>
-          <Pressable
-            onPress={(e) => {
-              // Prevent the row's edit navigation from double-firing on web.
-              (e as unknown as { stopPropagation?: () => void })?.stopPropagation?.();
-              handleEdit(item);
-            }}
-            style={[styles.actionBtn, styles.editBtn]}
-            accessibilityLabel={`Edit ${displayName}`}
-            hitSlop={6}
-          >
-            <Ionicons name="create-outline" size={18} color={primary} />
-          </Pressable>
-          <Pressable
-            onPress={(e) => {
-              (e as unknown as { stopPropagation?: () => void })?.stopPropagation?.();
-              handleDelete(item);
-            }}
-            style={[styles.actionBtn, styles.deleteBtn]}
-            accessibilityLabel={`Delete ${displayName}`}
-            hitSlop={6}
-          >
-            <Ionicons name="trash-outline" size={18} color={theme.colors.danger} />
-          </Pressable>
-        </View>
-      </Pressable>
-    );
-  };
+  const renderItem = useCallback(
+    ({ item, index }: { item: Record<string, unknown>; index: number }) => (
+      <UserDirectoryCard
+        item={item}
+        index={index}
+        activeTab={activeTab}
+        isDark={isDark}
+        wide={wide}
+        onEdit={handleEdit}
+        onDelete={handleDelete}
+        onOpenLedger={activeTab === 'student' ? handleOpenLedger : undefined}
+      />
+    ),
+    [activeTab, handleDelete, handleEdit, handleOpenLedger, isDark, wide],
+  );
 
   const emptyCopy = hasActiveFilters
     ? {
@@ -572,51 +604,137 @@ export default function ManageUsersScreen() {
             : 'Add a staff member to get started.',
       };
 
-  return (
-    <TourTarget id="screen.accounts-manage-users.overview" native><View style={styles.container}>
-      <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
-      {!shellActive && (
-        <AdminHeader
-          title="Users & Clients"
-          showBackButton
-          showMenuButton
-          onMenuPress={openMobileNav}
-        />
-      )}
+  const accent = isDark ? '#DFC2F3' : accountsPalette.plum;
+  const muted = isDark ? accountsPalette.nightMuted : accountsPalette.muted;
 
-      <View style={styles.pagePad}>
-        {/* Segmented tabs */}
-        <TourTarget id="screen.accounts-manage-users.workspace" native><View style={styles.tabs}>
+  const listHeader = (
+    <View style={styles.headerStack}>
+      {/* Hero Banner with School Colours */}
+      <LinearGradient
+        colors={SCHOOL_CONFIG.theme.ribbonGradient}
+        locations={SCHOOL_CONFIG.theme.ribbonGradientLocations}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 1, y: 0 }}
+        style={[styles.heroBanner, wide && styles.heroBannerWide]}
+      >
+        <View style={styles.heroIntro}>
+          <View style={styles.heroOrb}>
+            <Ionicons name="people-outline" size={20} color={accountsPalette.gold} />
+          </View>
+          <View style={styles.heroCopy}>
+            <View style={styles.heroTitleRow}>
+              <Text accessibilityRole="header" style={styles.heroTitle}>
+                Users & Clients
+              </Text>
+              {!loading ? (
+                <View style={styles.heroCountPill}>
+                  <Text style={styles.heroCountText}>{resultLabel}</Text>
+                </View>
+              ) : null}
+            </View>
+            <Text style={styles.heroSub} numberOfLines={1}>
+              {activeTab === 'student'
+                ? 'Manage student profiles, enrollments & jump straight to fee ledgers'
+                : 'Manage staff profiles, roles & access credentials'}
+            </Text>
+          </View>
+        </View>
+
+        <View style={styles.heroActions}>
+          <Pressable
+            {...(!refreshing && !loading ? userSweep('btn-violet') : {})}
+            onPress={handleRefresh}
+            disabled={refreshing || loading}
+            accessibilityRole="button"
+            accessibilityLabel="Refresh directory"
+            style={({ pressed }) => [
+              styles.heroGhostBtn,
+              webCursor,
+              (refreshing || loading || pressed) && styles.pressed,
+            ]}
+          >
+            {refreshing ? (
+              <ActivityIndicator size="small" color="#FFFFFF" />
+            ) : (
+              <Ionicons name="refresh-outline" size={16} color="#FFFFFF" />
+            )}
+            {wide ? <Text style={styles.heroGhostText}>Refresh</Text> : null}
+          </Pressable>
+
+          <Pressable
+            {...userSweep('btn-ink')}
+            onPress={handleAdd}
+            accessibilityRole="button"
+            accessibilityLabel={activeTab === 'student' ? 'Add student' : 'Add staff'}
+            style={({ pressed }) => [styles.heroPrimaryBtn, webCursor, pressed && styles.pressed]}
+          >
+            <Ionicons name="add-circle" size={18} color={accountsPalette.ink} />
+            <Text style={styles.heroPrimaryText}>
+              {activeTab === 'student' ? 'Add Student' : 'Add Staff'}
+            </Text>
+          </Pressable>
+        </View>
+      </LinearGradient>
+
+      {/* Segmented Tabs — Students & Staff sweep differently on hover */}
+      <TourTarget id="screen.accounts-manage-users.workspace" native>
+        <View style={styles.tabs}>
           {(
             [
-              { key: 'student' as const, label: 'Students', icon: 'school-outline' as const },
-              { key: 'staff' as const, label: 'Staff', icon: 'briefcase-outline' as const },
+              {
+                key: 'student' as const,
+                label: 'Students',
+                icon: 'school-outline' as const,
+                sweep: 'tab-students' as const,
+              },
+              {
+                key: 'staff' as const,
+                label: 'Staff',
+                icon: 'briefcase-outline' as const,
+                sweep: 'tab-staff' as const,
+              },
             ] as const
           ).map((tab) => {
             const active = activeTab === tab.key;
             return (
               <Pressable
                 key={tab.key}
-                style={[styles.tab, active && styles.activeTab]}
-                onPress={() => setActiveTab(tab.key)}
+                {...(!active ? userSweep(tab.sweep) : {})}
+                style={({ pressed }) => [
+                  styles.tab,
+                  active && styles.activeTab,
+                  webCursor,
+                  pressed && styles.pressed,
+                ]}
+                onPress={() => {
+                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                  setActiveTab(tab.key);
+                }}
                 accessibilityRole="tab"
                 accessibilityState={{ selected: active }}
               >
                 <Ionicons
                   name={tab.icon}
                   size={16}
-                  color={active ? '#fff' : theme.colors.textSecondary}
+                  color={active ? accountsPalette.gold : muted}
                 />
                 <Text style={[styles.tabText, active && styles.activeTabText]}>{tab.label}</Text>
+                {active && !loading ? (
+                  <View style={styles.tabBadge}>
+                    <Text style={styles.tabBadgeText}>{sortedUsers.length}</Text>
+                  </View>
+                ) : null}
               </Pressable>
             );
           })}
-        </View></TourTarget>
+        </View>
+      </TourTarget>
 
-        {/* Search + primary action */}
-        <View style={styles.toolbar}>
-          <View style={[styles.searchContainer, ds.searchBarWrapper]}>
-            <Ionicons name="search" size={18} color={theme.colors.textTertiary} />
+      {/* Search, Filters & Quick Class Pills */}
+      <View style={styles.toolbarCard}>
+        <View style={styles.searchRow}>
+          <Animated.View style={[styles.searchContainer, searchBorderAnim]}>
+            <Ionicons name="search-outline" size={18} color={muted} />
             <AppTextInput
               style={[ds.inputInChrome, styles.searchInput]}
               placeholder={
@@ -624,51 +742,59 @@ export default function ManageUsersScreen() {
                   ? 'Search…'
                   : `Search ${activeTab === 'student' ? 'by name or admission no' : 'by name or staff code'}…`
               }
+              placeholderTextColor={muted}
               value={searchQuery}
               onChangeText={setSearchQuery}
+              onFocus={() => {
+                searchFocus.value = withTiming(1, { duration: 150 });
+              }}
+              onBlur={() => {
+                searchFocus.value = withTiming(0, { duration: 150 });
+              }}
               returnKeyType="search"
             />
             {searchQuery.length > 0 && !searching ? (
-              <Pressable onPress={() => setSearchQuery('')} hitSlop={8} accessibilityLabel="Clear search">
-                <Ionicons name="close-circle" size={18} color={theme.colors.textTertiary} />
+              <Pressable
+                onPress={() => setSearchQuery('')}
+                hitSlop={8}
+                accessibilityLabel="Clear search"
+                style={webCursor}
+              >
+                <Ionicons name="close-circle" size={18} color={muted} />
               </Pressable>
             ) : null}
-            {searching ? <ActivityIndicator size="small" color={primary} /> : null}
-          </View>
-          {IS_WEB ? (
-            <Pressable
-              style={({ hovered, pressed }) => [
-                styles.addBtn,
-                { backgroundColor: primary },
-                (hovered || pressed) && { opacity: 0.92 },
-              ]}
-              onPress={handleAdd}
-              accessibilityLabel={activeTab === 'student' ? 'Add student' : 'Add staff'}
-            >
-              <Ionicons name="add" size={18} color="#fff" />
-              <Text style={styles.addBtnText}>
-                {isNarrow
-                  ? 'Add'
-                  : activeTab === 'student'
-                    ? 'Add student'
-                    : 'Add staff'}
-              </Text>
-            </Pressable>
-          ) : null}
+            {searching ? <ActivityIndicator size="small" color={accent} /> : null}
+          </Animated.View>
+
+          <Pressable
+            {...userSweep('btn-plum')}
+            onPress={cycleSort}
+            accessibilityRole="button"
+            accessibilityLabel={`Sort by ${currentSortLabel}`}
+            style={({ pressed }) => [styles.sortBtn, webCursor, pressed && styles.pressed]}
+          >
+            <Ionicons name="swap-vertical-outline" size={15} color={accent} />
+            <Text style={styles.sortBtnText}>{currentSortLabel}</Text>
+          </Pressable>
         </View>
 
-        {/* Class / section filters */}
         {activeTab === 'student' ? (
           <View style={styles.filterBlock}>
             <View style={styles.filterHeader}>
               <Text style={styles.filterHeading}>Filters</Text>
-              {(selectedClassId || selectedSectionId) ? (
-                <Pressable onPress={clearFilters} hitSlop={8} style={styles.clearFiltersBtn}>
-                  <Ionicons name="close-circle-outline" size={14} color={primary} />
-                  <Text style={[styles.clearFiltersText, { color: primary }]}>Clear</Text>
+              {selectedClassId || selectedSectionId ? (
+                <Pressable
+                  {...userSweep('btn-gold')}
+                  onPress={clearFilters}
+                  hitSlop={8}
+                  style={[styles.clearFiltersBtn, webCursor]}
+                >
+                  <Ionicons name="close-circle-outline" size={14} color={accent} />
+                  <Text style={styles.clearFiltersText}>Clear</Text>
                 </Pressable>
               ) : null}
             </View>
+
             <View style={styles.filterDropdownRow}>
               <FilterDropdown
                 label="Class"
@@ -676,8 +802,8 @@ export default function ManageUsersScreen() {
                 options={classes.map((c) => ({ id: c.id, name: c.name }))}
                 allLabel="All classes"
                 onChange={setSelectedClassId}
-                primary={primary}
                 isDark={isDark}
+                sweepVariant="btn-purple"
               />
               <FilterDropdown
                 label="Section"
@@ -685,11 +811,64 @@ export default function ManageUsersScreen() {
                 options={sections.map((s) => ({ id: s.id, name: s.name }))}
                 allLabel="All sections"
                 onChange={setSelectedSectionId}
-                primary={primary}
                 isDark={isDark}
+                sweepVariant="btn-violet"
               />
             </View>
-            {(selectedClassName || selectedSectionName) ? (
+
+            {classes.length > 0 ? (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.quickClassRow}
+              >
+                <Pressable
+                  {...(selectedClassId !== null ? userSweep('chip-0') : {})}
+                  onPress={() => setSelectedClassId(null)}
+                  style={[
+                    styles.quickChip,
+                    selectedClassId === null && styles.quickChipSelected,
+                    webCursor,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.quickChipText,
+                      selectedClassId === null && styles.quickChipTextSelected,
+                    ]}
+                  >
+                    All classes
+                  </Text>
+                </Pressable>
+                {classes.map((c, idx) => {
+                  const active = selectedClassId === c.id;
+                  const chipSweep = CLASS_CHIP_SWEEPS[idx % CLASS_CHIP_SWEEPS.length];
+                  return (
+                    <Pressable
+                      key={c.id}
+                      {...(!active ? userSweep(chipSweep) : {})}
+                      onPress={() => setSelectedClassId(active ? null : c.id)}
+                      style={[
+                        styles.quickChip,
+                        active && styles.quickChipSelected,
+                        webCursor,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.quickChipText,
+                          active && styles.quickChipTextSelected,
+                        ]}
+                      >
+                        {c.name}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+            ) : null}
+
+            {selectedClassName || selectedSectionName ? (
               <Text style={styles.filterSummary}>
                 Showing
                 {selectedClassName ? ` class ${selectedClassName}` : ''}
@@ -703,177 +882,362 @@ export default function ManageUsersScreen() {
           <View style={styles.listMeta}>
             <Text style={styles.listMetaText}>{resultLabel}</Text>
             {hasActiveFilters ? (
-              <Text style={styles.listMetaHint}>Filtered results</Text>
+              <Pressable
+                {...userSweep('btn-gold')}
+                onPress={clearFilters}
+                style={[styles.filteredChip, webCursor]}
+              >
+                <Text style={styles.filteredChipText}>Reset filters</Text>
+              </Pressable>
             ) : null}
           </View>
         ) : null}
       </View>
+    </View>
+  );
 
-      {loading ? (
-        <LogoLoader size={60} color={primary} style={{ marginTop: 40 }} />
-      ) : (
+  return (
+    <TourTarget id="screen.accounts-manage-users.overview" native>
+      <View style={styles.container}>
+        <ManageUsersHoverStyles />
+        <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
+        {!shellActive && (
+          <AdminHeader
+            title="Users & Clients"
+            showBackButton
+            showMenuButton
+            onMenuPress={openMobileNav}
+          />
+        )}
+
         <FlatList
           style={styles.listFlex}
-          data={users}
+          data={loading ? [] : sortedUsers}
           renderItem={renderItem}
-          keyExtractor={(item) => item.id}
+          renderScrollComponent={renderUsersScroll}
+          keyExtractor={(item) => String(item.id)}
           contentContainerStyle={styles.list}
           keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+          ListHeaderComponent={listHeader}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={handleRefresh} />}
+          initialNumToRender={12}
+          maxToRenderPerBatch={12}
+          windowSize={7}
+          removeClippedSubviews={Platform.OS === 'android'}
           ListEmptyComponent={
-            <View style={styles.empty}>
-              <View style={[styles.emptyIcon, { backgroundColor: theme.colors.navPill }]}>
-                <Ionicons
-                  name={hasActiveFilters ? 'search-outline' : 'people-outline'}
-                  size={28}
-                  color={primary}
-                />
+            loading ? (
+              <UsersSkeleton isDark={isDark} wide={wide} />
+            ) : (
+              <View style={styles.empty}>
+                <View style={styles.emptyIcon}>
+                  <Ionicons
+                    name={hasActiveFilters ? 'search-outline' : 'people-outline'}
+                    size={28}
+                    color={accent}
+                  />
+                </View>
+                <Text style={styles.emptyTitle}>{emptyCopy.title}</Text>
+                <Text style={styles.emptySubtitle}>{emptyCopy.subtitle}</Text>
+                {hasActiveFilters ? (
+                  <Pressable
+                    {...userSweep('btn-gold')}
+                    style={[styles.emptyAction, webCursor]}
+                    onPress={clearFilters}
+                  >
+                    <Text style={styles.emptyActionText}>Clear filters</Text>
+                  </Pressable>
+                ) : (
+                  <Pressable
+                    {...userSweep('btn-ink')}
+                    style={[styles.emptyActionFilled, webCursor]}
+                    onPress={handleAdd}
+                  >
+                    <Ionicons name="add-circle" size={17} color={accountsPalette.ink} />
+                    <Text style={styles.emptyActionFilledText}>
+                      {activeTab === 'student' ? 'Add student' : 'Add staff'}
+                    </Text>
+                  </Pressable>
+                )}
               </View>
-              <Text style={styles.emptyTitle}>{emptyCopy.title}</Text>
-              <Text style={styles.emptySubtitle}>{emptyCopy.subtitle}</Text>
-              {hasActiveFilters ? (
-                <Pressable style={[styles.emptyAction, { borderColor: primary }]} onPress={clearFilters}>
-                  <Text style={[styles.emptyActionText, { color: primary }]}>Clear filters</Text>
-                </Pressable>
-              ) : (
-                <Pressable
-                  style={[styles.emptyActionFilled, { backgroundColor: primary }]}
-                  onPress={handleAdd}
-                >
-                  <Ionicons name="add" size={16} color="#fff" />
-                  <Text style={styles.emptyActionFilledText}>
-                    {activeTab === 'student' ? 'Add student' : 'Add staff'}
-                  </Text>
-                </Pressable>
-              )}
-            </View>
+            )
           }
         />
-      )}
 
-      {!IS_WEB && !shellActive ? (
-        <TouchableOpacity
-          style={[styles.fab, { backgroundColor: primary }]}
-          onPress={handleAdd}
-          accessibilityLabel={activeTab === 'student' ? 'Add student' : 'Add staff'}
-        >
-          <Ionicons name="add" size={28} color="#fff" />
-        </TouchableOpacity>
-      ) : null}
+        {!IS_WEB && !shellActive ? (
+          <TouchableOpacity
+            style={styles.fab}
+            onPress={handleAdd}
+            accessibilityLabel={activeTab === 'student' ? 'Add student' : 'Add staff'}
+          >
+            <Ionicons name="add" size={28} color="#FFFFFF" />
+          </TouchableOpacity>
+        ) : null}
 
-      <HardDeleteStudentModal
-        visible={!!deleteTarget}
-        studentId={deleteTarget?.id ?? null}
-        studentName={deleteTarget?.name ?? ''}
-        studentSubtitle={deleteTarget?.subtitle}
-        onClose={() => setDeleteTarget(null)}
-        onDeleted={() => {
-          const nm = deleteTarget?.name;
-          setDeleteTarget(null);
-          loadUsers(activeTab, searchQuery);
-          alertCompat(
-            'Deleted',
-            `${nm ?? 'Student'} and all associated data were permanently deleted.`
-          );
-        }}
-      />
-    </View></TourTarget>
+        <HardDeleteStudentModal
+          visible={!!deleteTarget}
+          studentId={deleteTarget?.id ?? null}
+          studentName={deleteTarget?.name ?? ''}
+          studentSubtitle={deleteTarget?.subtitle}
+          onClose={() => setDeleteTarget(null)}
+          onDeleted={() => {
+            const nm = deleteTarget?.name;
+            setDeleteTarget(null);
+            loadUsers(activeTab, searchQuery);
+            alertCompat(
+              'Deleted',
+              `${nm ?? 'Student'} and all associated data were permanently deleted.`,
+            );
+          }}
+        />
+      </View>
+    </TourTarget>
   );
 }
 
-const getStyles = (theme: Theme, isDark: boolean, isNarrow: boolean) =>
-  StyleSheet.create({
+const getStyles = (isDark: boolean, isNarrow: boolean) => {
+  const surface = isDark ? accountsPalette.nightPanel : '#FFFFFF';
+  const canvas = isDark ? accountsPalette.nightCanvas : accountsPalette.canvas;
+  const border = isDark ? accountsPalette.nightBorder : accountsPalette.border;
+  const muted = isDark ? accountsPalette.nightMuted : accountsPalette.muted;
+  const textStrong = isDark ? '#F8F4FB' : accountsPalette.ink;
+  const accent = isDark ? '#DFC2F3' : accountsPalette.plum;
+  const selected = isDark ? accountsPalette.nightSelected : accountsPalette.selected;
+
+  return StyleSheet.create({
     container: {
       flex: 1,
-      backgroundColor: theme.colors.background,
+      backgroundColor: canvas,
     },
-    pagePad: {
-      paddingHorizontal: Spacing.md,
-      paddingTop: Spacing.sm,
+    listFlex: {
+      flex: 1,
+      minHeight: 0,
+    },
+    list: {
+      paddingHorizontal: 14,
+      paddingTop: 12,
+      paddingBottom: 96,
+      width: '100%',
+      maxWidth: 1440,
+      alignSelf: 'center',
+      flexGrow: 1,
+    },
+    headerStack: {
+      gap: 10,
+      marginBottom: 12,
+    },
+    heroBanner: {
+      borderRadius: 18,
+      borderTopWidth: 2,
+      borderTopColor: SCHOOL_CONFIG.theme.accent,
+      paddingHorizontal: 15,
+      paddingVertical: 13,
+      gap: 12,
+    },
+    heroBannerWide: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      flexWrap: 'wrap',
+    },
+    heroIntro: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 12,
+      flex: 1,
+      minWidth: 250,
+    },
+    heroOrb: {
+      width: 42,
+      height: 42,
+      borderRadius: 13,
+      backgroundColor: 'rgba(255,255,255,0.14)',
+      borderWidth: 1,
+      borderColor: 'rgba(255,255,255,0.24)',
+      alignItems: 'center',
+      justifyContent: 'center',
       flexShrink: 0,
+    },
+    heroCopy: {
+      flex: 1,
+      minWidth: 0,
+      gap: 2,
+    },
+    heroTitleRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      flexWrap: 'wrap',
+      gap: 8,
+    },
+    heroTitle: {
+      fontSize: 19,
+      fontWeight: '800',
+      color: '#FFFFFF',
+      letterSpacing: -0.3,
+    },
+    heroCountPill: {
+      paddingHorizontal: 8,
+      paddingVertical: 2,
+      borderRadius: 999,
+      backgroundColor: 'rgba(255,255,255,0.14)',
+      borderWidth: 1,
+      borderColor: 'rgba(255,255,255,0.24)',
+    },
+    heroCountText: {
+      fontSize: 11,
+      fontWeight: '700',
+      color: accountsPalette.gold,
+      fontVariant: ['tabular-nums'],
+    },
+    heroSub: {
+      fontSize: 12,
+      fontWeight: '600',
+      color: 'rgba(255,255,255,0.84)',
+    },
+    heroActions: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      flexShrink: 0,
+    },
+    heroGhostBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 6,
+      minHeight: 40,
+      paddingHorizontal: 12,
+      borderRadius: 11,
+      backgroundColor: 'rgba(255,255,255,0.14)',
+      borderWidth: 1,
+      borderColor: 'rgba(255,255,255,0.24)',
+    },
+    heroGhostText: {
+      fontSize: 12,
+      fontWeight: '700',
+      color: '#FFFFFF',
+    },
+    heroPrimaryBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 6,
+      minHeight: 40,
+      paddingHorizontal: 14,
+      borderRadius: 11,
+      backgroundColor: accountsPalette.gold,
+      borderWidth: 1,
+      borderColor: SCHOOL_CONFIG.theme.accent,
+    },
+    heroPrimaryText: {
+      fontSize: 13,
+      fontWeight: '800',
+      color: accountsPalette.ink,
     },
     tabs: {
       flexDirection: 'row',
-      backgroundColor: isDark ? theme.colors.card : '#E8EDF5',
-      padding: 4,
-      borderRadius: Radii.md,
-      marginBottom: Spacing.sm,
-      gap: 4,
+      backgroundColor: surface,
+      borderWidth: 1,
+      borderColor: border,
+      padding: 5,
+      borderRadius: 14,
+      gap: 6,
     },
     tab: {
       flex: 1,
       flexDirection: 'row',
-      gap: 6,
-      paddingVertical: 10,
+      gap: 7,
+      minHeight: 42,
+      paddingVertical: 8,
+      paddingHorizontal: 12,
       alignItems: 'center',
       justifyContent: 'center',
-      borderRadius: Radii.sm,
+      borderRadius: 10,
+      backgroundColor: canvas,
+      borderWidth: 1,
+      borderColor: border,
     },
     activeTab: {
-      backgroundColor: theme.colors.primary,
-      ...Platform.select({
-        web: { boxShadow: '0 4px 12px rgba(79,70,229,0.28)' } as object,
-        default: Elevation.level1,
-      }),
+      backgroundColor: accountsPalette.plum,
+      borderColor: accountsPalette.plum,
     },
     tabText: {
-      color: theme.colors.textSecondary,
-      fontWeight: '600',
+      color: muted,
+      fontWeight: '700',
       fontSize: 14,
     },
     activeTabText: {
-      color: '#fff',
-      fontWeight: '700',
+      color: '#FFFFFF',
+      fontWeight: '800',
     },
-    toolbar: {
+    tabBadge: {
+      paddingHorizontal: 7,
+      paddingVertical: 1,
+      borderRadius: 999,
+      backgroundColor: accountsPalette.gold,
+    },
+    tabBadgeText: {
+      fontSize: 11,
+      fontWeight: '800',
+      color: accountsPalette.ink,
+      fontVariant: ['tabular-nums'],
+    },
+    toolbarCard: {
+      backgroundColor: surface,
+      borderRadius: 16,
+      borderWidth: 1,
+      borderColor: border,
+      padding: 12,
+      gap: 10,
+    },
+    searchRow: {
       flexDirection: isNarrow ? 'column' : 'row',
       alignItems: isNarrow ? 'stretch' : 'center',
-      gap: 10,
-      marginBottom: Spacing.sm,
+      gap: 8,
     },
     searchContainer: {
       flex: isNarrow ? undefined : 1,
-      width: isNarrow ? '100%' : undefined,
       flexDirection: 'row',
       alignItems: 'center',
-      backgroundColor: theme.colors.card,
+      backgroundColor: canvas,
       paddingHorizontal: 12,
-      borderRadius: Radii.md,
-      height: 46,
-      borderWidth: 1,
-      borderColor: theme.colors.border,
+      borderRadius: 12,
+      minHeight: 44,
+      borderWidth: 1.5,
       gap: 8,
       minWidth: 0,
     },
     searchInput: {
       flex: 1,
-      fontSize: 15,
-      color: theme.colors.textStrong,
+      minWidth: 0,
+      fontSize: 14,
+      fontWeight: '500',
+      color: textStrong,
+      paddingHorizontal: 0,
     },
-    addBtn: {
+    sortBtn: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'center',
       gap: 6,
-      paddingHorizontal: 14,
-      height: 46,
-      borderRadius: Radii.md,
+      minHeight: 44,
+      paddingHorizontal: 13,
+      borderRadius: 12,
+      backgroundColor: canvas,
+      borderWidth: 1,
+      borderColor: border,
       flexShrink: 0,
-      alignSelf: isNarrow ? 'stretch' : 'auto',
     },
-    addBtnText: {
-      color: '#fff',
+    sortBtnText: {
+      fontSize: 12,
       fontWeight: '700',
-      fontSize: 14,
+      color: accent,
     },
     filterBlock: {
-      backgroundColor: theme.colors.card,
-      borderRadius: Radii.md,
-      borderWidth: 1,
-      borderColor: theme.colors.border,
-      paddingVertical: 10,
-      paddingHorizontal: 12,
-      marginBottom: Spacing.xs,
-      gap: 8,
+      gap: 9,
+      paddingTop: 6,
+      borderTopWidth: 1,
+      borderTopColor: border,
     },
     filterHeader: {
       flexDirection: 'row',
@@ -881,9 +1245,9 @@ const getStyles = (theme: Theme, isDark: boolean, isNarrow: boolean) =>
       justifyContent: 'space-between',
     },
     filterHeading: {
-      fontSize: 12,
+      fontSize: 11,
       fontWeight: '800',
-      color: theme.colors.textSecondary,
+      color: muted,
       letterSpacing: 0.6,
       textTransform: 'uppercase',
     },
@@ -891,181 +1255,149 @@ const getStyles = (theme: Theme, isDark: boolean, isNarrow: boolean) =>
       flexDirection: 'row',
       alignItems: 'center',
       gap: 4,
+      paddingHorizontal: 9,
+      paddingVertical: 4,
+      borderRadius: 8,
+      backgroundColor: canvas,
+      borderWidth: 1,
+      borderColor: border,
     },
     clearFiltersText: {
       fontSize: 12,
-      fontWeight: '700',
+      fontWeight: '800',
+      color: accent,
     },
     filterDropdownRow: {
       flexDirection: isNarrow ? 'column' : 'row',
       gap: 10,
       alignItems: 'stretch',
     },
+    quickClassRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      paddingTop: 2,
+    },
+    quickChip: {
+      minHeight: 30,
+      justifyContent: 'center',
+      paddingHorizontal: 10,
+      borderRadius: 9,
+      backgroundColor: canvas,
+      borderWidth: 1,
+      borderColor: border,
+    },
+    quickChipSelected: {
+      backgroundColor: accountsPalette.plum,
+      borderColor: accountsPalette.plum,
+    },
+    quickChipText: {
+      fontSize: 12,
+      fontWeight: '700',
+      color: muted,
+    },
+    quickChipTextSelected: {
+      color: '#FFFFFF',
+    },
     filterSummary: {
       fontSize: 12,
       fontWeight: '600',
-      color: theme.colors.textSecondary,
-      marginTop: 2,
+      color: accent,
     },
     listMeta: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
       paddingTop: 6,
-      paddingBottom: 4,
-      paddingHorizontal: 2,
+      borderTopWidth: 1,
+      borderTopColor: border,
     },
     listMetaText: {
       fontSize: 13,
-      fontWeight: '700',
-      color: theme.colors.textSecondary,
+      fontWeight: '800',
+      color: textStrong,
+      fontVariant: ['tabular-nums'],
     },
-    listMetaHint: {
-      fontSize: 12,
-      fontWeight: '600',
-      color: theme.colors.primary,
-    },
-    listFlex: {
-      flex: 1,
-      minHeight: 0,
-    },
-    list: {
-      paddingHorizontal: Spacing.md,
-      paddingBottom: 96,
-      paddingTop: 4,
-      flexGrow: 1,
-    },
-    userCard: {
-      backgroundColor: theme.colors.card,
-      paddingVertical: 12,
-      paddingHorizontal: 12,
-      borderRadius: Radii.md,
-      marginBottom: 8,
-      flexDirection: 'row',
-      alignItems: 'center',
+    filteredChip: {
+      paddingHorizontal: 9,
+      paddingVertical: 4,
+      borderRadius: 8,
+      backgroundColor: selected,
       borderWidth: 1,
-      borderColor: theme.colors.border,
-      ...Platform.select({
-        web: { cursor: 'pointer' } as object,
-        default: {},
-      }),
+      borderColor: border,
     },
-    userCardHover: {
-      borderColor: theme.colors.primaryLight,
-      backgroundColor: isDark ? theme.colors.card : '#F8FAFF',
-    },
-    avatar: {
-      marginRight: 12,
-    },
-    userInfo: {
-      flex: 1,
-      minWidth: 0,
-      gap: 6,
-    },
-    nameRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 8,
-      minWidth: 0,
-    },
-    userName: {
-      fontSize: 15,
-      fontWeight: '700',
-      color: theme.colors.textStrong,
-      flexShrink: 1,
-    },
-    admissionBadge: {
+    filteredChipText: {
       fontSize: 11,
-      fontWeight: '700',
-      color: theme.colors.primary,
-      backgroundColor: theme.colors.navPill,
-      paddingHorizontal: 7,
-      paddingVertical: 2,
-      borderRadius: Radii.xs,
-      overflow: 'hidden',
-      flexShrink: 0,
-    },
-    metaRow: {
-      flexDirection: 'row',
-      flexWrap: 'wrap',
-      gap: 6,
-    },
-    userSub: {
-      fontSize: 13,
-      fontWeight: '500',
-      color: theme.colors.textSecondary,
-    },
-    actions: {
-      flexDirection: 'row',
-      gap: 6,
-      marginLeft: 8,
-      flexShrink: 0,
-    },
-    actionBtn: {
-      width: 36,
-      height: 36,
-      borderRadius: Radii.sm,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    editBtn: {
-      backgroundColor: theme.colors.navPill,
-    },
-    deleteBtn: {
-      backgroundColor: isDark ? 'rgba(239,68,68,0.15)' : '#FEF2F2',
+      fontWeight: '800',
+      color: accent,
     },
     empty: {
       alignItems: 'center',
-      paddingTop: 56,
-      paddingHorizontal: 28,
+      paddingVertical: 42,
+      paddingHorizontal: 24,
+      borderRadius: 18,
+      backgroundColor: surface,
+      borderWidth: 1,
+      borderColor: border,
       gap: 8,
+      marginTop: 4,
     },
     emptyIcon: {
       width: 64,
       height: 64,
       borderRadius: 20,
+      backgroundColor: selected,
       alignItems: 'center',
       justifyContent: 'center',
-      marginBottom: 8,
+      marginBottom: 6,
     },
     emptyTitle: {
       fontSize: 18,
       fontWeight: '800',
-      color: theme.colors.textStrong,
+      color: textStrong,
       textAlign: 'center',
     },
     emptySubtitle: {
-      fontSize: 14,
+      fontSize: 13,
       fontWeight: '500',
-      color: theme.colors.textSecondary,
+      color: muted,
       textAlign: 'center',
-      lineHeight: 20,
-      maxWidth: 320,
+      lineHeight: 19,
+      maxWidth: 360,
     },
     emptyAction: {
-      marginTop: 12,
-      paddingHorizontal: 16,
+      marginTop: 10,
+      minHeight: 42,
+      justifyContent: 'center',
+      paddingHorizontal: 18,
       paddingVertical: 10,
-      borderRadius: Radii.sm,
-      borderWidth: 1.5,
+      borderRadius: 12,
+      backgroundColor: selected,
+      borderWidth: 1,
+      borderColor: accent,
     },
     emptyActionText: {
-      fontWeight: '700',
-      fontSize: 14,
+      fontWeight: '800',
+      fontSize: 13,
+      color: accent,
     },
     emptyActionFilled: {
-      marginTop: 12,
+      marginTop: 10,
       flexDirection: 'row',
       alignItems: 'center',
       gap: 6,
-      paddingHorizontal: 16,
+      minHeight: 44,
+      paddingHorizontal: 18,
       paddingVertical: 11,
-      borderRadius: Radii.sm,
+      borderRadius: 12,
+      backgroundColor: accountsPalette.gold,
+      borderWidth: 1,
+      borderColor: SCHOOL_CONFIG.theme.accent,
     },
     emptyActionFilledText: {
-      color: '#fff',
-      fontWeight: '700',
-      fontSize: 14,
+      color: accountsPalette.ink,
+      fontWeight: '800',
+      fontSize: 13,
     },
     fab: {
       position: 'absolute',
@@ -1074,8 +1406,13 @@ const getStyles = (theme: Theme, isDark: boolean, isNarrow: boolean) =>
       width: 56,
       height: 56,
       borderRadius: 28,
+      backgroundColor: accountsPalette.plum,
       justifyContent: 'center',
       alignItems: 'center',
       ...Elevation.level2,
     },
+    pressed: {
+      opacity: 0.74,
+    },
   });
+};
