@@ -36,10 +36,12 @@ export interface AnalysisMark {
   meets_pass_mark: boolean | null;
 }
 
-export interface ExamStudentMark extends AnalysisStudent, AnalysisMark {
+export interface MarkComparison {
   previous: { exam_name: string; percentage: number } | null;
   change: number | null;
 }
+
+export interface ExamStudentMark extends AnalysisStudent, AnalysisMark, MarkComparison {}
 
 export interface ExamMarksAnalysis {
   exam: AnalysisExam;
@@ -49,7 +51,7 @@ export interface ExamMarksAnalysis {
   students: ExamStudentMark[];
 }
 
-export interface StudentAssessment extends AnalysisMark {
+export interface StudentAssessment extends AnalysisMark, Partial<MarkComparison> {
   exam: AnalysisExam;
   max_marks: number;
   passing_marks: number;
@@ -69,7 +71,7 @@ const root = '/results/teacher-marks-analysis';
 type AssignmentScope = Pick<MarksAssignment, 'class_section_id' | 'subject_id'>;
 
 export function createTeacherMarksAnalysisService(authUserId: string, staffId?: string) {
-  async function read<T>(path: string, params?: AssignmentScope & { exam_id?: string; student_id?: string }) {
+  async function read<T>(path: string, params?: AssignmentScope & { exam_id?: string; student_id?: string; exam_type?: string }) {
     const contextId = await getActiveContextId();
     return api.get<T>(`${root}/${path}`, params, {
       silent: true,
@@ -84,7 +86,7 @@ export function createTeacherMarksAnalysisService(authUserId: string, staffId?: 
     scope: (assignment: AssignmentScope) => read<MarksAnalysisScope>('scope', assignment),
     exam: (assignment: AssignmentScope, examId: string) =>
       read<ExamMarksAnalysis>('exam', { ...assignment, exam_id: examId }),
-    student: (assignment: AssignmentScope, studentId: string) =>
-      read<StudentMarksAnalysis>('student', { ...assignment, student_id: studentId }),
+    student: (assignment: AssignmentScope, studentId: string, examType: string) =>
+      read<StudentMarksAnalysis>('student', { ...assignment, student_id: studentId, exam_type: examType }),
   };
 }

@@ -11,7 +11,7 @@ type Props = { uri: string; pageLabel?: string; onSave: (uri: string) => void; o
 export default function DiaryPhotoEditor(props: Props) {
   const insets = useSafeAreaInsets();
   const savingRef = useRef(false);
-  return <Modal visible animationType="slide" onRequestClose={() => { if (!savingRef.current) props.onCancel(); }}>
+  return <Modal visible animationType="none" onRequestClose={() => { if (!savingRef.current) props.onCancel(); }}>
     <View style={[styles.screen, { paddingTop: insets.top, paddingBottom: insets.bottom }]} accessibilityViewIsModal>
       <EditorContent {...props} savingRef={savingRef} />
     </View>

@@ -14,14 +14,6 @@ import {
 } from 'react-native';
 import AppDatePicker from '@/src/components/AppDatePicker';
 import { Ionicons } from '@expo/vector-icons';
-import Animated, {
-  FadeIn,
-  FadeOut,
-  SlideInDown,
-  SlideOutDown,
-  FadeInDown,
-  Layout,
-} from 'react-native-reanimated';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useTheme } from '../../hooks/useTheme';
 import { Theme } from '../../theme/themes';
@@ -320,18 +312,10 @@ export function DiaryHistoryDatePickerSheet({
   return (
     <Modal transparent animationType="none" visible onRequestClose={onClose}>
       <TouchableWithoutFeedback onPress={onClose}>
-        <Animated.View
-          entering={FadeIn.duration(180)}
-          exiting={FadeOut.duration(150)}
-          style={styles.sheetOverlay}
-        />
+        <View style={styles.sheetOverlay} />
       </TouchableWithoutFeedback>
 
-      <Animated.View
-        entering={SlideInDown.springify().damping(22).stiffness(260)}
-        exiting={SlideOutDown.duration(220)}
-        style={styles.sheetContainer}
-      >
+      <View style={styles.sheetContainer}>
         <LinearGradient
           colors={isDark ? ['#161B2E', '#0F172A'] : ['#FFFFFF', '#F5F7FF']}
           style={[
@@ -377,7 +361,7 @@ export function DiaryHistoryDatePickerSheet({
             availableYmds={availableYmds}
           />
         </LinearGradient>
-      </Animated.View>
+      </View>
     </Modal>
   );
 }
@@ -423,10 +407,7 @@ export function DiaryHistoryTabSwitcher({
             android_ripple={{ color: '#6366F1' + '18', borderless: true }}
           >
             {isActive && (
-              <Animated.View
-                entering={FadeIn.duration(180)}
-                style={[StyleSheet.absoluteFill, { borderRadius: 16, overflow: 'hidden' }, clay(isDark, 'sm')]}
-              >
+              <View style={[StyleSheet.absoluteFill, { borderRadius: 16, overflow: 'hidden' }, clay(isDark, 'sm')]}>
                 <LinearGradient
                   colors={['#4338CA', '#6366F1']}
                   start={{ x: 0, y: 0 }}
@@ -440,7 +421,7 @@ export function DiaryHistoryTabSwitcher({
                   style={StyleSheet.absoluteFill}
                   pointerEvents="none"
                 />
-              </Animated.View>
+              </View>
             )}
             <Ionicons
               name={tab.icon}
@@ -477,11 +458,7 @@ export function DiaryHistoryDateSelectorButton({
 
   if (Platform.OS === 'web' && onSelect) {
     return (
-      <Animated.View
-        entering={FadeInDown.duration(300).springify()}
-        layout={Layout.springify()}
-        style={styles.dateSelectorWrap}
-      >
+      <View style={styles.dateSelectorWrap}>
         <AppDatePicker
           label="Pick a date"
           value={selectedYmd}
@@ -490,7 +467,7 @@ export function DiaryHistoryDateSelectorButton({
           isDark={isDark}
           containerStyle={{ marginBottom: 0 }}
         />
-      </Animated.View>
+      </View>
     );
   }
 
@@ -515,11 +492,7 @@ export function DiaryHistoryDateSelectorButton({
   });
 
   return (
-    <Animated.View
-      entering={FadeInDown.duration(300).springify()}
-      layout={Layout.springify()}
-      style={styles.dateSelectorWrap}
-    >
+    <View style={styles.dateSelectorWrap}>
       <Pressable onPress={onPress} android_ripple={{ color: '#6366F1' + '18' }}>
         <View
           style={[
@@ -553,7 +526,7 @@ export function DiaryHistoryDateSelectorButton({
           </View>
         </View>
       </Pressable>
-    </Animated.View>
+    </View>
   );
 }
 

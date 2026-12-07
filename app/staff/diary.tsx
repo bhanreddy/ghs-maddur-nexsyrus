@@ -1,10 +1,13 @@
 import { TourTarget, TourScrollView } from '@/src/features/app-tour';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   View,
   Text,
   StyleSheet,
-  ScrollView,
+  FlatList,
+  type ListRenderItemInfo,
+  type ScrollViewProps,
   Pressable,
   StatusBar,
   Platform,
@@ -17,15 +20,6 @@ import {
 } from 'react-native';
 import AppTextInput from '@/src/components/AppTextInput';
 import { Ionicons, MaterialIcons } from '@expo/vector-icons';
-import Animated, {
-  FadeInDown,
-  FadeIn,
-  FadeOut,
-  SlideInDown,
-  useSharedValue,
-  useAnimatedStyle,
-  withSpring,
-} from 'react-native-reanimated';
 import { LinearGradient } from 'expo-linear-gradient';
 import {
   KeyboardAvoidingView,
@@ -39,7 +33,8 @@ import Toast from 'react-native-toast-message';
 import StaffHeader from '../../src/components/StaffHeader';
 import ViewAsBanner from '../../src/components/ViewAsBanner';
 import { useEffectiveStaffId } from '../../src/hooks/useEffectiveStaffId';
-import { useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams, useRouter, type ErrorBoundaryProps } from 'expo-router';
+import RouteErrorBoundary from '../../src/components/RouteErrorBoundary';
 import { DiaryService, DiaryEntry, TeacherService, TeacherClassAssignment } from '../../src/services/commonServices';
 import { AcademicPlannerService } from '../../src/services/academicPlannerService';
 import { SmartDiaryService, type ClassDiaryEntry, type ClassTeacherSection, type DiaryTemplate, type SmartCurrentClass, type SmartRecentEntry } from '../../src/services/smartDiaryService';
@@ -50,7 +45,6 @@ import { useTranslation } from 'react-i18next';
 import { useTheme } from '../../src/hooks/useTheme';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Radii, Spacing, Typography, Theme, Surfaces } from '../../src/theme/themes';
-import LogoLoader from '../../src/components/LogoLoader';
 import { alertCompat } from '../../src/utils/crossPlatformAlert';
 import { DiaryDeleteButton } from '../../src/components/diary/DiaryDeleteButton';
 import {
@@ -116,8 +110,8 @@ type SubjectStyle = {
   gradient: readonly [string, string];
 };
 
-function getSubjectStyle(subject: string = ''): SubjectStyle {
-  const s = subject.toLowerCase();
+function getSubjectStyle(subject?: string | null): SubjectStyle {
+  const s = subject?.toLowerCase() ?? '';
   if (s.includes('math')) return { color: '#2563EB', soft: '#EFF6FF', softDark: 'rgba(37,99,235,0.16)', icon: 'calculate', gradient: ['#1D4ED8', '#3B82F6'] };
   if (s.includes('science') || s.includes('bio') || s.includes('phys') || s.includes('chem')) return { color: '#7C3AED', soft: '#F5F3FF', softDark: 'rgba(124,58,237,0.16)', icon: 'biotech', gradient: ['#6D28D9', '#8B5CF6'] };
   if (s.includes('english')) return { color: '#D97706', soft: '#FFFBEB', softDark: 'rgba(217,119,6,0.16)', icon: 'menu-book', gradient: ['#B45309', '#F59E0B'] };
@@ -137,26 +131,38 @@ function normalizeDiaryEntry(e: DiaryEntry): DiaryEntry {
   return { ...e, entry_date: toDateKey(e.entry_date) };
 }
 
-function PressScale({ onPress, children, disabled, style, fill }: { onPress?: () => void; children: React.ReactNode; disabled?: boolean; style?: any; fill?: boolean }) {
-  const scale = useSharedValue(1);
-  const aStyle = useAnimatedStyle(() => ({ transform: [{ scale: scale.value }] }));
+function DiaryPressable({ onPress, children, disabled, style, fill }: { onPress?: () => void; children: React.ReactNode; disabled?: boolean; style?: any; fill?: boolean }) {
   return (
     <Pressable
       disabled={disabled}
       onPress={onPress}
-      style={[
-        { display: 'flex' } as any,
+      style={({ pressed }) => [
         fill ? { flex: 1, minWidth: 0, alignSelf: 'stretch' } : null,
         style,
-        disabled && { opacity: 0.4 },
-        Platform.OS === 'web' ? { cursor: disabled ? 'default' : 'pointer' } as any : null,
+        disabled ? { opacity: 0.4 } : pressed && { opacity: 0.82 },
+        Platform.OS === 'web' ? { cursor: disabled ? 'default' : 'pointer' } as const : null,
       ]}
-      onPressIn={() => { if (!disabled) scale.value = withSpring(0.97, { damping: 18, stiffness: 360 }); }}
-      onPressOut={() => { scale.value = withSpring(1, { damping: 16, stiffness: 240 }); }}
     >
-      <Animated.View style={[aStyle, fill ? { width: '100%', flex: 1 } : null]}>{children}</Animated.View>
+      <View style={fill ? { width: '100%', flex: 1 } : undefined}>{children}</View>
     </Pressable>
   );
+}
+
+function renderDiaryScrollView(props: ScrollViewProps) {
+  return <TourScrollView {...props} />;
+}
+
+const diaryScrollMotion = {
+  decelerationRate: 'fast',
+  overScrollMode: 'never',
+} as const;
+
+function diaryEntryKey(entry: DiaryEntry) {
+  return entry.id;
+}
+
+function DiaryEntrySeparator() {
+  return <View style={{ height: 12 }} />;
 }
 
 function ClaySheen({ isDark, radius }: { isDark: boolean; radius?: number }) {
@@ -217,6 +223,34 @@ const DUE_SHORTCUTS = [
   { label: 'In 2 Days', days: 2 },
   { label: 'Next Week', days: 7 },
 ];
+
+export function ErrorBoundary(props: ErrorBoundaryProps) {
+  const router = useRouter();
+  const { staffId, viewAsName, viewAsUserId, viewAsActorId } = useLocalSearchParams<{
+    staffId?: string;
+    viewAsName?: string;
+    viewAsUserId?: string;
+    viewAsActorId?: string;
+  }>();
+
+  const goBack = () => {
+    if (router.canGoBack()) router.back();
+    else router.replace({
+      pathname: '/staff/dashboard',
+      params: { staffId, viewAsName, viewAsUserId, viewAsActorId },
+    });
+  };
+
+  return (
+    <RouteErrorBoundary
+      {...props}
+      title="Unable to open the diary"
+      message="Try again or return to the staff portal."
+      logLabel="STAFF_DIARY_ERROR"
+      onBack={goBack}
+    />
+  );
+}
 
 export default function StaffDiary() {
   const { user } = useAuth();
@@ -349,6 +383,7 @@ export default function StaffDiary() {
 
   // Today's entries & class completion stats
   const todayEntries = useMemo(() => diaryEntries.filter((e) => e.entry_date === todayYmd), [diaryEntries, todayYmd]);
+  const historyEntries = useMemo(() => diaryEntries.filter((e) => e.entry_date === historyDate), [diaryEntries, historyDate]);
   const postedClassIds = useMemo(() => {
     const ids = new Set<string>();
     todayEntries.forEach((e) => { if (e.class_section_id) ids.add(e.class_section_id); });
@@ -1111,10 +1146,475 @@ export default function StaffDiary() {
   if (loading && !current && assignments.length === 0) {
     return (
       <View style={[styles.container, styles.centered, { backgroundColor: pageBg }]}>
-        <LogoLoader size={60} color={theme.colors.primary} />
+        <ActivityIndicator size="large" color={theme.colors.primary} accessibilityLabel="Loading diary" />
       </View>
     );
   }
+
+  const isToday = activeTab === 'today';
+
+  const renderTodayEntry = ({ item }: ListRenderItemInfo<DiaryEntry>) => {
+    const entryStyle = getSubjectStyle(item.subject_name);
+    const photos = normalizeDiaryAttachments(item.attachments);
+    const photoOnly = photos.length > 0 && isPhotoFallbackContent(item.content);
+    return (
+      <View style={[styles.todayCard, clayCard(isDark, 'sm')]}>
+        <ClaySheen isDark={isDark} radius={Radii.xl} />
+        <View style={[styles.todayAccentBar, { backgroundColor: entryStyle.color }]} />
+        <View style={{ flex: 1, padding: 14 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <View style={[styles.classBadgeMini, { backgroundColor: isDark ? entryStyle.softDark : entryStyle.soft }]}>
+                <Text style={[styles.classBadgeMiniText, { color: entryStyle.color }]}>
+                    {item.class_name}-{item.section_name}{item.subject_name ? ` • ${item.subject_name}` : ''}
+                </Text>
+              </View>
+            </View>
+            {item.homework_due_date ? (
+              <Text style={[styles.dueBadgeText, { color: theme.colors.textTertiary }]}>
+                Due: {relativeDayLabel(toDateKey(item.homework_due_date))}
+              </Text>
+            ) : null}
+          </View>
+
+          <Text style={[styles.todayTitleText, { color: theme.colors.textStrong }]}>
+            {diaryDisplayTitle(item)}
+          </Text>
+
+          {photos[0] ? (
+            <Pressable onPress={() => openPhotoViewer(photos)} style={styles.photoFrame}>
+              <Image source={{ uri: photos[0] }} style={[styles.todayPhotoThumb, { marginVertical: 0 }]} resizeMethod="resize" fadeDuration={0} />
+              {photos.length > 1 ? (
+                <View style={styles.photoCountBadge}>
+                  <Text style={styles.photoCountText}>{photos.length} pages</Text>
+                </View>
+              ) : null}
+            </Pressable>
+          ) : null}
+
+          {photoOnly ? null : (
+            <Text style={[styles.todayContentText, { color: theme.colors.textSecondary }]} numberOfLines={3}>
+              {diaryDisplayContent(item)}
+            </Text>
+          )}
+
+          <View style={styles.todayActionsRow}>
+            <DiaryPressable onPress={() => void reuseEntry(item, 'edit')}>
+              <View style={[styles.actionPill, { backgroundColor: isDark ? 'rgba(79,70,229,0.18)' : '#EEF2FF' }]}>
+                <Ionicons name="pencil-outline" size={13} color={theme.colors.primary} style={{ marginRight: 4 }} />
+                <Text style={[styles.actionPillText, { color: theme.colors.primary }]}>Edit</Text>
+              </View>
+            </DiaryPressable>
+            <DiaryPressable onPress={() => void reuseEntry(item, 'send')}>
+              <View style={[styles.actionPill, { backgroundColor: isDark ? 'rgba(148,163,184,0.12)' : '#F1F5F9' }]}>
+                <Ionicons name="copy-outline" size={13} color={theme.colors.textSecondary} style={{ marginRight: 4 }} />
+                <Text style={[styles.actionPillText, { color: theme.colors.textSecondary }]}>Send to Class</Text>
+              </View>
+            </DiaryPressable>
+            {renderDeleteAction(item)}
+          </View>
+        </View>
+      </View>
+    );
+  };
+
+  const renderHistoryEntry = ({ item }: ListRenderItemInfo<DiaryEntry>) => {
+    const ss = getSubjectStyle(item.subject_name);
+    const photos = normalizeDiaryAttachments(item.attachments);
+    const content = diaryDisplayContent(item);
+    return (
+      <View style={[styles.postCard, clayCard(isDark, 'sm')]}>
+        <View style={[styles.postAccent, { backgroundColor: ss.color }]} />
+        <View style={styles.postBody}>
+          <Text style={[styles.postClass, { color: ss.color }]}>{item.class_name}-{item.section_name}{item.subject_name ? ` • ${item.subject_name}` : ''}</Text>
+          <Text style={[styles.postTitle, { color: theme.colors.textStrong }]}>{diaryDisplayTitle(item)}</Text>
+          {photos[0] ? (
+            <Pressable onPress={() => openPhotoViewer(photos)}>
+              <Image source={{ uri: photos[0] }} style={styles.recentPhoto} resizeMethod="resize" fadeDuration={0} />
+            </Pressable>
+          ) : null}
+          {isPhotoFallbackContent(content) && photos.length > 0 ? null : (
+            <Text style={[styles.postContent, { color: theme.colors.textSecondary }]} numberOfLines={3}>{content}</Text>
+          )}
+          <View style={styles.actionRow}>
+            <DiaryPressable onPress={() => { void reuseEntry(item, 'edit'); setActiveTab('today'); }}><Text style={[styles.editText, { color: theme.colors.primary }]}>{TE.edit}</Text></DiaryPressable>
+            {renderDeleteAction(item)}
+          </View>
+        </View>
+      </View>
+    );
+  };
+
+  const listHeader = (
+    <>
+      <View style={styles.tabWrap}>
+        <TourTarget id="screen.staff-diary.workspace"><DiaryHistoryTabSwitcher
+          active={activeTab}
+          onChange={(tab) => { setActiveTab(tab); Haptics.selectionAsync(); }}
+          todayLabel={TE.today}
+          historyLabel={TE.history}
+        /></TourTarget>
+      </View>
+      {isToday ? (
+        <>
+          <View style={styles.greetingHeader}>
+            <Text style={[styles.greeting, { color: theme.colors.textStrong }]}>{greeting}</Text>
+            <Text style={[styles.greetingHint, { color: theme.colors.textTertiary }]}>
+              Write the homework, or photograph the board.
+            </Text>
+            {assignments.length > 0 && (
+              <View style={styles.progressBlock}>
+                <View style={styles.progressMeta}>
+                  <Text style={[styles.progressLabel, { color: postedClassesCount === assignments.length ? '#059669' : theme.colors.textSecondary }]}>
+                    {postedClassesCount === assignments.length ? 'All classes posted' : `${postedClassesCount} of ${assignments.length} classes posted`}
+                  </Text>
+                </View>
+                <View style={[styles.progressTrack, { backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(79,70,229,0.10)' }]}>
+                  <View
+                    style={[
+                      styles.progressFill,
+                      {
+                        width: `${Math.round((postedClassesCount / assignments.length) * 100)}%`,
+                        backgroundColor: postedClassesCount === assignments.length ? '#059669' : theme.colors.primary,
+                      },
+                    ]}
+                  />
+                </View>
+              </View>
+            )}
+          </View>
+
+          <TourTarget id="staff.diary.class" native><View style={[styles.currentCard, clayCard(isDark, 'md')]}>
+            <ClaySheen isDark={isDark} radius={Radii.xxl} />
+            <View style={styles.currentTop}>
+              <View style={[styles.currentIcon, { backgroundColor: isDark ? ss.softDark : ss.soft }]}>
+                <MaterialIcons name={ss.icon} size={22} color={ss.color} />
+              </View>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <Text style={styles.currentKicker}>POSTING TO</Text>
+                  {current && postedClassIds.has(current.class_section_id) && (
+                    <View style={styles.cardStatusChip}>
+                      <Ionicons name="checkmark" size={10} color="#059669" />
+                      <Text style={styles.cardStatusText}>Posted</Text>
+                    </View>
+                  )}
+                </View>
+                <Text style={[styles.currentTitle, { color: theme.colors.textStrong }]} numberOfLines={1}>
+                  {current ? `${classLabel(current)} · ${current.subject_name || 'Subject'}` : 'Choose a class'}
+                </Text>
+                <Text style={[styles.currentMeta, { color: theme.colors.textSecondary }]} numberOfLines={1}>
+                  {scheduleLine}
+                </Text>
+              </View>
+              <DiaryPressable onPress={() => setClassPickerOpen(true)}>
+                <View style={[styles.changeChip, { backgroundColor: isDark ? 'rgba(79,70,229,0.18)' : '#EEF2FF' }]}>
+                  <Text style={[styles.changeText, { color: theme.colors.primary }]}>Switch</Text>
+                </View>
+              </DiaryPressable>
+            </View>
+
+            {assignments.length > 1 && (
+              <TourScrollView {...diaryScrollMotion} horizontal bounces={false} showsHorizontalScrollIndicator={false} contentContainerStyle={styles.classStripScroll}>
+                {assignments.map((item) => {
+                  const isSelected =
+                    current?.class_section_id === item.class_section_id &&
+                    (current?.subject_id || '') === (item.subject_id || '');
+                  const itemStyle = getSubjectStyle(item.subject_name);
+                  const isPosted = postedClassIds.has(item.class_section_id);
+                  return (
+                    <DiaryPressable
+                      key={item.assignment_id}
+                      onPress={() => {
+                        Haptics.selectionAsync();
+                        setCurrent({
+                          class_section_id: item.class_section_id,
+                          class_name: item.class_name,
+                          section_name: item.section_name,
+                          subject_id: item.subject_id,
+                          subject_name: item.subject_name,
+                          display_class: classLabel(item),
+                          source: 'manual',
+                        });
+                      }}
+                    >
+                      <View
+                        style={[
+                          styles.classStripPill,
+                          {
+                            backgroundColor: isSelected
+                              ? (isDark ? itemStyle.softDark : itemStyle.soft)
+                              : (isDark ? 'rgba(255,255,255,0.04)' : '#F8FAFC'),
+                            borderColor: isSelected
+                              ? itemStyle.color
+                              : (isDark ? 'rgba(255,255,255,0.08)' : 'rgba(148,163,184,0.28)'),
+                          },
+                        ]}
+                      >
+                        <View style={[styles.classPillDot, { backgroundColor: itemStyle.color }]} />
+                        <Text
+                          style={[
+                            styles.classPillText,
+                            { color: isSelected ? itemStyle.color : theme.colors.textSecondary },
+                            isSelected && { fontWeight: '800' },
+                          ]}
+                          numberOfLines={1}
+                        >
+                          {item.class_name}{item.section_name} · {item.subject_name}
+                        </Text>
+                        {isPosted ? (
+                          <Ionicons name="checkmark-circle" size={14} color="#059669" />
+                        ) : null}
+                      </View>
+                    </DiaryPressable>
+                  );
+                })}
+              </TourScrollView>
+            )}
+          </View></TourTarget>
+
+          {suggestion && recent.some((item) => item.id === suggestionId) ? (
+            <DiaryPressable onPress={() => {
+              const found = recent.find((item) => item.id === suggestionId);
+              if (found) void reuseEntry(found, 'reuse');
+            }}>
+              <View style={[styles.suggestRow, clayCard(isDark, 'sm')]}>
+                <ClaySheen isDark={isDark} radius={Radii.xl} />
+                <Ionicons name="sparkles" size={16} color={theme.colors.primary} />
+                <Text style={[styles.suggestText, { color: theme.colors.textSecondary }]} numberOfLines={2}>{suggestion}</Text>
+                <Text style={[styles.changeText, { color: theme.colors.primary }]}>Use</Text>
+              </View>
+            </DiaryPressable>
+          ) : null}
+
+          {pendingClassReady ? (
+            <DiaryPressable onPress={() => void openPendingClassDiary()}>
+              <View style={[styles.suggestRow, clayCard(isDark, 'sm')]}>
+                <ClaySheen isDark={isDark} radius={Radii.xl} />
+                <Ionicons name="checkmark-circle" size={18} color="#059669" />
+                <Text style={[styles.suggestText, { color: theme.colors.textSecondary }]}>Class diary ready. Review detected subjects.</Text>
+                <Text style={[styles.changeText, { color: theme.colors.primary }]}>Review</Text>
+              </View>
+            </DiaryPressable>
+          ) : null}
+
+          {/* Enhanced Hero Action Bento Grid */}
+          <TourTarget id="staff.diary.compose" native><View style={styles.heroGrid}>
+            <DiaryPressable
+              fill
+              style={styles.heroGridItem}
+              onPress={() => {
+                setReuseSource(null);
+                setEditingEntryId(null);
+                setManualTitle('');
+                setManualContent('');
+                setManualDue(todayYmd);
+                setManualTargets([]);
+                setManualOpen(true);
+              }}
+              disabled={!canWrite}
+            >
+              <View style={[styles.typeCtaCard, clayCard(isDark, 'md'), { backgroundColor: isDark ? '#1A2332' : '#FFFFFF' }]}>
+                <View style={[styles.heroIconBadge, { backgroundColor: isDark ? 'rgba(79,70,229,0.22)' : '#EEF2FF' }]}>
+                  <Ionicons name="create-outline" size={22} color={theme.colors.primary} />
+                </View>
+                <View>
+                  <Text style={[styles.heroCardTitle, { color: theme.colors.textStrong }]}>Type Diary</Text>
+                  <Text style={[styles.heroCardHint, { color: theme.colors.textTertiary }]}>
+                    Write it here
+                  </Text>
+                </View>
+                <View style={[styles.heroCardPill, { backgroundColor: isDark ? 'rgba(79,70,229,0.18)' : '#EEF2FF' }]}>
+                  <Text style={[styles.heroCardPillText, { color: theme.colors.primary }]}>Open editor</Text>
+                  <Ionicons name="arrow-forward" size={12} color={theme.colors.primary} />
+                </View>
+              </View>
+            </DiaryPressable>
+
+            <DiaryPressable fill style={styles.heroGridItem} onPress={openPhotoSource} disabled={!canWrite || busy}>
+              <View style={styles.photoCtaCard}>
+                <LinearGradient colors={['#312E81', '#4F46E5']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={StyleSheet.absoluteFill} />
+                <LinearGradient colors={['rgba(255,255,255,0.22)', 'rgba(255,255,255,0)']} start={{ x: 0, y: 0 }} end={{ x: 0.4, y: 1 }} style={StyleSheet.absoluteFill} pointerEvents="none" />
+                <View style={styles.photoIconWrap}>
+                  <Ionicons name="camera-outline" size={22} color="#FFFFFF" />
+                </View>
+                <View>
+                  <Text style={styles.photoCtaTitle}>Photo Diary</Text>
+                  <Text style={styles.photoCtaHint}>Up to 4 pages</Text>
+                </View>
+                <View style={styles.photoCardPill}>
+                  <Text style={styles.photoActionText}>Add a photo</Text>
+                  <Ionicons name="arrow-forward" size={12} color="#FFFFFF" />
+                </View>
+              </View>
+            </DiaryPressable>
+          </View></TourTarget>
+
+          {classTeacherSections.length > 0 ? (
+            <DiaryPressable onPress={beginClassDiaryUpload} disabled={!canWrite || busy}>
+              <View style={[styles.classDiaryCta, clayCard(isDark, 'sm')]}>
+                <ClaySheen isDark={isDark} radius={Radii.xl} />
+                <View style={[styles.secondaryIcon, { backgroundColor: isDark ? 'rgba(2,132,199,0.18)' : '#E0F2FE' }]}>
+                  <Ionicons name="scan-outline" size={20} color="#0284C7" />
+                </View>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={[styles.secondaryTitle, { color: theme.colors.textStrong }]}>Upload class diary</Text>
+                  <Text style={[styles.heroCardHint, { color: theme.colors.textTertiary }]} numberOfLines={2}>
+                    {classTeacherSections.length === 1
+                      ? `${classLabel(classTeacherSections[0])} · one photo covers every subject`
+                      : `${classTeacherSections.length} homeroom classes · one photo covers every subject`}
+                  </Text>
+                </View>
+                <Ionicons name="chevron-forward" size={18} color={theme.colors.textTertiary} />
+              </View>
+            </DiaryPressable>
+          ) : null}
+
+          {/* Today&apos;s Posted Homework Feed */}
+          <View style={styles.sectionBlock}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <Text style={[styles.sectionTitle, { color: theme.colors.textStrong, marginVertical: 0 }]}>
+                Today&apos;s homework
+              </Text>
+              {todayEntries.length > 0 && (
+                <View style={[styles.countPill, { backgroundColor: theme.colors.primary }]}>
+                  <Text style={styles.countPillText}>{todayEntries.length}</Text>
+                </View>
+              )}
+            </View>
+            <Text style={[styles.alertTimeNotice, { color: theme.colors.textTertiary }]}>
+              Parents are notified at 4:30 PM
+            </Text>
+          </View>
+        </>
+      ) : (
+        <DiaryHistoryDateSelectorButton selectedYmd={historyDate} onPress={() => setPickerVisible(true)} onSelect={setHistoryDate} />
+      )}
+    </>
+  );
+
+  const listEmpty = isToday ? (
+    <View style={[styles.emptyRecent, { backgroundColor: isDark ? 'rgba(255,255,255,0.03)' : 'rgba(255,255,255,0.55)' }]}>
+      <Text style={[styles.emptyTitle, { color: theme.colors.textStrong }]}>Nothing posted yet</Text>
+      <Text style={[styles.emptyText, { color: theme.colors.textSecondary, textAlign: 'center' }]}>
+        Use Type or Photo above. It will show up here.
+      </Text>
+    </View>
+  ) : (
+    <View style={[styles.emptyRecent, clayCard(isDark, 'sm')]}>
+      <ClaySheen isDark={isDark} radius={Radii.xl} />
+      <View style={[styles.emptyIcon, { backgroundColor: isDark ? 'rgba(79,70,229,0.16)' : '#EEF2FF' }]}>
+        <Ionicons name="book-outline" size={22} color={theme.colors.primary} />
+      </View>
+      <Text style={[styles.emptyTitle, { color: theme.colors.textStrong }]}>{TE.emptyTitle}</Text>
+      <Text style={[styles.emptyText, { color: theme.colors.textSecondary, textAlign: 'center' }]}>{TE.noHomework}</Text>
+    </View>
+  );
+
+  const listFooter = isToday ? (
+    <>
+      {/* Quick Templates Panel */}
+      <View style={[styles.panel, clayCard(isDark, 'sm')]}>
+        <ClaySheen isDark={isDark} radius={Radii.xl} />
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: Spacing.sm }}>
+          <Text style={[styles.sectionTitle, { color: theme.colors.textStrong, marginVertical: 0 }]}>Quick Templates</Text>
+          <DiaryPressable onPress={() => setMoreTemplates(true)}>
+            <Text style={[styles.changeText, { color: theme.colors.primary }]}>View All ({templates.length})</Text>
+          </DiaryPressable>
+        </View>
+        <View style={styles.chipWrap}>
+          {quickTemplates.map((item) => (
+            <DiaryPressable key={item.id} onPress={() => void applyTemplate(item)}>
+              <View style={[styles.templateChip, { backgroundColor: isDark ? '#161E2E' : '#FFFFFF', borderColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(148,163,184,0.22)' }]}>
+                <Text style={[styles.templateChipText, { color: theme.colors.textStrong }]}>{item.name}</Text>
+              </View>
+            </DiaryPressable>
+          ))}
+        </View>
+        {favourites.length > 0 && (
+          <>
+            <Text style={[styles.sectionHint, { color: theme.colors.textTertiary, marginTop: 12 }]}>My Favourites</Text>
+            <View style={styles.chipWrap}>
+              {favourites.slice(0, 6).map((item) => (
+                <DiaryPressable key={`fav-${item.id}`} onPress={() => void applyTemplate(item)}>
+                  <View style={[styles.templateChip, { backgroundColor: isDark ? 'rgba(245,158,11,0.12)' : '#FFFBEB', borderColor: isDark ? 'rgba(245,158,11,0.25)' : '#FDE68A' }]}>
+                    <Text style={[styles.templateChipText, { color: isDark ? '#FBBF24' : '#92400E' }]}>★ {item.name}</Text>
+                  </View>
+                </DiaryPressable>
+              ))}
+            </View>
+          </>
+        )}
+      </View>
+
+      {/* Recent Section (Fast Reuse) */}
+      <View style={styles.sectionRow}>
+        <Text style={[styles.sectionTitle, { color: theme.colors.textStrong, marginVertical: 0 }]}>Recent Entries</Text>
+        <DiaryPressable onPress={() => setCopyFromOpen(true)}>
+          <View style={[styles.changeChip, { backgroundColor: isDark ? 'rgba(79,70,229,0.18)' : '#EEF2FF' }]}>
+            <Text style={[styles.changeText, { color: theme.colors.primary }]}>Copy from</Text>
+          </View>
+        </DiaryPressable>
+      </View>
+
+      {recent.length === 0 ? (
+        <View style={[styles.emptyRecent, clayCard(isDark, 'sm')]}>
+          <ClaySheen isDark={isDark} radius={Radii.xl} />
+          <View style={[styles.emptyIcon, { backgroundColor: isDark ? 'rgba(79,70,229,0.16)' : '#EEF2FF' }]}>
+            <Ionicons name="time-outline" size={22} color={theme.colors.primary} />
+          </View>
+          <Text style={[styles.emptyTitle, { color: theme.colors.textStrong }]}>No previous entries</Text>
+          <Text style={[styles.emptyText, { color: theme.colors.textSecondary, textAlign: 'center' }]}>
+            After you send homework, past entries will appear here for 1-tap reuse.
+          </Text>
+        </View>
+      ) : recent.slice(0, 6).map((item) => {
+        const photos = normalizeDiaryAttachments(item.attachments);
+        const photoOnly = photos.length > 0 && isPhotoFallbackContent(item.content);
+        return (
+          <View key={item.id} style={[styles.recentCard, clayCard(isDark, 'sm')]}>
+            <ClaySheen isDark={isDark} radius={Radii.xl} />
+            <Text style={[styles.recentMeta, { color: theme.colors.textTertiary }]}>
+              {relativeDayLabel(toDateKey(item.entry_date))} · {item.class_name}{item.section_name} {item.subject_name}
+            </Text>
+            {photos[0] ? (
+              <Pressable onPress={() => openPhotoViewer(photos)}>
+                <Image source={{ uri: photos[0] }} style={styles.recentPhoto} resizeMethod="resize" fadeDuration={0} />
+              </Pressable>
+            ) : null}
+            {photoOnly ? null : (
+              <Text style={[styles.recentBody, { color: theme.colors.textStrong }]} numberOfLines={2}>
+                {composeHomeworkLine({ homework: item.content }) || item.content || item.title}
+              </Text>
+            )}
+            <View style={styles.recentActions}>
+              <DiaryPressable onPress={() => void reuseEntry(item, 'reuse')}>
+                <View style={[styles.actionPill, { backgroundColor: isDark ? 'rgba(79,70,229,0.18)' : '#EEF2FF' }]}>
+                  <Text style={[styles.actionPillText, { color: theme.colors.primary }]}>Reuse</Text>
+                </View>
+              </DiaryPressable>
+              <DiaryPressable onPress={() => void reuseEntry(item, 'send')}>
+                <View style={[styles.actionPill, { backgroundColor: isDark ? 'rgba(148,163,184,0.12)' : '#F1F5F9' }]}>
+                  <Text style={[styles.actionPillText, { color: theme.colors.textSecondary }]}>Send to Class</Text>
+                </View>
+              </DiaryPressable>
+              <DiaryPressable onPress={() => void reuseEntry(item, 'edit')}>
+                <View style={[styles.actionPill, { backgroundColor: isDark ? 'rgba(148,163,184,0.12)' : '#F1F5F9' }]}>
+                  <Text style={[styles.actionPillText, { color: theme.colors.textSecondary }]}>Edit</Text>
+                </View>
+              </DiaryPressable>
+              <DiaryPressable onPress={() => setViewEntry(item)}>
+                <View style={[styles.actionPill, { backgroundColor: isDark ? 'rgba(148,163,184,0.12)' : '#F1F5F9' }]}>
+                  <Text style={[styles.actionPillText, { color: theme.colors.textSecondary }]}>View</Text>
+                </View>
+              </DiaryPressable>
+              {renderDeleteAction(item)}
+            </View>
+          </View>
+        );
+      })}
+    </>
+  ) : null;
 
   return (
     <View style={[styles.container, { backgroundColor: pageBg }]}>
@@ -1122,7 +1622,16 @@ export default function StaffDiary() {
       <TourTarget id="screen.staff-diary.overview"><StaffHeader title="Smart Diary" showBackButton /></TourTarget>
       {isViewingAsAdmin && <ViewAsBanner name={viewAsName} />}
 
-      <TourScrollView
+      <FlatList
+        {...diaryScrollMotion}
+        data={isToday ? todayEntries : historyEntries}
+        keyExtractor={diaryEntryKey}
+        renderItem={isToday ? renderTodayEntry : renderHistoryEntry}
+        renderScrollComponent={renderDiaryScrollView}
+        ItemSeparatorComponent={DiaryEntrySeparator}
+        initialNumToRender={5}
+        windowSize={7}
+        removeClippedSubviews={false}
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
         refreshControl={
@@ -1133,445 +1642,11 @@ export default function StaffDiary() {
             tintColor={theme.colors.primary}
           />
         }
-      >
-        <Animated.View entering={FadeInDown.delay(40).duration(280)} style={styles.tabWrap}>
-          <TourTarget id="screen.staff-diary.workspace"><DiaryHistoryTabSwitcher
-            active={activeTab}
-            onChange={(tab) => { setActiveTab(tab); Haptics.selectionAsync(); }}
-            todayLabel={TE.today}
-            historyLabel={TE.history}
-          /></TourTarget>
-        </Animated.View>
-
-        {activeTab === 'today' ? (
-          <>
-            <Animated.View entering={FadeInDown.delay(70).duration(280)} style={styles.greetingHeader}>
-              <Text style={[styles.greeting, { color: theme.colors.textStrong }]}>{greeting}</Text>
-              <Text style={[styles.greetingHint, { color: theme.colors.textTertiary }]}>
-                Write the homework, or photograph the board.
-              </Text>
-              {assignments.length > 0 && (
-                <View style={styles.progressBlock}>
-                  <View style={styles.progressMeta}>
-                    <Text style={[styles.progressLabel, { color: postedClassesCount === assignments.length ? '#059669' : theme.colors.textSecondary }]}>
-                      {postedClassesCount === assignments.length ? 'All classes posted' : `${postedClassesCount} of ${assignments.length} classes posted`}
-                    </Text>
-                  </View>
-                  <View style={[styles.progressTrack, { backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(79,70,229,0.10)' }]}>
-                    <View
-                      style={[
-                        styles.progressFill,
-                        {
-                          width: `${Math.round((postedClassesCount / assignments.length) * 100)}%`,
-                          backgroundColor: postedClassesCount === assignments.length ? '#059669' : theme.colors.primary,
-                        },
-                      ]}
-                    />
-                  </View>
-                </View>
-              )}
-            </Animated.View>
-
-            <TourTarget id="staff.diary.class" native><Animated.View entering={FadeInDown.delay(100).duration(280)} style={[styles.currentCard, clayCard(isDark, 'md')]}>
-              <ClaySheen isDark={isDark} radius={Radii.xxl} />
-              <View style={styles.currentTop}>
-                <View style={[styles.currentIcon, { backgroundColor: isDark ? ss.softDark : ss.soft }]}>
-                  <MaterialIcons name={ss.icon} size={22} color={ss.color} />
-                </View>
-                <View style={{ flex: 1, minWidth: 0 }}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                    <Text style={styles.currentKicker}>POSTING TO</Text>
-                    {current && postedClassIds.has(current.class_section_id) && (
-                      <View style={styles.cardStatusChip}>
-                        <Ionicons name="checkmark" size={10} color="#059669" />
-                        <Text style={styles.cardStatusText}>Posted</Text>
-                      </View>
-                    )}
-                  </View>
-                  <Text style={[styles.currentTitle, { color: theme.colors.textStrong }]} numberOfLines={1}>
-                    {current ? `${classLabel(current)} · ${current.subject_name || 'Subject'}` : 'Choose a class'}
-                  </Text>
-                  <Text style={[styles.currentMeta, { color: theme.colors.textSecondary }]} numberOfLines={1}>
-                    {scheduleLine}
-                  </Text>
-                </View>
-                <PressScale onPress={() => setClassPickerOpen(true)}>
-                  <View style={[styles.changeChip, { backgroundColor: isDark ? 'rgba(79,70,229,0.18)' : '#EEF2FF' }]}>
-                    <Text style={[styles.changeText, { color: theme.colors.primary }]}>Switch</Text>
-                  </View>
-                </PressScale>
-              </View>
-
-              {assignments.length > 1 && (
-                <TourScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.classStripScroll}>
-                  {assignments.map((item) => {
-                    const isSelected =
-                      current?.class_section_id === item.class_section_id &&
-                      (current?.subject_id || '') === (item.subject_id || '');
-                    const itemStyle = getSubjectStyle(item.subject_name);
-                    const isPosted = postedClassIds.has(item.class_section_id);
-                    return (
-                      <PressScale
-                        key={item.assignment_id}
-                        onPress={() => {
-                          Haptics.selectionAsync();
-                          setCurrent({
-                            class_section_id: item.class_section_id,
-                            class_name: item.class_name,
-                            section_name: item.section_name,
-                            subject_id: item.subject_id,
-                            subject_name: item.subject_name,
-                            display_class: classLabel(item),
-                            source: 'manual',
-                          });
-                        }}
-                      >
-                        <View
-                          style={[
-                            styles.classStripPill,
-                            {
-                              backgroundColor: isSelected
-                                ? (isDark ? itemStyle.softDark : itemStyle.soft)
-                                : (isDark ? 'rgba(255,255,255,0.04)' : '#F8FAFC'),
-                              borderColor: isSelected
-                                ? itemStyle.color
-                                : (isDark ? 'rgba(255,255,255,0.08)' : 'rgba(148,163,184,0.28)'),
-                            },
-                          ]}
-                        >
-                          <View style={[styles.classPillDot, { backgroundColor: itemStyle.color }]} />
-                          <Text
-                            style={[
-                              styles.classPillText,
-                              { color: isSelected ? itemStyle.color : theme.colors.textSecondary },
-                              isSelected && { fontWeight: '800' },
-                            ]}
-                            numberOfLines={1}
-                          >
-                            {item.class_name}{item.section_name} · {item.subject_name}
-                          </Text>
-                          {isPosted ? (
-                            <Ionicons name="checkmark-circle" size={14} color="#059669" />
-                          ) : null}
-                        </View>
-                      </PressScale>
-                    );
-                  })}
-                </TourScrollView>
-              )}
-            </Animated.View></TourTarget>
-
-            {suggestion && recent.some((item) => item.id === suggestionId) ? (
-              <PressScale onPress={() => {
-                const found = recent.find((item) => item.id === suggestionId);
-                if (found) void reuseEntry(found, 'reuse');
-              }}>
-                <View style={[styles.suggestRow, clayCard(isDark, 'sm')]}>
-                  <ClaySheen isDark={isDark} radius={Radii.xl} />
-                  <Ionicons name="sparkles" size={16} color={theme.colors.primary} />
-                  <Text style={[styles.suggestText, { color: theme.colors.textSecondary }]} numberOfLines={2}>{suggestion}</Text>
-                  <Text style={[styles.changeText, { color: theme.colors.primary }]}>Use</Text>
-                </View>
-              </PressScale>
-            ) : null}
-
-            {pendingClassReady ? (
-              <PressScale onPress={() => void openPendingClassDiary()}>
-                <View style={[styles.suggestRow, clayCard(isDark, 'sm')]}>
-                  <ClaySheen isDark={isDark} radius={Radii.xl} />
-                  <Ionicons name="checkmark-circle" size={18} color="#059669" />
-                  <Text style={[styles.suggestText, { color: theme.colors.textSecondary }]}>Class diary ready. Review detected subjects.</Text>
-                  <Text style={[styles.changeText, { color: theme.colors.primary }]}>Review</Text>
-                </View>
-              </PressScale>
-            ) : null}
-
-            {/* Enhanced Hero Action Bento Grid */}
-            <TourTarget id="staff.diary.compose" native><Animated.View entering={FadeInDown.delay(140).duration(280)} style={styles.heroGrid}>
-              <PressScale
-                fill
-                style={styles.heroGridItem}
-                onPress={() => {
-                  setReuseSource(null);
-                  setEditingEntryId(null);
-                  setManualTitle('');
-                  setManualContent('');
-                  setManualDue(todayYmd);
-                  setManualTargets([]);
-                  setManualOpen(true);
-                }}
-                disabled={!canWrite}
-              >
-                <View style={[styles.typeCtaCard, clayCard(isDark, 'md'), { backgroundColor: isDark ? '#1A2332' : '#FFFFFF' }]}>
-                  <View style={[styles.heroIconBadge, { backgroundColor: isDark ? 'rgba(79,70,229,0.22)' : '#EEF2FF' }]}>
-                    <Ionicons name="create-outline" size={22} color={theme.colors.primary} />
-                  </View>
-                  <View>
-                    <Text style={[styles.heroCardTitle, { color: theme.colors.textStrong }]}>Type Diary</Text>
-                    <Text style={[styles.heroCardHint, { color: theme.colors.textTertiary }]}>
-                      Write it here
-                    </Text>
-                  </View>
-                  <View style={[styles.heroCardPill, { backgroundColor: isDark ? 'rgba(79,70,229,0.18)' : '#EEF2FF' }]}>
-                    <Text style={[styles.heroCardPillText, { color: theme.colors.primary }]}>Open editor</Text>
-                    <Ionicons name="arrow-forward" size={12} color={theme.colors.primary} />
-                  </View>
-                </View>
-              </PressScale>
-
-              <PressScale fill style={styles.heroGridItem} onPress={openPhotoSource} disabled={!canWrite || busy}>
-                <View style={styles.photoCtaCard}>
-                  <LinearGradient colors={['#312E81', '#4F46E5']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={StyleSheet.absoluteFill} />
-                  <LinearGradient colors={['rgba(255,255,255,0.22)', 'rgba(255,255,255,0)']} start={{ x: 0, y: 0 }} end={{ x: 0.4, y: 1 }} style={StyleSheet.absoluteFill} pointerEvents="none" />
-                  <View style={styles.photoIconWrap}>
-                    <Ionicons name="camera-outline" size={22} color="#FFFFFF" />
-                  </View>
-                  <View>
-                    <Text style={styles.photoCtaTitle}>Photo Diary</Text>
-                    <Text style={styles.photoCtaHint}>Up to 4 pages</Text>
-                  </View>
-                  <View style={styles.photoCardPill}>
-                    <Text style={styles.photoActionText}>Add a photo</Text>
-                    <Ionicons name="arrow-forward" size={12} color="#FFFFFF" />
-                  </View>
-                </View>
-              </PressScale>
-            </Animated.View></TourTarget>
-
-            {classTeacherSections.length > 0 ? (
-              <PressScale onPress={beginClassDiaryUpload} disabled={!canWrite || busy}>
-                <View style={[styles.classDiaryCta, clayCard(isDark, 'sm')]}>
-                  <ClaySheen isDark={isDark} radius={Radii.xl} />
-                  <View style={[styles.secondaryIcon, { backgroundColor: isDark ? 'rgba(2,132,199,0.18)' : '#E0F2FE' }]}>
-                    <Ionicons name="scan-outline" size={20} color="#0284C7" />
-                  </View>
-                  <View style={{ flex: 1, minWidth: 0 }}>
-                    <Text style={[styles.secondaryTitle, { color: theme.colors.textStrong }]}>Upload class diary</Text>
-                    <Text style={[styles.heroCardHint, { color: theme.colors.textTertiary }]} numberOfLines={2}>
-                      {classTeacherSections.length === 1
-                        ? `${classLabel(classTeacherSections[0])} · one photo covers every subject`
-                        : `${classTeacherSections.length} homeroom classes · one photo covers every subject`}
-                    </Text>
-                  </View>
-                  <Ionicons name="chevron-forward" size={18} color={theme.colors.textTertiary} />
-                </View>
-              </PressScale>
-            ) : null}
-
-            {/* Today&apos;s Posted Homework Feed */}
-            <View style={styles.sectionBlock}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                <Text style={[styles.sectionTitle, { color: theme.colors.textStrong, marginVertical: 0 }]}>
-                  Today&apos;s homework
-                </Text>
-                {todayEntries.length > 0 && (
-                  <View style={[styles.countPill, { backgroundColor: theme.colors.primary }]}>
-                    <Text style={styles.countPillText}>{todayEntries.length}</Text>
-                  </View>
-                )}
-              </View>
-              <Text style={[styles.alertTimeNotice, { color: theme.colors.textTertiary }]}>
-                Parents are notified at 4:30 PM
-              </Text>
-            </View>
-
-            {todayEntries.length === 0 ? (
-              <View style={[styles.emptyRecent, { backgroundColor: isDark ? 'rgba(255,255,255,0.03)' : 'rgba(255,255,255,0.55)' }]}>
-                <Text style={[styles.emptyTitle, { color: theme.colors.textStrong }]}>Nothing posted yet</Text>
-                <Text style={[styles.emptyText, { color: theme.colors.textSecondary, textAlign: 'center' }]}>
-                  Use Type or Photo above. It will show up here.
-                </Text>
-              </View>
-            ) : (
-              <View style={{ gap: 10, marginBottom: Spacing.md }}>
-                {todayEntries.map((item) => {
-                  const entryStyle = getSubjectStyle(item.subject_name);
-                  const photos = normalizeDiaryAttachments(item.attachments);
-                  const photoOnly = photos.length > 0 && isPhotoFallbackContent(item.content);
-                  return (
-                    <View key={item.id} style={[styles.todayCard, clayCard(isDark, 'sm')]}>
-                      <ClaySheen isDark={isDark} radius={Radii.xl} />
-                      <View style={[styles.todayAccentBar, { backgroundColor: entryStyle.color }]} />
-                      <View style={{ flex: 1, padding: 14 }}>
-                        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
-                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                            <View style={[styles.classBadgeMini, { backgroundColor: isDark ? entryStyle.softDark : entryStyle.soft }]}>
-                              <Text style={[styles.classBadgeMiniText, { color: entryStyle.color }]}>
-                                {item.class_name}-{item.section_name} • {item.subject_name}
-                              </Text>
-                            </View>
-                          </View>
-                          {item.homework_due_date ? (
-                            <Text style={[styles.dueBadgeText, { color: theme.colors.textTertiary }]}>
-                              Due: {relativeDayLabel(toDateKey(item.homework_due_date))}
-                            </Text>
-                          ) : null}
-                        </View>
-
-                        <Text style={[styles.todayTitleText, { color: theme.colors.textStrong }]}>
-                          {diaryDisplayTitle(item)}
-                        </Text>
-
-                        {photos[0] ? (
-                          <Pressable onPress={() => openPhotoViewer(photos)} style={styles.photoFrame}>
-                            <Image source={{ uri: photos[0] }} style={[styles.todayPhotoThumb, { marginVertical: 0 }]} />
-                            {photos.length > 1 ? (
-                              <View style={styles.photoCountBadge}>
-                                <Text style={styles.photoCountText}>{photos.length} pages</Text>
-                              </View>
-                            ) : null}
-                          </Pressable>
-                        ) : null}
-
-                        {photoOnly ? null : (
-                          <Text style={[styles.todayContentText, { color: theme.colors.textSecondary }]} numberOfLines={3}>
-                            {diaryDisplayContent(item)}
-                          </Text>
-                        )}
-
-                        <View style={styles.todayActionsRow}>
-                          <PressScale onPress={() => void reuseEntry(item, 'edit')}>
-                            <View style={[styles.actionPill, { backgroundColor: isDark ? 'rgba(79,70,229,0.18)' : '#EEF2FF' }]}>
-                              <Ionicons name="pencil-outline" size={13} color={theme.colors.primary} style={{ marginRight: 4 }} />
-                              <Text style={[styles.actionPillText, { color: theme.colors.primary }]}>Edit</Text>
-                            </View>
-                          </PressScale>
-                          <PressScale onPress={() => void reuseEntry(item, 'send')}>
-                            <View style={[styles.actionPill, { backgroundColor: isDark ? 'rgba(148,163,184,0.12)' : '#F1F5F9' }]}>
-                              <Ionicons name="copy-outline" size={13} color={theme.colors.textSecondary} style={{ marginRight: 4 }} />
-                              <Text style={[styles.actionPillText, { color: theme.colors.textSecondary }]}>Send to Class</Text>
-                            </View>
-                          </PressScale>
-                          {renderDeleteAction(item)}
-                        </View>
-                      </View>
-                    </View>
-                  );
-                })}
-              </View>
-            )}
-
-            {/* Quick Templates Panel */}
-            <View style={[styles.panel, clayCard(isDark, 'sm')]}>
-              <ClaySheen isDark={isDark} radius={Radii.xl} />
-              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: Spacing.sm }}>
-                <Text style={[styles.sectionTitle, { color: theme.colors.textStrong, marginVertical: 0 }]}>Quick Templates</Text>
-                <PressScale onPress={() => setMoreTemplates(true)}>
-                  <Text style={[styles.changeText, { color: theme.colors.primary }]}>View All ({templates.length})</Text>
-                </PressScale>
-              </View>
-              <View style={styles.chipWrap}>
-                {quickTemplates.map((item) => (
-                  <PressScale key={item.id} onPress={() => void applyTemplate(item)}>
-                    <View style={[styles.templateChip, { backgroundColor: isDark ? '#161E2E' : '#FFFFFF', borderColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(148,163,184,0.22)' }]}>
-                      <Text style={[styles.templateChipText, { color: theme.colors.textStrong }]}>{item.name}</Text>
-                    </View>
-                  </PressScale>
-                ))}
-              </View>
-              {favourites.length > 0 && (
-                <>
-                  <Text style={[styles.sectionHint, { color: theme.colors.textTertiary, marginTop: 12 }]}>My Favourites</Text>
-                  <View style={styles.chipWrap}>
-                    {favourites.slice(0, 6).map((item) => (
-                      <PressScale key={`fav-${item.id}`} onPress={() => void applyTemplate(item)}>
-                        <View style={[styles.templateChip, { backgroundColor: isDark ? 'rgba(245,158,11,0.12)' : '#FFFBEB', borderColor: isDark ? 'rgba(245,158,11,0.25)' : '#FDE68A' }]}>
-                          <Text style={[styles.templateChipText, { color: isDark ? '#FBBF24' : '#92400E' }]}>★ {item.name}</Text>
-                        </View>
-                      </PressScale>
-                    ))}
-                  </View>
-                </>
-              )}
-            </View>
-
-            {/* Recent Section (Fast Reuse) */}
-            <View style={styles.sectionRow}>
-              <Text style={[styles.sectionTitle, { color: theme.colors.textStrong, marginVertical: 0 }]}>Recent Entries</Text>
-              <PressScale onPress={() => setCopyFromOpen(true)}>
-                <View style={[styles.changeChip, { backgroundColor: isDark ? 'rgba(79,70,229,0.18)' : '#EEF2FF' }]}>
-                  <Text style={[styles.changeText, { color: theme.colors.primary }]}>Copy from</Text>
-                </View>
-              </PressScale>
-            </View>
-
-            {recent.length === 0 ? (
-              <View style={[styles.emptyRecent, clayCard(isDark, 'sm')]}>
-                <ClaySheen isDark={isDark} radius={Radii.xl} />
-                <View style={[styles.emptyIcon, { backgroundColor: isDark ? 'rgba(79,70,229,0.16)' : '#EEF2FF' }]}>
-                  <Ionicons name="time-outline" size={22} color={theme.colors.primary} />
-                </View>
-                <Text style={[styles.emptyTitle, { color: theme.colors.textStrong }]}>No previous entries</Text>
-                <Text style={[styles.emptyText, { color: theme.colors.textSecondary, textAlign: 'center' }]}>
-                  After you send homework, past entries will appear here for 1-tap reuse.
-                </Text>
-              </View>
-            ) : recent.slice(0, 6).map((item) => {
-              const photos = normalizeDiaryAttachments(item.attachments);
-              const photoOnly = photos.length > 0 && isPhotoFallbackContent(item.content);
-              return (
-                <View key={item.id} style={[styles.recentCard, clayCard(isDark, 'sm')]}>
-                  <ClaySheen isDark={isDark} radius={Radii.xl} />
-                  <Text style={[styles.recentMeta, { color: theme.colors.textTertiary }]}>
-                    {relativeDayLabel(toDateKey(item.entry_date))} · {item.class_name}{item.section_name} {item.subject_name}
-                  </Text>
-                  {photos[0] ? (
-                    <Pressable onPress={() => openPhotoViewer(photos)}>
-                      <Image source={{ uri: photos[0] }} style={styles.recentPhoto} />
-                    </Pressable>
-                  ) : null}
-                  {photoOnly ? null : (
-                    <Text style={[styles.recentBody, { color: theme.colors.textStrong }]} numberOfLines={2}>
-                      {composeHomeworkLine({ homework: item.content }) || item.content || item.title}
-                    </Text>
-                  )}
-                  <View style={styles.recentActions}>
-                    <PressScale onPress={() => void reuseEntry(item, 'reuse')}>
-                      <View style={[styles.actionPill, { backgroundColor: isDark ? 'rgba(79,70,229,0.18)' : '#EEF2FF' }]}>
-                        <Text style={[styles.actionPillText, { color: theme.colors.primary }]}>Reuse</Text>
-                      </View>
-                    </PressScale>
-                    <PressScale onPress={() => void reuseEntry(item, 'send')}>
-                      <View style={[styles.actionPill, { backgroundColor: isDark ? 'rgba(148,163,184,0.12)' : '#F1F5F9' }]}>
-                        <Text style={[styles.actionPillText, { color: theme.colors.textSecondary }]}>Send to Class</Text>
-                      </View>
-                    </PressScale>
-                    <PressScale onPress={() => void reuseEntry(item, 'edit')}>
-                      <View style={[styles.actionPill, { backgroundColor: isDark ? 'rgba(148,163,184,0.12)' : '#F1F5F9' }]}>
-                        <Text style={[styles.actionPillText, { color: theme.colors.textSecondary }]}>Edit</Text>
-                      </View>
-                    </PressScale>
-                    <PressScale onPress={() => setViewEntry(item)}>
-                      <View style={[styles.actionPill, { backgroundColor: isDark ? 'rgba(148,163,184,0.12)' : '#F1F5F9' }]}>
-                        <Text style={[styles.actionPillText, { color: theme.colors.textSecondary }]}>View</Text>
-                      </View>
-                    </PressScale>
-                    {renderDeleteAction(item)}
-                  </View>
-                </View>
-              );
-            })}
-          </>
-        ) : (
-          <>
-            <DiaryHistoryDateSelectorButton selectedYmd={historyDate} onPress={() => setPickerVisible(true)} onSelect={setHistoryDate} />
-            <HomeworkDayList
-              theme={theme}
-              isDark={isDark}
-              styles={styles}
-              diaryEntries={diaryEntries}
-              displayYmd={historyDate}
-              onEdit={(entry) => {
-                void reuseEntry(entry, 'edit');
-                setActiveTab('today');
-              }}
-              renderDeleteAction={renderDeleteAction}
-              onOpenPhoto={openPhotoViewer}
-              labels={TE}
-            />
-          </>
-        )}
-      </TourScrollView>
+        ListHeaderComponent={listHeader}
+        ListEmptyComponent={listEmpty}
+        ListFooterComponent={listFooter}
+        ListFooterComponentStyle={isToday && todayEntries.length > 0 ? styles.todayFeedFooter : undefined}
+      />
 
       {/* Date picker for History tab */}
       <DiaryHistoryDatePickerSheet visible={pickerVisible} selectedYmd={historyDate} availableYmds={calendarAvailableYmds} onSelect={setHistoryDate} onClose={() => setPickerVisible(false)} subtitle={TE.calendarHint} />
@@ -1597,7 +1672,7 @@ export default function StaffDiary() {
         {!editingEntryId && siblingSections.length > 0 && (
           <View style={styles.multiTargetWrap}>
             <Text style={[styles.multiTargetLabel, { color: theme.colors.textSecondary }]}>Also assign to:</Text>
-            <TourScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+            <TourScrollView {...diaryScrollMotion} horizontal bounces={false} showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
               {siblingSections.map((sec) => {
                 const isSelected = manualTargets.includes(sec.class_section_id);
                 return (
@@ -1657,7 +1732,7 @@ export default function StaffDiary() {
         </View>
 
         <View style={styles.quickTagsRow}>
-          <TourScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+          <TourScrollView {...diaryScrollMotion} horizontal bounces={false} showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
             {QUICK_TAGS.map((tag) => (
               <TouchableOpacity
                 key={tag.label}
@@ -1715,12 +1790,12 @@ export default function StaffDiary() {
         <AppDatePicker label="Specific date" value={manualDue} onChange={setManualDue} isDark={isDark} />
 
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 12, marginBottom: 14 }}>
-          <PressScale onPress={() => setSaveTemplateOpen(true)}>
+          <DiaryPressable onPress={() => setSaveTemplateOpen(true)}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
               <Ionicons name="bookmark-outline" size={15} color={theme.colors.primary} />
               <Text style={[styles.galleryLink, { color: theme.colors.primary, marginBottom: 0 }]}>Save as quick template</Text>
             </View>
-          </PressScale>
+          </DiaryPressable>
           {manualContent.length > 0 && (
             <TouchableOpacity onPress={() => setManualContent('')}>
               <Text style={{ fontSize: 13, color: theme.colors.textTertiary, fontWeight: '600' }}>Clear text</Text>
@@ -1728,14 +1803,14 @@ export default function StaffDiary() {
           )}
         </View>
 
-        <PressScale onPress={() => void saveManual()} disabled={busy}>
+        <DiaryPressable onPress={() => void saveManual()} disabled={busy}>
           <View style={styles.primaryBtn}>
             <LinearGradient colors={['#4F46E5', '#4338CA']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={StyleSheet.absoluteFill} />
             <Text style={styles.primaryBtnText}>
               {busy ? (editingEntryId ? 'Saving…' : 'Sending…') : editingEntryId ? 'Save Changes' : manualTargets.length > 0 ? `Post to ${manualTargets.length + 1} Classes` : 'Post Homework'}
             </Text>
           </View>
-        </PressScale>
+        </DiaryPressable>
       </Sheet>
 
       <Sheet
@@ -1752,17 +1827,17 @@ export default function StaffDiary() {
         } : undefined}
       >
         <View style={styles.sheetActions}>
-          <PressScale onPress={() => choosePhotoSource(false)} disabled={busy}>
+          <DiaryPressable onPress={() => choosePhotoSource(false)} disabled={busy}>
             <View style={styles.primaryBtn}>
               <LinearGradient colors={['#4F46E5', '#4338CA']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={StyleSheet.absoluteFill} />
               <Text style={styles.primaryBtnText}>Camera</Text>
             </View>
-          </PressScale>
-          <PressScale onPress={() => choosePhotoSource(true)} disabled={busy}>
+          </DiaryPressable>
+          <DiaryPressable onPress={() => choosePhotoSource(true)} disabled={busy}>
             <View style={styles.ghostBtn}>
               <Text style={[styles.ghostBtnText, { color: theme.colors.primary }]}>Gallery</Text>
             </View>
-          </PressScale>
+          </DiaryPressable>
         </View>
       </Sheet>
 
@@ -1785,7 +1860,7 @@ export default function StaffDiary() {
       >
         {activePhotoUri ? (
           <Pressable onPress={() => openPhotoViewer(photoUris, Math.min(photoIndex, photoUris.length - 1))} style={styles.photoFrame}>
-            <Image source={{ uri: activePhotoUri }} style={styles.uploadPreview} resizeMode="cover" />
+            <Image source={{ uri: activePhotoUri }} style={styles.uploadPreview} resizeMode="cover" fadeDuration={0} />
             <View style={styles.photoCountBadge}>
               <Text style={styles.photoCountText}>
                 Page {Math.min(photoIndex, photoUris.length - 1) + 1} of {photoUris.length}
@@ -1795,7 +1870,7 @@ export default function StaffDiary() {
         ) : null}
 
         {photoUris.length > 0 ? (
-          <TourScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.thumbStrip}>
+          <TourScrollView {...diaryScrollMotion} horizontal bounces={false} showsHorizontalScrollIndicator={false} contentContainerStyle={styles.thumbStrip}>
             {photoUris.map((uri, index) => {
               const selected = index === Math.min(photoIndex, photoUris.length - 1);
               return (
@@ -1803,6 +1878,7 @@ export default function StaffDiary() {
                   <Pressable onPress={() => setPhotoIndex(index)}>
                     <Image
                       source={{ uri }}
+                      fadeDuration={0}
                       style={[
                         styles.confirmThumb,
                         styles.uploadThumb,
@@ -1823,7 +1899,7 @@ export default function StaffDiary() {
           </TourScrollView>
         ) : null}
 
-        <PressScale onPress={() => {
+        <DiaryPressable onPress={() => {
           if (!activePhotoUri) return;
           const index = Math.min(photoIndex, photoUris.length - 1);
           editPickedPages([activePhotoUri], ([edited]) => {
@@ -1835,37 +1911,37 @@ export default function StaffDiary() {
             <Ionicons name="crop-outline" size={18} color={theme.colors.primary} />
             <Text style={[styles.ghostBtnText, { color: theme.colors.primary }]}>Crop, rotate & enhance</Text>
           </View>
-        </PressScale>
+        </DiaryPressable>
 
         <View style={styles.uploadToolRow}>
-          <PressScale fill onPress={() => void addPhotoPages(false)} disabled={busy || photoUris.length >= PHOTO_PAGE_LIMIT}>
+          <DiaryPressable fill onPress={() => void addPhotoPages(false)} disabled={busy || photoUris.length >= PHOTO_PAGE_LIMIT}>
             <View style={styles.uploadTool}>
               <Ionicons name="camera-outline" size={15} color={theme.colors.primary} />
               <Text style={[styles.uploadToolText, { color: theme.colors.primary }]}>Add</Text>
             </View>
-          </PressScale>
-          <PressScale fill onPress={() => void addPhotoPages(true)} disabled={busy || photoUris.length >= PHOTO_PAGE_LIMIT}>
+          </DiaryPressable>
+          <DiaryPressable fill onPress={() => void addPhotoPages(true)} disabled={busy || photoUris.length >= PHOTO_PAGE_LIMIT}>
             <View style={styles.uploadTool}>
               <Ionicons name="images-outline" size={15} color={theme.colors.primary} />
               <Text style={[styles.uploadToolText, { color: theme.colors.primary }]}>Gallery</Text>
             </View>
-          </PressScale>
-          <PressScale fill onPress={() => void replacePhotoPage(false)} disabled={busy || !photoUris.length}>
+          </DiaryPressable>
+          <DiaryPressable fill onPress={() => void replacePhotoPage(false)} disabled={busy || !photoUris.length}>
             <View style={styles.uploadTool}>
               <Ionicons name="refresh-outline" size={15} color={theme.colors.primary} />
               <Text style={[styles.uploadToolText, { color: theme.colors.primary }]}>Retake</Text>
             </View>
-          </PressScale>
+          </DiaryPressable>
         </View>
 
-        <PressScale onPress={() => void extractPhoto()} disabled={busy || !photoUris.length}>
+        <DiaryPressable onPress={() => void extractPhoto()} disabled={busy || !photoUris.length}>
           <View style={[styles.ghostBtn, { flexDirection: 'row', gap: 6 }]}>
             <Ionicons name="sparkles-outline" size={16} color={theme.colors.primary} />
             <Text style={[styles.ghostBtnText, { color: theme.colors.primary }]}>
               {busy ? busyLabel : 'Read text from photo'}
             </Text>
           </View>
-        </PressScale>
+        </DiaryPressable>
 
         <View style={[styles.retentionNote, clayCard(isDark, 'sm')]}>
           <ClaySheen isDark={isDark} radius={Radii.xl} />
@@ -1878,7 +1954,7 @@ export default function StaffDiary() {
         {!editingEntryId && siblingSections.length > 0 ? (
           <View style={styles.multiTargetWrap}>
             <Text style={[styles.multiTargetLabel, { color: theme.colors.textSecondary }]}>Also send to</Text>
-            <TourScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+            <TourScrollView {...diaryScrollMotion} horizontal bounces={false} showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
               {siblingSections.map((sec) => {
                 const isSelected = photoTargets.includes(sec.class_section_id);
                 return (
@@ -1968,19 +2044,19 @@ export default function StaffDiary() {
         <AppDatePicker label="Specific date" value={photoDue} onChange={setPhotoDue} isDark={isDark} />
 
         <View style={styles.sheetActions}>
-          <PressScale onPress={closePhotoConfirm} disabled={busy}>
+          <DiaryPressable onPress={closePhotoConfirm} disabled={busy}>
             <View style={styles.ghostBtn}>
               <Text style={[styles.ghostBtnText, { color: theme.colors.primary }]}>Cancel</Text>
             </View>
-          </PressScale>
-          <PressScale onPress={() => void sendConfirmedPhoto()} disabled={busy || !photoUris.length}>
+          </DiaryPressable>
+          <DiaryPressable onPress={() => void sendConfirmedPhoto()} disabled={busy || !photoUris.length}>
             <View style={styles.primaryBtn}>
               <LinearGradient colors={['#4F46E5', '#4338CA']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={StyleSheet.absoluteFill} />
               <Text style={styles.primaryBtnText}>
                 {busy ? busyLabel : photoTargets.length > 0 ? `Send to ${photoTargets.length + 1} classes` : 'Send Photo Diary'}
               </Text>
             </View>
-          </PressScale>
+          </DiaryPressable>
         </View>
       </Sheet>
 
@@ -2003,7 +2079,7 @@ export default function StaffDiary() {
       >
         {activePhotoUri ? (
           <Pressable onPress={() => openPhotoViewer(photoUris, Math.min(photoIndex, photoUris.length - 1))} style={styles.photoFrame}>
-            <Image source={{ uri: activePhotoUri }} style={styles.uploadPreview} resizeMode="cover" />
+            <Image source={{ uri: activePhotoUri }} style={styles.uploadPreview} resizeMode="cover" fadeDuration={0} />
             {photoUris.length > 1 ? (
               <View style={styles.photoCountBadge}>
                 <Text style={styles.photoCountText}>{photoUris.length} pages</Text>
@@ -2082,22 +2158,22 @@ export default function StaffDiary() {
         {ocrMessage ? <Text style={[styles.warnText, { color: theme.colors.textSecondary }]}>{ocrMessage}</Text> : null}
 
         <View style={styles.sheetActions}>
-          <PressScale onPress={() => void sendExtractedHomework(true)} disabled={busy || !photoUris.length}>
+          <DiaryPressable onPress={() => void sendExtractedHomework(true)} disabled={busy || !photoUris.length}>
             <View style={styles.primaryBtn}>
               <LinearGradient colors={['#4F46E5', '#4338CA']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={StyleSheet.absoluteFill} />
               <Text style={styles.primaryBtnText}>{busy ? 'Sending…' : 'Send text and photo'}</Text>
             </View>
-          </PressScale>
-          <PressScale onPress={() => void sendExtractedHomework(false)} disabled={busy}>
+          </DiaryPressable>
+          <DiaryPressable onPress={() => void sendExtractedHomework(false)} disabled={busy}>
             <View style={styles.ghostBtn}>
               <Text style={[styles.ghostBtnText, { color: theme.colors.primary }]}>Send text only</Text>
             </View>
-          </PressScale>
-          <PressScale onPress={() => setPhotoConfirmOpen(true)} disabled={busy}>
+          </DiaryPressable>
+          <DiaryPressable onPress={() => setPhotoConfirmOpen(true)} disabled={busy}>
             <View style={styles.ghostBtn}>
               <Text style={[styles.ghostBtnText, { color: theme.colors.primary }]}>Send original photo instead</Text>
             </View>
-          </PressScale>
+          </DiaryPressable>
         </View>
       </Sheet>
 
@@ -2122,11 +2198,11 @@ export default function StaffDiary() {
         </Text>
         {ocrMessage ? <Text style={[styles.warnText, { color: theme.colors.textSecondary }]}>{ocrMessage}</Text> : null}
         <View style={styles.sheetActions}>
-          <PressScale onPress={() => void startVoice()}><View style={styles.ghostBtn}><Text style={[styles.ghostBtnText, { color: theme.colors.primary }]}>Speak Again</Text></View></PressScale>
-          <PressScale onPress={() => { setManualContent(previewContent || voiceText); setManualOpen(true); }}><View style={styles.ghostBtn}><Text style={[styles.ghostBtnText, { color: theme.colors.primary }]}>Edit Text</Text></View></PressScale>
-          <PressScale onPress={() => void publishNow({ content: previewContent || voiceText, extraction, entrySource: 'VOICE' })}>
+          <DiaryPressable onPress={() => void startVoice()}><View style={styles.ghostBtn}><Text style={[styles.ghostBtnText, { color: theme.colors.primary }]}>Speak Again</Text></View></DiaryPressable>
+          <DiaryPressable onPress={() => { setManualContent(previewContent || voiceText); setManualOpen(true); }}><View style={styles.ghostBtn}><Text style={[styles.ghostBtnText, { color: theme.colors.primary }]}>Edit Text</Text></View></DiaryPressable>
+          <DiaryPressable onPress={() => void publishNow({ content: previewContent || voiceText, extraction, entrySource: 'VOICE' })}>
             <View style={styles.primaryBtn}><Text style={styles.primaryBtnText}>Send Voice Diary</Text></View>
-          </PressScale>
+          </DiaryPressable>
         </View>
       </Sheet>
 
@@ -2163,9 +2239,9 @@ export default function StaffDiary() {
           {renderTemplateContent(templatePrompt?.content || '', templateValues)}
         </Text>
 
-        <PressScale onPress={() => void sendTemplatePrompt()} disabled={busy}>
+        <DiaryPressable onPress={() => void sendTemplatePrompt()} disabled={busy}>
           <View style={styles.primaryBtn}><Text style={styles.primaryBtnText}>{busy ? 'Sending…' : 'Send Homework'}</Text></View>
-        </PressScale>
+        </DiaryPressable>
       </Sheet>
 
       {/* ========================================================================= */}
@@ -2183,7 +2259,7 @@ export default function StaffDiary() {
           const isSelected = current?.class_section_id === item.class_section_id;
           const isPosted = postedClassIds.has(item.class_section_id);
           return (
-            <PressScale
+            <DiaryPressable
               key={item.assignment_id}
               onPress={() => {
                 setCurrent({
@@ -2217,7 +2293,7 @@ export default function StaffDiary() {
                   </View>
                 )}
               </View>
-            </PressScale>
+            </DiaryPressable>
           );
         })}
       </Sheet>
@@ -2235,7 +2311,7 @@ export default function StaffDiary() {
         {assignments.map((item) => {
           const selected = selectedTargets.includes(item.class_section_id);
           return (
-            <PressScale
+            <DiaryPressable
               key={`send-${item.assignment_id}`}
               onPress={() => {
                 setSelectedTargets((prev) => selected ? prev.filter((id) => id !== item.class_section_id) : [...prev, item.class_section_id]);
@@ -2247,16 +2323,16 @@ export default function StaffDiary() {
                   {item.class_name}{item.section_name} • {item.subject_name}
                 </Text>
               </View>
-            </PressScale>
+            </DiaryPressable>
           );
         })}
-        <PressScale onPress={() => void sendToClasses()} disabled={busy || selectedTargets.length === 0}>
+        <DiaryPressable onPress={() => void sendToClasses()} disabled={busy || selectedTargets.length === 0}>
           <View style={[styles.primaryBtn, { marginTop: 12 }]}>
             <Text style={styles.primaryBtnText}>
               {busy ? 'Sending…' : `Send to ${selectedTargets.length} Classes`}
             </Text>
           </View>
-        </PressScale>
+        </DiaryPressable>
       </Sheet>
 
       {/* ========================================================================= */}
@@ -2265,21 +2341,21 @@ export default function StaffDiary() {
       <Sheet visible={moreTemplates} onClose={() => setMoreTemplates(false)} isDark={isDark} title="All Templates" subtitle="Pick a pre-made template">
         {myTemplates.length > 0 && <Text style={[styles.reviewLabel, { color: theme.colors.textTertiary }]}>My Templates</Text>}
         {myTemplates.map((item) => (
-          <PressScale key={`mine-${item.id}`} onPress={() => { setMoreTemplates(false); void applyTemplate(item); }}>
+          <DiaryPressable key={`mine-${item.id}`} onPress={() => { setMoreTemplates(false); void applyTemplate(item); }}>
             <View style={styles.pickerRow}><Text style={[styles.reviewBody, { color: theme.colors.textStrong }]}>{item.name}</Text></View>
-          </PressScale>
+          </DiaryPressable>
         ))}
         {schoolTemplates.length > 0 && <Text style={[styles.reviewLabel, { color: theme.colors.textTertiary, marginTop: 8 }]}>School Templates</Text>}
         {schoolTemplates.map((item) => (
-          <PressScale key={`school-${item.id}`} onPress={() => { setMoreTemplates(false); void applyTemplate(item); }}>
+          <DiaryPressable key={`school-${item.id}`} onPress={() => { setMoreTemplates(false); void applyTemplate(item); }}>
             <View style={styles.pickerRow}><Text style={[styles.reviewBody, { color: theme.colors.textStrong }]}>{item.name}</Text></View>
-          </PressScale>
+          </DiaryPressable>
         ))}
         <Text style={[styles.reviewLabel, { color: theme.colors.textTertiary, marginTop: 8 }]}>Standard Templates</Text>
         {templates.filter((item) => !myTemplates.some((mine) => mine.id === item.id) && !schoolTemplates.some((school) => school.id === item.id)).map((item) => (
-          <PressScale key={`more-${item.id}`} onPress={() => { setMoreTemplates(false); void applyTemplate(item); }}>
+          <DiaryPressable key={`more-${item.id}`} onPress={() => { setMoreTemplates(false); void applyTemplate(item); }}>
             <View style={styles.pickerRow}><Text style={[styles.reviewBody, { color: theme.colors.textStrong }]}>{item.name}</Text></View>
-          </PressScale>
+          </DiaryPressable>
         ))}
       </Sheet>
 
@@ -2288,7 +2364,7 @@ export default function StaffDiary() {
       {/* ========================================================================= */}
       <Sheet visible={copyFromOpen} onClose={() => setCopyFromOpen(false)} isDark={isDark} title="Copy Previous Entry" subtitle={`Copy into ${classLabel(current)}`}>
         {recent.map((item) => (
-          <PressScale key={`copy-${item.id}`} onPress={() => {
+          <DiaryPressable key={`copy-${item.id}`} onPress={() => {
             setReuseSource(item);
             setEditingEntryId(null);
             setManualTitle(item.title || '');
@@ -2302,7 +2378,7 @@ export default function StaffDiary() {
               <Text style={[styles.recentMeta, { color: theme.colors.textTertiary }]}>{relativeDayLabel(toDateKey(item.entry_date))} • {item.class_name}{item.section_name} {item.subject_name}</Text>
               <Text style={[styles.reviewBody, { color: theme.colors.textStrong }]} numberOfLines={2}>{item.content || item.title}</Text>
             </View>
-          </PressScale>
+          </DiaryPressable>
         ))}
       </Sheet>
 
@@ -2314,7 +2390,7 @@ export default function StaffDiary() {
           {viewEntry ? `${relativeDayLabel(toDateKey(viewEntry.entry_date))} • ${viewEntry.class_name || ''}${viewEntry.section_name || ''} ${viewEntry.subject_name || ''}` : ''}
         </Text>
         <Text style={[styles.reviewBody, { color: theme.colors.textStrong, marginVertical: 12 }]}>{viewEntry && 'content' in viewEntry ? String(viewEntry.content || '') : ''}</Text>
-        <PressScale onPress={() => { if (viewEntry) void reuseEntry(viewEntry, 'reuse'); }}><View style={styles.primaryBtn}><Text style={styles.primaryBtnText}>Reuse This Entry</Text></View></PressScale>
+        <DiaryPressable onPress={() => { if (viewEntry) void reuseEntry(viewEntry, 'reuse'); }}><View style={styles.primaryBtn}><Text style={styles.primaryBtnText}>Reuse This Entry</Text></View></DiaryPressable>
       </Sheet>
 
       {/* ========================================================================= */}
@@ -2328,7 +2404,7 @@ export default function StaffDiary() {
           placeholder="e.g. Corrections + Parent Signature"
           style={[styles.inputBox, { backgroundColor: isDark ? '#1C2638' : '#FFFFFF', color: theme.colors.textStrong, marginBottom: 14 }]}
         />
-        <PressScale onPress={() => void saveCustomTemplate()}><View style={styles.primaryBtn}><Text style={styles.primaryBtnText}>Save Template</Text></View></PressScale>
+        <DiaryPressable onPress={() => void saveCustomTemplate()}><View style={styles.primaryBtn}><Text style={styles.primaryBtnText}>Save Template</Text></View></DiaryPressable>
       </Sheet>
 
       {/* ========================================================================= */}
@@ -2338,7 +2414,7 @@ export default function StaffDiary() {
         {classTeacherSections.length === 0 ? (
           <Text style={[styles.reviewBody, { color: theme.colors.textSecondary }]}>No homeroom class is assigned to this login.</Text>
         ) : classTeacherSections.map((item) => (
-          <PressScale key={item.class_section_id} onPress={() => {
+          <DiaryPressable key={item.class_section_id} onPress={() => {
             setClassDiaryClass(item);
             setClassDiaryPickerOpen(false);
             setClassDiarySourceOpen(true);
@@ -2349,7 +2425,7 @@ export default function StaffDiary() {
               </View>
               <Ionicons name="chevron-forward" size={16} color={theme.colors.textTertiary} />
             </View>
-          </PressScale>
+          </DiaryPressable>
         ))}
       </Sheet>
 
@@ -2369,25 +2445,25 @@ export default function StaffDiary() {
         </View>
         <View style={styles.sheetActions}>
           {Platform.OS === 'web' ? (
-            <PressScale onPress={() => classDiaryClass && startClassDiaryCapture(classDiaryClass, true)} disabled={!classDiaryClass || busy}>
+            <DiaryPressable onPress={() => classDiaryClass && startClassDiaryCapture(classDiaryClass, true)} disabled={!classDiaryClass || busy}>
               <View style={styles.primaryBtn}>
                 <LinearGradient colors={['#4F46E5', '#4338CA']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={StyleSheet.absoluteFill} />
                 <Text style={styles.primaryBtnText}>Choose photo</Text>
               </View>
-            </PressScale>
+            </DiaryPressable>
           ) : (
             <>
-              <PressScale onPress={() => classDiaryClass && startClassDiaryCapture(classDiaryClass, false)} disabled={!classDiaryClass || busy}>
+              <DiaryPressable onPress={() => classDiaryClass && startClassDiaryCapture(classDiaryClass, false)} disabled={!classDiaryClass || busy}>
                 <View style={styles.primaryBtn}>
                   <LinearGradient colors={['#4F46E5', '#4338CA']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={StyleSheet.absoluteFill} />
                   <Text style={styles.primaryBtnText}>Take photo</Text>
                 </View>
-              </PressScale>
-              <PressScale onPress={() => classDiaryClass && startClassDiaryCapture(classDiaryClass, true)} disabled={!classDiaryClass || busy}>
+              </DiaryPressable>
+              <DiaryPressable onPress={() => classDiaryClass && startClassDiaryCapture(classDiaryClass, true)} disabled={!classDiaryClass || busy}>
                 <View style={styles.ghostBtn}>
                   <Text style={[styles.ghostBtnText, { color: theme.colors.primary }]}>Choose from gallery</Text>
                 </View>
-              </PressScale>
+              </DiaryPressable>
             </>
           )}
         </View>
@@ -2405,7 +2481,7 @@ export default function StaffDiary() {
       >
         {classDiaryImage ? (
           <Pressable onPress={() => openPhotoViewer([classDiaryImage])} style={styles.photoFrame}>
-            <Image source={{ uri: classDiaryImage }} style={styles.uploadPreview} resizeMode="cover" />
+            <Image source={{ uri: classDiaryImage }} style={styles.uploadPreview} resizeMode="cover" fadeDuration={0} />
             <View style={styles.photoCountBadge}>
               <Text style={styles.photoCountText}>Tap to enlarge</Text>
             </View>
@@ -2418,11 +2494,11 @@ export default function StaffDiary() {
           return (
             <View key={`${item.subject}-${index}`} style={[styles.classEntryCard, !included && { opacity: 0.5 }, { borderColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(148,163,184,0.28)', backgroundColor: isDark ? 'rgba(255,255,255,0.03)' : '#F8FAFC' }]}>
               <View style={styles.classEntryHead}>
-                <PressScale onPress={() => {
+                <DiaryPressable onPress={() => {
                   setClassDiaryEntries((prev) => prev.map((row, rowIndex) => (rowIndex === index ? { ...row, selected: row.selected === false } : row)));
                 }}>
                   <Ionicons name={included ? 'checkbox' : 'square-outline'} size={22} color={included ? entryStyle.color : theme.colors.textTertiary} />
-                </PressScale>
+                </DiaryPressable>
                 <View style={{ flex: 1, minWidth: 0 }}>
                   <Text style={[styles.reviewLabel, { color: entryStyle.color, marginBottom: 0 }]}>
                     {(item.unknown ? 'Unknown subject' : item.subject).toUpperCase()}
@@ -2432,9 +2508,9 @@ export default function StaffDiary() {
                   </Text>
                 </View>
                 {item.unknown ? null : (
-                  <PressScale onPress={() => setEditClassIndex(index)}>
+                  <DiaryPressable onPress={() => setEditClassIndex(index)}>
                     <Text style={[styles.linkBtn, { color: theme.colors.primary }]}>Edit</Text>
-                  </PressScale>
+                  </DiaryPressable>
                 )}
               </View>
               <Text style={[styles.reviewBody, { color: theme.colors.textStrong, marginBottom: 0 }]}>
@@ -2446,61 +2522,61 @@ export default function StaffDiary() {
               {item.unknown ? (
                 <View style={styles.chipWrap}>
                   {classDiarySubjects.map((subject) => (
-                    <PressScale key={subject.id} onPress={() => {
+                    <DiaryPressable key={subject.id} onPress={() => {
                       setClassDiaryEntries((prev) => prev.map((row, rowIndex) => (rowIndex === index ? { ...row, subject: subject.name, subject_id: subject.id, unknown: false, selected: true } : row)));
                     }}>
                       <View style={[styles.templateChip, { backgroundColor: isDark ? '#161E2E' : '#FFFFFF', borderColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(148,163,184,0.22)' }]}>
                         <Text style={[styles.templateChipText, { color: theme.colors.textStrong }]}>{subject.name}</Text>
                       </View>
-                    </PressScale>
+                    </DiaryPressable>
                   ))}
                 </View>
               ) : null}
             </View>
           );
         })}
-        <PressScale onPress={() => void publishClassDiaryNow(false)} disabled={busy || selectedClassDiaryCount === 0}>
+        <DiaryPressable onPress={() => void publishClassDiaryNow(false)} disabled={busy || selectedClassDiaryCount === 0}>
           <View style={styles.primaryBtn}>
             <LinearGradient colors={['#4F46E5', '#4338CA']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={StyleSheet.absoluteFill} />
             <Text style={styles.primaryBtnText}>
               {busy ? 'Publishing…' : `Publish ${selectedClassDiaryCount} subject${selectedClassDiaryCount === 1 ? '' : 's'}`}
             </Text>
           </View>
-        </PressScale>
-        <PressScale onPress={confirmSendOriginalClassDiary} disabled={busy}>
+        </DiaryPressable>
+        <DiaryPressable onPress={confirmSendOriginalClassDiary} disabled={busy}>
           <View style={[styles.ghostBtn, { marginTop: 8 }]}>
             <Text style={[styles.ghostBtnText, { color: theme.colors.primary }]}>Send original photo</Text>
           </View>
-        </PressScale>
+        </DiaryPressable>
       </Sheet>
 
       <Sheet visible={classDiaryFailedOpen && !photoEditor && !photoViewer} onClose={() => setClassDiaryFailedOpen(false)} isDark={isDark} title="Could not read the board" subtitle={classDiaryMessage || 'Send the photo as it is, or type the homework'}>
         {classDiaryImage ? (
           <Pressable onPress={() => openPhotoViewer([classDiaryImage])}>
-            <Image source={{ uri: classDiaryImage }} style={styles.uploadPreview} resizeMode="cover" />
+            <Image source={{ uri: classDiaryImage }} style={styles.uploadPreview} resizeMode="cover" fadeDuration={0} />
           </Pressable>
         ) : null}
         <View style={styles.sheetActions}>
-          <PressScale onPress={confirmSendOriginalClassDiary} disabled={busy}>
+          <DiaryPressable onPress={confirmSendOriginalClassDiary} disabled={busy}>
             <View style={styles.primaryBtn}>
               <Text style={styles.primaryBtnText}>Send original photo</Text>
             </View>
-          </PressScale>
-          <PressScale onPress={() => classDiaryClass && void captureClassDiary(classDiaryClass, false)} disabled={busy}>
+          </DiaryPressable>
+          <DiaryPressable onPress={() => classDiaryClass && void captureClassDiary(classDiaryClass, false)} disabled={busy}>
             <View style={styles.ghostBtn}>
               <Text style={[styles.ghostBtnText, { color: theme.colors.primary }]}>Take another photo</Text>
             </View>
-          </PressScale>
-          <PressScale onPress={() => classDiaryClass && void captureClassDiary(classDiaryClass, true)} disabled={busy}>
+          </DiaryPressable>
+          <DiaryPressable onPress={() => classDiaryClass && void captureClassDiary(classDiaryClass, true)} disabled={busy}>
             <View style={styles.ghostBtn}>
               <Text style={[styles.ghostBtnText, { color: theme.colors.primary }]}>Choose a different photo</Text>
             </View>
-          </PressScale>
-          <PressScale onPress={() => { setClassDiaryFailedOpen(false); setManualOpen(true); }}>
+          </DiaryPressable>
+          <DiaryPressable onPress={() => { setClassDiaryFailedOpen(false); setManualOpen(true); }}>
             <View style={styles.ghostBtn}>
               <Text style={[styles.ghostBtnText, { color: theme.colors.primary }]}>Type it instead</Text>
             </View>
-          </PressScale>
+          </DiaryPressable>
         </View>
       </Sheet>
 
@@ -2526,9 +2602,9 @@ export default function StaffDiary() {
               onChangeText={(text) => setClassDiaryEntries((prev) => prev.map((row, index) => index === editClassIndex ? { ...row, chapter: text } : row))}
               style={[styles.inputBox, { backgroundColor: isDark ? '#1C2638' : '#FFFFFF', color: theme.colors.textStrong }]}
             />
-            <PressScale onPress={() => setEditClassIndex(null)}>
+            <DiaryPressable onPress={() => setEditClassIndex(null)}>
               <View style={[styles.primaryBtn, { marginTop: 12 }]}><Text style={styles.primaryBtnText}>Done</Text></View>
-            </PressScale>
+            </DiaryPressable>
           </>
         ) : null}
       </Sheet>
@@ -2536,7 +2612,7 @@ export default function StaffDiary() {
       {busy && !uploadSheetOpen ? (
         <View style={styles.busyOverlay}>
           <View style={[styles.busyCard, clayCard(isDark, 'lg')]}>
-            <LogoLoader size={48} color={theme.colors.primary} />
+            <ActivityIndicator size="large" color={theme.colors.primary} />
             <Text style={[styles.busyTitle, { color: isDark ? '#F8FAFC' : '#0F172A' }]}>{busyLabel}</Text>
             <Text style={[styles.busyHint, { color: theme.colors.textSecondary }]}>
               Keep this screen open. It will finish on its own.
@@ -2552,7 +2628,7 @@ export default function StaffDiary() {
         onSave={saveEditedPage}
         onCancel={() => setPhotoEditor(null)}
       /> : null}
-      {photoViewer ? <DiaryPhotoViewer photos={photoViewer.photos} initialIndex={photoViewer.index} onClose={() => setPhotoViewer(null)} /> : null}
+      {photoViewer ? <DiaryPhotoViewer photos={photoViewer.photos} initialIndex={photoViewer.index} reduceMotion onClose={() => setPhotoViewer(null)} /> : null}
     </View>
   );
 }
@@ -2618,7 +2694,7 @@ function Sheet({
   return (
     <Modal
       transparent
-      animationType="fade"
+      animationType="none"
       visible
       onRequestClose={requestClose}
       statusBarTranslucent
@@ -2633,8 +2709,7 @@ function Sheet({
           style={sheetStyles.kav}
           pointerEvents="box-none"
         >
-          <Animated.View
-            entering={SlideInDown.springify().damping(24).stiffness(320)}
+          <View
             style={[
               sheetStyles.card,
               {
@@ -2683,7 +2758,7 @@ function Sheet({
                     </Text>
                   ) : null}
                 </View>
-                <PressScale onPress={requestClose} disabled={closeDisabled}>
+                <DiaryPressable onPress={requestClose} disabled={closeDisabled}>
                   <View
                     style={[
                       sheetStyles.closeBtn,
@@ -2692,7 +2767,7 @@ function Sheet({
                   >
                     <Ionicons name="close" size={18} color={isDark ? '#CBD5E1' : '#475569'} />
                   </View>
-                </PressScale>
+                </DiaryPressable>
               </View>
             ) : null}
 
@@ -2711,6 +2786,7 @@ function Sheet({
             {/* Native Keyboard-Aware Scrollable Body */}
             {Platform.OS === 'web' ? (
               <TourScrollView
+                {...diaryScrollMotion}
                 showsVerticalScrollIndicator={false}
                 keyboardShouldPersistTaps="handled"
                 bounces={false}
@@ -2720,6 +2796,7 @@ function Sheet({
               </TourScrollView>
             ) : (
               <KeyboardAwareScrollView
+                {...diaryScrollMotion}
                 showsVerticalScrollIndicator={false}
                 keyboardShouldPersistTaps="handled"
                 bounces={false}
@@ -2730,62 +2807,10 @@ function Sheet({
                 {children}
               </KeyboardAwareScrollView>
             )}
-          </Animated.View>
+          </View>
         </KeyboardAvoidingView>
       </View>
     </Modal>
-  );
-}
-
-function HomeworkDayList({
-  theme, isDark, styles, diaryEntries, displayYmd, onEdit, renderDeleteAction, onOpenPhoto, labels,
-}: {
-  theme: Theme; isDark: boolean; styles: ReturnType<typeof getStyles>;
-  diaryEntries: DiaryEntry[]; displayYmd: string;
-  onEdit: (entry: DiaryEntry) => void; renderDeleteAction: (entry: DiaryEntry) => React.ReactNode;
-  onOpenPhoto: (photos: string[]) => void;
-  labels: Record<string, string>;
-}) {
-  const items = diaryEntries.filter((e) => e.entry_date === displayYmd);
-  if (items.length === 0) {
-    return (
-      <View style={[styles.emptyRecent, clayCard(isDark, 'sm')]}>
-        <ClaySheen isDark={isDark} radius={Radii.xl} />
-        <View style={[styles.emptyIcon, { backgroundColor: isDark ? 'rgba(79,70,229,0.16)' : '#EEF2FF' }]}>
-          <Ionicons name="book-outline" size={22} color={theme.colors.primary} />
-        </View>
-        <Text style={[styles.emptyTitle, { color: theme.colors.textStrong }]}>{labels.emptyTitle}</Text>
-        <Text style={[styles.emptyText, { color: theme.colors.textSecondary, textAlign: 'center' }]}>{labels.noHomework}</Text>
-      </View>
-    );
-  }
-  return (
-    <View style={styles.listContainer}>
-      {items.map((item) => {
-        const ss = getSubjectStyle(item.subject_name);
-        return (
-          <View key={item.id} style={[styles.postCard, clayCard(isDark, 'sm')]}>
-            <View style={[styles.postAccent, { backgroundColor: ss.color }]} />
-            <View style={styles.postBody}>
-              <Text style={[styles.postClass, { color: ss.color }]}>{item.class_name}-{item.section_name} • {item.subject_name}</Text>
-              <Text style={[styles.postTitle, { color: theme.colors.textStrong }]}>{diaryDisplayTitle(item)}</Text>
-              {normalizeDiaryAttachments(item.attachments)[0] ? (
-                <Pressable onPress={() => onOpenPhoto(normalizeDiaryAttachments(item.attachments))}>
-                  <Image source={{ uri: normalizeDiaryAttachments(item.attachments)[0] }} style={styles.recentPhoto} />
-                </Pressable>
-              ) : null}
-              {isPhotoFallbackContent(diaryDisplayContent(item)) && normalizeDiaryAttachments(item.attachments).length > 0 ? null : (
-                <Text style={[styles.postContent, { color: theme.colors.textSecondary }]} numberOfLines={3}>{diaryDisplayContent(item)}</Text>
-              )}
-              <View style={styles.actionRow}>
-                <PressScale onPress={() => onEdit(item)}><Text style={[styles.editText, { color: theme.colors.primary }]}>{labels.edit}</Text></PressScale>
-                {renderDeleteAction(item)}
-              </View>
-            </View>
-          </View>
-        );
-      })}
-    </View>
   );
 }
 
@@ -3240,7 +3265,7 @@ const getStyles = (theme: Theme, isDark: boolean, isWide: boolean) => StyleSheet
   ghostBtnText: { fontSize: 14.5, fontWeight: '800' },
   pickerRow: { minHeight: 48, flexDirection: 'row', alignItems: 'center', paddingVertical: 8, paddingHorizontal: 4, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: 'rgba(148,163,184,0.25)' },
   postedBadge: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 8, paddingVertical: 2, borderRadius: Radii.pill, backgroundColor: 'rgba(5,150,105,0.12)' },
-  listContainer: { gap: 12 },
+  todayFeedFooter: { paddingTop: Spacing.md },
   postCard: { flexDirection: 'row', overflow: 'hidden' },
   postAccent: { width: 4 },
   postBody: { flex: 1, padding: 14 },

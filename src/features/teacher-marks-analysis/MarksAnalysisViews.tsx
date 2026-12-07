@@ -1,9 +1,10 @@
-import React, { memo } from 'react';
+import React, { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { FlatList, Pressable, StyleSheet, Text, View, useWindowDimensions, type ListRenderItem } from 'react-native';
+import { useReducedMotion } from 'react-native-reanimated';
 import { examCategoryFor } from '@/src/constants/examCategories';
 import { Radii, SettingsDesign, Spacing, Typography, type Theme } from '@/src/theme/themes';
-import type { AnalysisMark, ExamStudentMark, StudentAssessment } from '@/src/services/teacherMarksAnalysisService';
+import type { AnalysisMark, ExamStudentMark, MarkComparison, StudentAssessment } from '@/src/services/teacherMarksAnalysisService';
 
 const numberFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
 const dateFormat = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
@@ -41,12 +42,30 @@ const labels: Record<AnalysisMark['state'], string> = {
   pending: 'Pending', exempt: 'Exempt', withheld: 'Withheld', invalid: 'Needs review',
 };
 
+const outcomes = [
+  { key: 'met', label: 'Met pass mark', tone: 'positive' },
+  { key: 'below', label: 'Below pass mark', tone: 'negative' },
+  { key: 'missing', label: 'Needs marks', tone: 'caution' },
+  { key: 'absent', label: 'Absent', tone: 'textSecondary' },
+  { key: 'other', label: 'Other statuses', tone: 'accent' },
+] as const;
+type MarkOutcome = typeof outcomes[number]['key'];
+
+export function markOutcome(mark: AnalysisMark): MarkOutcome {
+  if (mark.meets_pass_mark === true) return 'met';
+  if (mark.meets_pass_mark === false) return 'below';
+  if (mark.state === 'absent' || mark.state === 'medical_absence') return 'absent';
+  if (['unsubmitted', 'pending', 'invalid'].includes(mark.state)) return 'missing';
+  return 'other';
+}
+
 export function MarkStatus({ mark, palette, styles }: {
   mark: AnalysisMark; palette: AnalysisPalette; styles: AnalysisStyles;
 }) {
-  const below = mark.meets_pass_mark === false;
-  const met = mark.meets_pass_mark === true;
-  const missing = ['unsubmitted', 'pending', 'invalid'].includes(mark.state);
+  const outcome = markOutcome(mark);
+  const below = outcome === 'below';
+  const met = outcome === 'met';
+  const missing = outcome === 'missing';
   const label = below ? 'Below pass mark' : met ? 'Met pass mark' : labels[mark.state];
   const color = below ? palette.negative : met ? palette.positive : missing ? palette.caution : palette.textSecondary;
   const backgroundColor = below ? palette.negativeSurface : met ? palette.positiveSurface : missing ? palette.cautionSurface : palette.background;
@@ -102,11 +121,51 @@ export function MetricStrip({ items, styles }: {
   );
 }
 
+export function OutcomeBreakdown({ marks, palette, styles }: {
+  marks: AnalysisMark[]; palette: AnalysisPalette; styles: AnalysisStyles;
+}) {
+  const counts = { met: 0, below: 0, missing: 0, absent: 0, other: 0 };
+  for (const mark of marks) counts[markOutcome(mark)]++;
+  const items = outcomes.filter(({ key }) => key !== 'other' || counts.other > 0);
+  return (
+    <View style={styles.panel}>
+      <Text accessibilityRole="header" style={styles.title}>Result breakdown</Text>
+      <View style={styles.breakdownBar} importantForAccessibility="no-hide-descendants">
+        {items.filter(({ key }) => counts[key] > 0).map(({ key, tone }) => (
+          <View key={key} style={{ flex: counts[key], backgroundColor: palette[tone] }} />
+        ))}
+      </View>
+      <View style={styles.breakdownLegend}>
+        {items.map(({ key, label, tone }) => (
+          <View key={key} style={styles.breakdownItem}>
+            <View style={[styles.legendDot, { backgroundColor: palette[tone] }]} />
+            <Text style={styles.caption}>{label} <Text style={styles.breakdownCount}>{counts[key]}</Text></Text>
+          </View>
+        ))}
+      </View>
+    </View>
+  );
+}
+
+export function ScoreChange({ comparison, palette, styles }: {
+  comparison: Partial<MarkComparison>; palette: AnalysisPalette; styles: AnalysisStyles;
+}) {
+  const { change, previous } = comparison;
+  if (change == null || !previous) return null;
+  const color = change === 0 ? palette.textSecondary : change > 0 ? palette.positive : palette.negative;
+  return (
+    <View style={styles.change}>
+      <Ionicons name={change > 0 ? 'arrow-up' : change < 0 ? 'arrow-down' : 'remove'} color={color} size={14} />
+      <Text style={[styles.caption, { color, flexShrink: 1 }]}>
+        {change > 0 ? '+' : ''}{markNumber(change)} pp vs {previous.exam_name} ({markPercent(previous.percentage)})
+      </Text>
+    </View>
+  );
+}
+
 export const ExamStudentRow = memo(function ExamStudentRow({ student, maximum, onSelect, palette, styles }: {
   student: ExamStudentMark; maximum: number; onSelect: (id: string) => void; palette: AnalysisPalette; styles: AnalysisStyles;
 }) {
-  const { change, previous } = student;
-  const changeColor = change == null || change === 0 ? palette.textSecondary : change > 0 ? palette.positive : palette.negative;
   return (
     <Pressable accessibilityRole="button" accessibilityHint="Opens this student's subject history"
       onPress={() => onSelect(student.student_id)}
@@ -124,14 +183,7 @@ export const ExamStudentRow = memo(function ExamStudentRow({ student, maximum, o
       </View>
       <View style={styles.rowMeta}>
         <MarkStatus mark={student} palette={palette} styles={styles} />
-        {previous && change != null && (
-          <View style={styles.change}>
-            <Ionicons name={change > 0 ? 'arrow-up' : change < 0 ? 'arrow-down' : 'remove'} color={changeColor} size={14} />
-            <Text style={[styles.caption, { color: changeColor, flexShrink: 1 }]}>
-              {change > 0 ? '+' : ''}{markNumber(change)} pp vs {previous.exam_name}
-            </Text>
-          </View>
-        )}
+        <ScoreChange comparison={student} palette={palette} styles={styles} />
       </View>
     </Pressable>
   );
@@ -145,13 +197,12 @@ export const AssessmentRow = memo(function AssessmentRow({ assessment, palette, 
   assessment: StudentAssessment; palette: AnalysisPalette; styles: AnalysisStyles;
 }) {
   const { exam, components } = assessment;
-  const subtitle = [examTypeName(exam.type), examDate(exam.date)].filter(Boolean).join(' · ');
   return (
     <View style={[styles.panel, styles.row]}>
       <View style={styles.rowTop}>
         <View style={styles.nameBlock}>
           <Text style={styles.title}>{exam.name}</Text>
-          <Text style={styles.caption}>{subtitle}</Text>
+          <Text style={styles.caption}>{examDate(exam.date) ?? 'Exam date unavailable'}</Text>
         </View>
         <View style={styles.scoreBlock}>
           <Text style={styles.score}>{assessment.score == null ? '—' : `${markNumber(assessment.score)} / ${markNumber(assessment.max_marks)}`}</Text>
@@ -161,6 +212,7 @@ export const AssessmentRow = memo(function AssessmentRow({ assessment, palette, 
       <View style={styles.rowMeta}>
         <MarkStatus mark={assessment} palette={palette} styles={styles} />
         <Text style={styles.caption}>Pass mark {markNumber(assessment.passing_marks)}</Text>
+        <ScoreChange comparison={assessment} palette={palette} styles={styles} />
       </View>
       {components.length > 0 && (
         <View style={styles.components}>
@@ -176,33 +228,106 @@ export const AssessmentRow = memo(function AssessmentRow({ assessment, palette, 
   );
 });
 
-export function ProgressChart({ assessed, styles }: { assessed: StudentAssessment[]; styles: AnalysisStyles }) {
-  const recent = assessed.slice(-6);
-  const spoken = recent.map(({ exam, percentage }) => `${exam.name} ${markPercent(percentage)}`).join(', ');
-  const hasUndatedExam = recent.some(({ exam }) => !exam.date);
+const chartTrackHeight = 120;
+const minimumChartColumnWidth = 80;
+const chartKey = (entry: StudentAssessment) => entry.exam.id;
+
+export function ProgressChart({ assessed, palette, styles }: {
+  assessed: StudentAssessment[]; palette: AnalysisPalette; styles: AnalysisStyles;
+}) {
+  const { fontScale } = useWindowDimensions();
+  const reduceMotion = useReducedMotion();
+  const list = useRef<FlatList<StudentAssessment>>(null);
+  const offset = useRef(0);
+  const [viewportWidth, setViewportWidth] = useState(0);
+  const [edge, setEdge] = useState<'start' | 'middle' | 'end'>('start');
+  const minColumnWidth = Math.ceil(minimumChartColumnWidth * Math.max(1, fontScale));
+  const columnsPerPage = Math.max(1, Math.floor(viewportWidth / minColumnWidth));
+  const visibleColumns = Math.max(1, Math.min(columnsPerPage, assessed.length));
+  const columnWidth = Math.max(minColumnWidth, viewportWidth / visibleColumns);
+  const maxOffset = Math.max(0, columnWidth * assessed.length - viewportWidth);
+  const overflow = viewportWidth > 0 && maxOffset > 1;
+  const labelHeight = Math.ceil(Typography.caption.lineHeight * fontScale);
+  const viewportHeight = chartTrackHeight + 3 * labelHeight + 2 * Spacing.xxs + Spacing.sm;
+  const latest = assessed.at(-1);
+  const hasUndatedExam = assessed.some(({ exam }) => !exam.date);
+
+  const updateOffset = useCallback((x: number) => {
+    offset.current = Math.max(0, Math.min(x, maxOffset));
+    setEdge(offset.current <= 1 ? 'start' : maxOffset - offset.current <= 1 ? 'end' : 'middle');
+  }, [maxOffset]);
+
+  useEffect(() => {
+    if (offset.current > maxOffset) list.current?.scrollToOffset({ offset: maxOffset, animated: false });
+    updateOffset(offset.current);
+  }, [maxOffset, updateOffset]);
+
+  const move = (direction: -1 | 1) => {
+    const firstColumn = Math.round(offset.current / columnWidth);
+    const target = Math.max(0, Math.min(maxOffset, (firstColumn + direction * visibleColumns) * columnWidth));
+    list.current?.scrollToOffset({ offset: target, animated: !reduceMotion });
+  };
+  const renderBar: ListRenderItem<StudentAssessment> = useCallback(({ item: { exam, percentage } }) => (
+    <View style={[styles.chartColumn, { width: columnWidth }]} accessible accessibilityRole="image"
+      accessibilityLabel={`${exam.name}, ${markPercent(percentage)}`}>
+      <View style={{ height: labelHeight }}>
+        <Text style={[styles.caption, styles.chartValue]} numberOfLines={1}>{markPercent(percentage)}</Text>
+      </View>
+      <View style={styles.track}>
+        <View style={[styles.fill, { height: `${percentage ?? 0}%` }]} />
+      </View>
+      <Text style={[styles.caption, styles.center]} numberOfLines={2}>{exam.name}</Text>
+    </View>
+  ), [columnWidth, labelHeight, styles]);
+
   return (
     <View style={styles.panel}>
-      <Text accessibilityRole="header" style={styles.title}>Score progression</Text>
-      <Text style={styles.caption}>
-        {recent.length < assessed.length ? 'Latest 6 scored exams' : 'Scored exams'} · {hasUndatedExam ? 'Uses record date when exam date is unavailable' : 'Oldest to newest'}
-      </Text>
-      <View style={styles.chart} accessible accessibilityRole="image" accessibilityLabel={`Score progression. ${spoken}`}>
-        <View style={styles.chartScale} importantForAccessibility="no">
+      <View style={styles.chartHeading}>
+        <View style={styles.nameBlock}>
+          <Text accessibilityRole="header" style={styles.title}>Score progression</Text>
+          <Text style={styles.caption}>
+            {assessed.length} {assessed.length === 1 ? 'scored exam' : 'scored exams'} · Oldest to newest
+          </Text>
+        </View>
+        {overflow && (
+          <View style={styles.rowMeta}>
+            {([-1, 1] as const).map((direction) => {
+              const disabled = direction === -1 ? edge === 'start' : edge === 'end';
+              return (
+                <Pressable key={direction} accessibilityRole="button"
+                  accessibilityLabel={direction === -1 ? 'Earlier exams' : 'Later exams'}
+                  accessibilityState={{ disabled }} disabled={disabled} onPress={() => move(direction)}
+                  style={({ pressed }) => [styles.chartScrollButton, disabled && styles.chartScrollDisabled, pressed && styles.pressed]}>
+                  <Ionicons name={direction === -1 ? 'chevron-back' : 'chevron-forward'} color={palette.accent} size={19} />
+                </Pressable>
+              );
+            })}
+          </View>
+        )}
+      </View>
+      {hasUndatedExam && <Text style={styles.caption}>Uses record date when exam date is unavailable.</Text>}
+      <View style={styles.chart}>
+        <View style={[styles.chartScale, { marginTop: labelHeight + Spacing.xxs }]} importantForAccessibility="no">
           <Text style={styles.caption}>100%</Text>
           <Text style={styles.caption}>0%</Text>
         </View>
-        <View style={styles.chartBars}>
-          {recent.map(({ exam, percentage }) => (
-            <View key={exam.id} style={styles.chartColumn}>
-              <Text style={[styles.caption, styles.chartValue]} adjustsFontSizeToFit numberOfLines={1}>{markPercent(percentage)}</Text>
-              <View style={styles.track}>
-                <View style={[styles.fill, { height: `${percentage ?? 0}%` }]} />
-              </View>
-              <Text style={[styles.caption, styles.center]} numberOfLines={1}>{exam.name}</Text>
-            </View>
-          ))}
+        <View testID="marks-progress-viewport" style={[styles.chartViewport, { height: viewportHeight }]}
+          onLayout={({ nativeEvent }) => setViewportWidth(Math.floor(nativeEvent.layout.width))}>
+          {viewportWidth > 0 && (
+            <FlatList ref={list} horizontal data={assessed} keyExtractor={chartKey} renderItem={renderBar}
+              getItemLayout={(_, index) => ({ length: columnWidth, offset: index * columnWidth, index })}
+              initialNumToRender={12} windowSize={5} nestedScrollEnabled directionalLockEnabled
+              showsHorizontalScrollIndicator={overflow} persistentScrollbar={overflow} scrollEventThrottle={32}
+              onScroll={({ nativeEvent }) => updateOffset(nativeEvent.contentOffset.x)} />
+          )}
         </View>
       </View>
+      {latest?.previous && (
+        <View style={styles.stack}>
+          <Text style={styles.caption}>Latest change from an earlier exam of the same format (percentage points)</Text>
+          <ScoreChange comparison={latest} palette={palette} styles={styles} />
+        </View>
+      )}
     </View>
   );
 }
@@ -223,7 +348,11 @@ export function createAnalysisStyles(p: AnalysisPalette) {
     caption: { ...Typography.caption, color: p.textSecondary },
     filters: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.sm },
     filter: { flexBasis: 134, minWidth: 120, flexGrow: 1 },
-    historyFilter: { flexBasis: 'auto', flexGrow: 0 },
+    breakdownBar: { flexDirection: 'row', height: 8, borderRadius: Radii.pill, overflow: 'hidden' },
+    breakdownLegend: { flexDirection: 'row', flexWrap: 'wrap', columnGap: Spacing.md, rowGap: Spacing.xs },
+    breakdownItem: { flexDirection: 'row', alignItems: 'center', flexShrink: 1, gap: Spacing.xxs },
+    legendDot: { width: 8, height: 8, borderRadius: Radii.pill },
+    breakdownCount: { color: p.textStrong, fontWeight: '700' },
     modeBar: { flexDirection: 'row', padding: Spacing.xxs, gap: Spacing.xxs, borderRadius: Radii.lg, backgroundColor: p.track },
     mode: { flex: 1, minHeight: 44, justifyContent: 'center', alignItems: 'center', flexDirection: 'row', gap: Spacing.xs, paddingHorizontal: Spacing.xs, borderRadius: Radii.md },
     modeActive: { backgroundColor: p.card },
@@ -255,12 +384,15 @@ export function createAnalysisStyles(p: AnalysisPalette) {
     change: { flexDirection: 'row', flexShrink: 1, alignItems: 'center', gap: Spacing.xxs },
     components: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.xs, paddingTop: Spacing.xs, borderTopWidth: 1, borderColor: p.border },
     component: { flexBasis: 118, flexGrow: 1, backgroundColor: p.background, borderRadius: Radii.md, padding: Spacing.xs },
-    chart: { marginTop: Spacing.xs, flexDirection: 'row', gap: Spacing.xs, alignItems: 'flex-start' },
-    chartScale: { height: 120, marginTop: 22, justifyContent: 'space-between' },
-    chartBars: { flex: 1, flexDirection: 'row', gap: Spacing.xxs },
-    chartColumn: { flex: 1, minWidth: 0, alignItems: 'center', gap: Spacing.xxs },
-    chartValue: { minHeight: 18, textAlign: 'center', color: p.accent, fontWeight: '700', width: '100%' },
-    track: { height: 120, width: '90%', maxWidth: 64, justifyContent: 'flex-end', overflow: 'hidden', borderRadius: Radii.sm, backgroundColor: p.track },
+    chartHeading: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: Spacing.xs },
+    chartScrollButton: { width: 44, height: 44, borderWidth: 1, borderColor: p.border, borderRadius: Radii.md, alignItems: 'center', justifyContent: 'center' },
+    chartScrollDisabled: { opacity: 0.45 },
+    chart: { flexDirection: 'row', gap: Spacing.xs, alignItems: 'flex-start' },
+    chartScale: { height: chartTrackHeight, justifyContent: 'space-between' },
+    chartViewport: { flex: 1, minWidth: 0 },
+    chartColumn: { paddingHorizontal: Spacing.xxs, alignItems: 'center', gap: Spacing.xxs },
+    chartValue: { textAlign: 'center', color: p.accent, fontWeight: '700' },
+    track: { height: chartTrackHeight, width: '90%', maxWidth: 64, justifyContent: 'flex-end', overflow: 'hidden', borderRadius: Radii.sm, backgroundColor: p.track },
     fill: { backgroundColor: p.accent, borderTopLeftRadius: Radii.sm, borderTopRightRadius: Radii.sm },
     overlay: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: Spacing.md, backgroundColor: 'rgba(15, 23, 42, 0.55)' },
     modal: { width: '100%', maxWidth: 480, height: '72%', maxHeight: 540, gap: Spacing.xs, overflow: 'hidden' },

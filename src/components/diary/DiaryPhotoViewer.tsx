@@ -6,7 +6,7 @@ import DiaryGeminiHelp from './DiaryGeminiHelp';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { shareDiaryPdf, shareDiaryPhoto } from './document/diaryPhotoFiles';
 
-type Props = { photos: string[]; initialIndex?: number; onClose: () => void; allowGemini?: boolean; initialGeminiOpen?: boolean };
+type Props = { photos: string[]; initialIndex?: number; onClose: () => void; allowGemini?: boolean; initialGeminiOpen?: boolean; reduceMotion?: boolean };
 type Viewport = { zoom: number; x: number; y: number };
 const initialViewport = { zoom: 1, x: 0, y: 0 };
 
@@ -14,12 +14,12 @@ export default function DiaryPhotoViewer(props: Props) {
   const [geminiOpen, setGeminiOpen] = useState(Boolean(props.allowGemini && props.initialGeminiOpen));
   const close = () => { if (geminiOpen) setGeminiOpen(false); else props.onClose(); };
   if (!props.photos.length) return null;
-  return <Modal visible animationType="fade" onRequestClose={close} statusBarTranslucent>
+  return <Modal visible animationType={props.reduceMotion ? 'none' : 'fade'} onRequestClose={close} statusBarTranslucent>
     <PhotoViewerContent {...props} geminiOpen={geminiOpen} setGeminiOpen={setGeminiOpen} />
   </Modal>;
 }
 
-function PhotoViewerContent({ photos, initialIndex = 0, onClose, allowGemini, geminiOpen, setGeminiOpen }: Props & { geminiOpen: boolean; setGeminiOpen: (open: boolean) => void }) {
+function PhotoViewerContent({ photos, initialIndex = 0, onClose, allowGemini, reduceMotion = false, geminiOpen, setGeminiOpen }: Props & { geminiOpen: boolean; setGeminiOpen: (open: boolean) => void }) {
   const { t } = useTranslation();
   const insets = useSafeAreaInsets();
   const [index, setIndex] = useState(Math.max(0, Math.min(initialIndex, photos.length - 1)));
@@ -35,6 +35,7 @@ function PhotoViewerContent({ photos, initialIndex = 0, onClose, allowGemini, ge
   const actionRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const uri = photos[index];
+  const fadeDuration = reduceMotion ? 0 : undefined;
   const imageLoaded = useCallback((event: any) => {
     const source = event.nativeEvent?.source || event.nativeEvent?.target || event.target;
     const width = source?.naturalWidth || source?.width, height = source?.naturalHeight || source?.height;
@@ -144,6 +145,7 @@ function PhotoViewerContent({ photos, initialIndex = 0, onClose, allowGemini, ge
       {...(Platform.OS === 'web' ? { onWheel: (event: any) => { zoomBy(event.deltaY > 0 ? .9 : 1.1); } } : {})}>
       <View pointerEvents="none" style={{ width: imageSize.width * ratio, height: imageSize.height * ratio, transform: [{ translateX: viewport.x }, { translateY: viewport.y }, { scale: viewport.zoom }, { rotate: `${rotation}deg` }] }}>
       <Image key={`${uri}:${retry}`} source={{ uri }} resizeMode="contain" accessibilityLabel={`Diary page ${index + 1}`}
+        fadeDuration={fadeDuration}
         style={{ width: '100%', height: '100%' }}
         onLoad={imageLoaded}
         onError={imageFailed} />
@@ -157,7 +159,7 @@ function PhotoViewerContent({ photos, initialIndex = 0, onClose, allowGemini, ge
     {photos.length > 1 ? <>
       <ScrollView horizontal style={styles.thumbnails} contentContainerStyle={styles.thumbnailContent} showsHorizontalScrollIndicator={false}>
         {photos.map((photo, photoIndex) => <Pressable key={`${photoIndex}:${photo}`} accessibilityRole="button" accessibilityLabel={`View page ${photoIndex + 1}`} accessibilityState={{ selected: photoIndex === index }} onPress={() => setIndex(photoIndex)} style={[styles.thumb, photoIndex === index && styles.selectedThumb]}>
-          <Image source={{ uri: photo }} style={styles.thumbImage} resizeMode="contain" /><Text style={styles.thumbNumber}>{photoIndex + 1}</Text>
+          <Image source={{ uri: photo }} style={styles.thumbImage} resizeMode="contain" fadeDuration={fadeDuration} /><Text style={styles.thumbNumber}>{photoIndex + 1}</Text>
         </Pressable>)}
       </ScrollView>
       <View style={styles.navigation}><Tool label="Previous page" icon="chevron-back" onPress={() => navigate(-1)} disabled={index === 0} /><Text style={styles.caption}>{index + 1} / {photos.length}</Text><Tool label="Next page" icon="chevron-forward" onPress={() => navigate(1)} disabled={index === photos.length - 1} /></View>

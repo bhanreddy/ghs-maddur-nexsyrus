@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-require-imports */
 import React from 'react';
-import { Image, Text } from 'react-native';
+import { Image, Modal, Text } from 'react-native';
 import DiaryPhotoViewer from './DiaryPhotoViewer';
 import DiaryGeminiHelp from './DiaryGeminiHelp';
 import { DiaryPhotoStrip } from './DiaryPhotoStrip';
@@ -24,6 +24,7 @@ afterEach(() => { act(() => tree?.unmount()); });
 
 it('navigates every page and resets zoom when switching pages', async () => {
   await renderViewer(); await ready(); await press('Zoom in');
+  expect(tree.root.findByType(Modal).props.animationType).toBe('fade');
   expect(text()).toContain('125');
   await press('Next page');
   expect(image().props.source.uri).toBe(photos[2]);
@@ -31,6 +32,15 @@ it('navigates every page and resets zoom when switching pages', async () => {
   await press('View page 4');
   expect(image().props.source.uri).toBe(photos[3]);
   expect(tool('Next page').props.disabled).toBe(true);
+});
+
+it('opens and switches pages without photo fades when motion is reduced', async () => {
+  await act(async () => { tree = create(<DiaryPhotoViewer photos={photos} reduceMotion onClose={jest.fn()} />); });
+  expect(tree.root.findByType(Modal).props.animationType).toBe('none');
+  expect(tree.root.findAllByType(Image).every((node: any) => node.props.fadeDuration === 0)).toBe(true);
+  await press('Next page');
+  expect(image().props.source.uri).toBe(photos[1]);
+  expect(image().props.fadeDuration).toBe(0);
 });
 
 it('retries failed images and exports the current image or all pages', async () => {

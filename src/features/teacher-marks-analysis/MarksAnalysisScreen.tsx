@@ -18,7 +18,7 @@ import {
 import { Spacing } from '@/src/theme/themes';
 import {
   analysisPalette, createAnalysisStyles, AnalysisSkeleton, AnalysisState, AssessmentRow, ExamStudentRow,
-  examDate, examTypeName, markNumber, markPercent, MetricStrip, ProgressChart,
+  examDate, examTypeName, markNumber, markOutcome, markPercent, MetricStrip, OutcomeBreakdown, ProgressChart,
   type AnalysisPalette, type AnalysisStyles,
 } from './MarksAnalysisViews';
 import { useMarksAnalysisRequest } from './useMarksAnalysisRequest';
@@ -41,13 +41,6 @@ const asOption = (value: string, label: string) => ({ value, label });
 
 function matchesStudent(student: AnalysisStudent, query: string) {
   return student.student_name.toLowerCase().includes(query) || (roll(student) !== '' && roll(student).toLowerCase().includes(query));
-}
-
-function matchesFilter(student: ExamStudentMark, filter: RowFilter) {
-  if (filter === 'below') return student.meets_pass_mark === false;
-  if (filter === 'absent') return student.state === 'absent' || student.state === 'medical_absence';
-  if (filter === 'missing') return ['unsubmitted', 'pending', 'invalid'].includes(student.state);
-  return true;
 }
 
 type Chrome = { palette: AnalysisPalette; styles: AnalysisStyles };
@@ -136,7 +129,6 @@ function MarksAnalysisWorkspace({ identity, authUserId, staffId, viewAsName }: {
   const [examType, setExamType] = useState('');
   const [examId, setExamId] = useState('');
   const [studentId, setStudentId] = useState('');
-  const [historyType, setHistoryType] = useState('');
   const [pickerOpen, setPickerOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<RowFilter>('all');
@@ -183,28 +175,28 @@ function MarksAnalysisWorkspace({ identity, authUserId, staffId, viewAsName }: {
   const selectedStudentId = selectedStudent?.student_id ?? '';
   const selectedExamId = selectedExam?.id;
   const loadExam = useCallback(() => assignmentScope && selectedExamId ? service.exam(assignmentScope, selectedExamId) : undefined, [assignmentScope, selectedExamId, service]);
-  const loadStudent = useCallback(() => assignmentScope && selectedStudentId ? service.student(assignmentScope, selectedStudentId) : undefined, [assignmentScope, selectedStudentId, service]);
+  const loadStudent = useCallback(() => assignmentScope && selectedStudentId && selectedType
+    ? service.student(assignmentScope, selectedStudentId, selectedType) : undefined,
+  [assignmentScope, selectedStudentId, selectedType, service]);
   const exam = useMarksAnalysisRequest(scopeKey && selectedExamId ? `${scopeKey}:${selectedExamId}` : '', loadExam, focused && mode === 'exam');
-  const student = useMarksAnalysisRequest(scopeKey && selectedStudentId ? `${scopeKey}:${selectedStudentId}` : '', loadStudent, focused && mode === 'student');
+  const student = useMarksAnalysisRequest(scopeKey && selectedStudentId && selectedType
+    ? `${scopeKey}:${selectedStudentId}:${selectedType}` : '', loadStudent, focused && mode === 'student');
 
   const selectStudent = useCallback((id: string) => {
     listRef.current?.scrollToOffset({ offset: 0, animated: false });
     setStudentId(id);
-    setHistoryType('');
     setMode('student');
   }, []);
 
   const visibleStudents = useMemo(() => {
     const normalized = query.trim().toLowerCase();
-    return (exam.data?.students ?? []).filter((row) => matchesFilter(row, filter) && matchesStudent(row, normalized));
+    return (exam.data?.students ?? []).filter((row) =>
+      (filter === 'all' || markOutcome(row) === filter) && matchesStudent(row, normalized));
   }, [exam.data, filter, query]);
   const history = student.data?.assessments ?? noAssessments;
-  const historyTypes = useMemo(() => [...new Set(history.map((entry) => entry.exam.type))]
-    .map((type) => asOption(type, examTypeName(type))), [history]);
-  const selectedHistoryType = historyTypes.some((option) => option.value === historyType) ? historyType : '';
   const visibleHistory = useMemo(() =>
-    (selectedHistoryType ? history.filter((entry) => entry.exam.type === selectedHistoryType) : history).slice().reverse(),
-  [history, selectedHistoryType]);
+    history.filter((entry) => entry.exam.type === selectedType).reverse(),
+  [history, selectedType]);
   const assessed = useMemo(() => visibleHistory.filter((entry) => entry.percentage != null).reverse(), [visibleHistory]);
 
   const renderRow: ListRenderItem<ListRow> = useCallback(({ item }) => (
@@ -231,12 +223,16 @@ function MarksAnalysisWorkspace({ identity, authUserId, staffId, viewAsName }: {
   let details: React.ReactNode;
   if (scope.loading) details = <AnalysisSkeleton styles={styles} />;
   else if (scope.failed) details = error('Could not load this class and subject', scope.retry);
+  else if (!selectedType) details = empty('No exams for this subject', 'Exam results will appear here once a paper is set up for this class and subject.');
   else if (mode === 'exam') {
-    if (!selectedExam) details = empty('No exams for this subject', 'Exam results will appear here once an exam paper is set up for this class and subject.');
-    else if (exam.loading) details = <AnalysisSkeleton styles={styles} />;
+    if (exam.loading) details = <AnalysisSkeleton styles={styles} />;
     else if (exam.failed) details = error('Could not load exam results', exam.retry);
     else if (examReport) {
       const { summary, students, passing_marks, max_marks } = examReport;
+      const scores = students.flatMap((row) => row.percentage == null ? [] : [row.percentage]);
+      const changes = students.flatMap((row) => row.change == null ? [] : [row.change]);
+      const higher = changes.filter((change) => change > 0).length;
+      const lower = changes.filter((change) => change < 0).length;
       details = (
         <>
           <View style={styles.panel}>
@@ -245,14 +241,23 @@ function MarksAnalysisWorkspace({ identity, authUserId, staffId, viewAsName }: {
           </View>
           <MetricStrip styles={styles} items={[
             { label: 'Class average', value: markPercent(summary.average), detail: 'Scored students' },
+            { label: 'Highest score', value: markPercent(scores.length ? Math.max(...scores) : null) },
             { label: 'Scored', value: `${summary.assessed} / ${students.length}` },
-            { label: 'Met pass mark', value: markNumber(summary.at_pass_mark), detail: `Of ${summary.assessed} scored` },
-            { label: 'Absent', value: markNumber(summary.absent) },
+            { label: 'Pass rate', value: markPercent(summary.assessed ? 100 * summary.at_pass_mark / summary.assessed : null),
+              detail: `${summary.at_pass_mark} of ${summary.assessed} scored` },
           ]} />
           {students.length > 0 ? (
             <View style={styles.stack}>
+              <OutcomeBreakdown marks={students} palette={palette} styles={styles} />
               <Text accessibilityRole="header" style={styles.sectionHeading}>Student results</Text>
-              <Text style={styles.caption}>Change in percentage points (pp) uses the student’s last scored exam of the same type and format on an earlier date. Select a student to see their history.</Text>
+              {changes.length > 0 && (
+                <Text style={styles.body}>{higher} higher · {changes.length - higher - lower} unchanged · {lower} lower</Text>
+              )}
+              <Text style={styles.caption}>
+                {changes.length > 0
+                  ? `${changes.length} of ${summary.assessed} scored students had an earlier result of the same type and format. Differences are shown in percentage points (pp).`
+                  : 'Score changes appear when a student has an earlier scored exam of the same type and format.'}
+              </Text>
               <StudentSearch value={query} onChange={setQuery} palette={palette} styles={styles} />
               <View style={styles.pills}>
                 {rowFilters.map(({ value, label }) => (
@@ -270,7 +275,7 @@ function MarksAnalysisWorkspace({ identity, authUserId, staffId, viewAsName }: {
     }
   } else if (!selectedStudentId) {
     details = roster.length
-      ? empty('Select a student', 'Search the class roster to see exam history and score progression in this subject.')
+      ? empty('Select a student', 'Search the class roster to see exam history and progress for the selected exam type.')
       : empty('No students in this section', 'Select another class and section to view student progress.');
   } else if (student.loading) details = <AnalysisSkeleton styles={styles} />;
   else if (student.failed) details = error('Could not load student progress', student.retry);
@@ -281,13 +286,9 @@ function MarksAnalysisWorkspace({ identity, authUserId, staffId, viewAsName }: {
       <>
         <View style={styles.panel}>
           <Text accessibilityRole="header" style={styles.sectionHeading}>{studentReport.student.student_name}</Text>
-          <Text style={styles.caption}>{[assignment?.subject_name, roll(studentReport.student)].filter(Boolean).join(' · ')}</Text>
-          {!!historyTypes.length && (
-            <AccountsMarksFilterSelect label="History exam type" value={selectedHistoryType}
-              options={[asOption('', 'All exam types'), ...historyTypes]} onChange={setHistoryType} style={styles.historyFilter} />
-          )}
+          <Text style={styles.caption}>{[assignment?.subject_name, examTypeName(selectedType), roll(studentReport.student)].filter(Boolean).join(' · ')}</Text>
         </View>
-        {history.length ? (
+        {visibleHistory.length ? (
           <>
             <MetricStrip styles={styles} items={[
               { label: 'Latest score', value: markPercent(last?.percentage ?? null), detail: last?.exam.name },
@@ -295,11 +296,12 @@ function MarksAnalysisWorkspace({ identity, authUserId, staffId, viewAsName }: {
               { label: 'Best score', value: markPercent(scores.length ? Math.max(...scores) : null) },
               { label: 'Exams scored', value: `${scores.length} / ${visibleHistory.length}` },
             ]} />
-            {assessed.length > 0 ? <ProgressChart assessed={assessed} styles={styles} />
+            {assessed.length > 0 ? <ProgressChart assessed={assessed} palette={palette} styles={styles} />
               : empty('No scored exams yet', 'Absent and unentered results appear in the exam history below.')}
+            <OutcomeBreakdown marks={visibleHistory} palette={palette} styles={styles} />
             <Text accessibilityRole="header" style={styles.sectionHeading}>Exam history</Text>
           </>
-        ) : empty('No exam history', 'This student has no exams recorded in the selected subject and section for this academic year.')}
+        ) : empty('No history for this exam type', 'This student has no matching exams in the selected subject and section for this academic year.')}
       </>
     );
   }
@@ -355,15 +357,17 @@ function MarksAnalysisWorkspace({ identity, authUserId, staffId, viewAsName }: {
                             </Pressable>
                           ))}
                         </View>
-                        {mode === 'exam' && selectedExam && (
+                        {selectedType && (
                           <View style={styles.filters}>
-                            <AccountsMarksFilterSelect label="Exam type" value={selectedType ?? ''} options={types}
+                            <AccountsMarksFilterSelect label="Exam type" value={selectedType} options={types}
                               onChange={(id) => { setExamType(id); setExamId(''); setFilter('all'); }} style={styles.filter} />
-                            <AccountsMarksFilterSelect label="Exam" value={selectedExam.id} options={exams}
-                              onChange={(id) => { setExamId(id); setFilter('all'); }} style={styles.filter} />
+                            {mode === 'exam' && selectedExam && (
+                              <AccountsMarksFilterSelect label="Exam" value={selectedExam.id} options={exams}
+                                onChange={(id) => { setExamId(id); setFilter('all'); }} style={styles.filter} />
+                            )}
                           </View>
                         )}
-                        {mode === 'student' && scope.data && (
+                        {mode === 'student' && selectedType && scope.data && (
                           <Pressable accessibilityRole="button"
                             accessibilityLabel={selectedStudent ? `Student: ${selectedStudent.student_name}` : 'Choose a student'}
                             accessibilityState={{ disabled: !roster.length, expanded: pickerOpen }}

@@ -3,7 +3,7 @@ import type { MaterialTopTabNavigationOptions } from '@react-navigation/material
 import { MaterialTopTabs } from '../../src/layouts/MaterialTopTabs';
 import StaffFooter from '../../src/components/StaffFooter';
 import { useRequireRole } from '../../src/hooks/useRequireRole';
-export { ErrorBoundary } from '@/src/components/ErrorBoundary';
+export { default as ErrorBoundary } from '@/src/components/RouteErrorBoundary';
 
 /** Tab options plus parent native-stack fields React Navigation merges upward (e.g. headerShown). */
 type StaffTabScreenOptions = MaterialTopTabNavigationOptions & {
@@ -61,7 +61,7 @@ export default function StaffLayout() {
             <MaterialTopTabs.Screen name="attendance" options={{ ...hiddenScreenOptions, title: 'Attendance', headerShown: false } as any} />
             <MaterialTopTabs.Screen name="complaints" options={{ ...hiddenScreenOptions, headerShown: false } as any} />
             <MaterialTopTabs.Screen name="messages" options={{ ...hiddenScreenOptions, headerShown: false } as any} />
-            <MaterialTopTabs.Screen name="diary" options={{ ...hiddenScreenOptions, headerShown: false } as any} />
+            <MaterialTopTabs.Screen name="diary" options={{ ...hiddenScreenOptions, animationEnabled: false }} />
             <MaterialTopTabs.Screen name="events" options={{ ...hiddenScreenOptions, title: 'Events', headerShown: false } as any} />
             <MaterialTopTabs.Screen name="calendar" options={{ ...hiddenScreenOptions, title: 'Calendar', headerShown: false } as any} />
             <MaterialTopTabs.Screen name="academic-today" options={{ ...hiddenScreenOptions, title: 'Academic Today', headerShown: false } as any} />

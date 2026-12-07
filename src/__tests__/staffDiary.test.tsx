@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-require-imports */
 import React from 'react';
-import { TextInput } from 'react-native';
-import StaffDiary from '../../app/staff/diary';
+import { Image, RefreshControl, ScrollView, Text, TextInput } from 'react-native';
+import StaffDiary, { ErrorBoundary as StaffDiaryErrorBoundary } from '../../app/staff/diary';
 import { DiaryService } from '../services/commonServices';
 import { enqueueDiary, startDiaryQueueListener } from '../services/diaryOfflineQueue';
 import { alertCompat } from '../utils/crossPlatformAlert';
@@ -16,8 +16,10 @@ let mockUser: any;
 let mockPortal: any;
 let mockEntries: any[];
 let mockContext: any;
+let mockParams: Record<string, string>;
+const mockRouter = { canGoBack: jest.fn(), back: jest.fn(), replace: jest.fn() };
 const mockClass = { class_section_id: 'current-class', class_name: '6', section_name: 'A', subject_name: 'Math' };
-jest.mock('expo-router', () => ({ useLocalSearchParams: () => ({}) }));
+jest.mock('expo-router', () => ({ useLocalSearchParams: () => mockParams, useRouter: () => mockRouter }));
 jest.mock('../hooks/useAuth', () => ({ useAuth: () => ({ user: mockUser }) }));
 jest.mock('../hooks/useEffectiveStaffId', () => ({ useEffectiveStaffId: () => mockPortal }));
 jest.mock('../hooks/useTheme', () => ({ useTheme: () => ({ theme: require('../theme/themes').lightTheme, isDark: false }) }));
@@ -61,7 +63,7 @@ jest.mock('../services/diaryOfflineQueue', () => ({
 jest.mock('../services/persistentQueryCache', () => ({ persistentQueryCache: { read: jest.fn(async () => null), write: jest.fn() } }));
 let tree: any;
 const content = (value: any): string => typeof value === 'string' || typeof value === 'number' ? String(value) : Array.isArray(value) ? value.map(content).join('') : value?.props ? content(value.props.children) : '';
-function button(label: string) { return tree.root.findAll((node: any) => node.type?.name === 'PressScale').find((node: any) => content(node.props.children).includes(label)); }
+function button(label: string) { return tree.root.findAll((node: any) => node.type?.name === 'DiaryPressable').find((node: any) => content(node.props.children).includes(label)); }
 async function press(label: string) { const node = button(label); expect(node).toBeDefined(); await act(async () => { await node.props.onPress(); }); }
 async function renderDiary() { await act(async () => { tree = create(<StaffDiary />); }); }
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
@@ -71,6 +73,8 @@ beforeEach(() => {
   mockPortal = { isViewingAsAdmin: true, userId: 'teacher-user', viewAsName: 'Teacher' };
   mockEntries = [];
   mockContext = { current: mockClass, recent: [] };
+  mockParams = {};
+  mockRouter.canGoBack.mockReturnValue(true);
   (DiaryService.update as jest.Mock).mockResolvedValue({});
 });
 afterEach(() => { act(() => tree?.unmount()); });
@@ -142,6 +146,85 @@ it('saves edits opened from diary history to the original entry', async () => {
   await press('Edit'); await press('Save Changes');
   expect(DiaryService.update).toHaveBeenCalledWith('history-entry', expect.objectContaining({ content: 'Read chapter 1' }));
   expect(enqueueDiary).not.toHaveBeenCalled();
+});
+
+it('renders a whole-class post with a null subject in Today and History', async () => {
+  mockEntries = [{
+    id: 'whole-class', entry_date: today(), class_section_id: 'current-class',
+    class_name: '6', section_name: 'A', subject_id: null, subject_name: null,
+    title: 'Class diary photo', content: 'See the attached diary photo.',
+    attachments: ['https://example.com/class-diary.jpg'],
+  }];
+  await renderDiary();
+
+  const hasPost = () => tree.root.findAllByType(Text)
+    .some((node: any) => node.props.children === 'Class diary photo');
+  expect(hasPost()).toBe(true);
+  await act(async () => { tree.root.findByType(DiaryHistoryTabSwitcher).props.onChange('history'); });
+  expect(hasPost()).toBe(true);
+});
+
+it('offers retry and a way out when a diary render fails', async () => {
+  const log = jest.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    mockParams = { staffId: 'teacher-staff-id', viewAsActorId: 'admin-user' };
+    const retry = jest.fn(async () => {});
+    await act(async () => { tree = create(<StaffDiaryErrorBoundary error={new Error('Render failed')} retry={retry} />); });
+
+    const action = (label: string) => tree.root.findAll((node: any) =>
+      node.props.accessibilityRole === 'button' && typeof node.props.onPress === 'function'
+      && content(node.props.children) === label)[0];
+    await act(async () => action('Try again').props.onPress());
+    expect(retry).toHaveBeenCalledTimes(1);
+    await act(async () => action('Go back').props.onPress());
+    expect(mockRouter.back).toHaveBeenCalledTimes(1);
+
+    mockRouter.canGoBack.mockReturnValue(false);
+    await act(async () => action('Go back').props.onPress());
+    expect(mockRouter.replace).toHaveBeenCalledWith({
+      pathname: '/staff/dashboard',
+      params: expect.objectContaining({ staffId: 'teacher-staff-id', viewAsActorId: 'admin-user' }),
+    });
+  } finally {
+    log.mockRestore();
+  }
+});
+
+it('mounts only an initial window of photo homework previews in both diary tabs', async () => {
+  const entryDate = today();
+  const photoBase = 'https://example.com/homework-';
+  mockEntries = Array.from({ length: 30 }, (_, index) => ({
+    id: `photo-entry-${index}`,
+    entry_date: entryDate,
+    class_section_id: 'current-class',
+    title: `Homework ${index}`,
+    content: 'Read chapter 1',
+    attachments: [`${photoBase}${index}.jpg`],
+  }));
+
+  await renderDiary();
+  const previews = () => tree.root.findAllByType(Image)
+    .filter(({ props }: any) => props.source?.uri?.startsWith(photoBase));
+
+  for (const tab of ['today', 'history']) {
+    await act(async () => { tree.root.findByType(DiaryHistoryTabSwitcher).props.onChange(tab); });
+    const images = previews();
+    expect(images.length).toBeGreaterThan(0);
+    expect(images.length).toBeLessThan(mockEntries.length);
+    for (const image of images) {
+      expect(image.props).toMatchObject({ resizeMethod: 'resize', fadeDuration: 0 });
+    }
+  }
+});
+
+it('reduces feed scroll motion and keeps pull-to-refresh available', async () => {
+  await renderDiary();
+  const feed = tree.root.findAllByType(ScrollView).find((node: any) => !node.props.horizontal);
+  expect(feed.props).toMatchObject({ decelerationRate: 'fast', overScrollMode: 'never' });
+
+  const refresh = tree.root.findByType(RefreshControl);
+  await act(async () => refresh.props.onRefresh());
+  expect(DiaryService.getAll).toHaveBeenCalledTimes(2);
 });
 
 
