@@ -1,4 +1,5 @@
 module.exports = {
+  modulePathIgnorePatterns: ['<rootDir>/modules/sic-local-speech/android/\\.cxx/'],
     preset: 'jest-expo',
     setupFiles: ['./jest.setup.js'],
     // driverLocationMath.test.ts is written against Node's built-in test

@@ -8,9 +8,24 @@ version = '1.0.0'
 
 android {
   namespace 'com.schoolims.speech'
+  ndkVersion rootProject.ext.ndkVersion
 
   defaultConfig {
+    consumerProguardFiles 'consumer-rules.pro'
     versionCode 1
     versionName '1.0.0'
+    externalNativeBuild {
+      cmake {
+        abiFilters 'arm64-v8a', 'x86_64'
+        arguments '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON'
+      }
+    }
+  }
+
+  externalNativeBuild {
+    cmake {
+      path 'src/main/cpp/CMakeLists.txt'
+      version '3.22.1'
+    }
   }
 }

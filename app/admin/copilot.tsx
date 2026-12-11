@@ -1,6 +1,6 @@
 import { translate } from '../../src/features/intelligence-compiler/copy';
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, AppState, FlatList, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Alert, AppState, FlatList, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -12,6 +12,9 @@ import { AnswerCard } from '../../src/features/intelligence-compiler/AnswerCard'
 import { compilerClient, type Conversation, type Locale, type Reply } from '../../src/features/intelligence-compiler/client';
 import { detailedSpokenText, spokenSummary } from '../../src/features/intelligence-compiler/spokenAnswers';
 import { catalogSpeechHints, reviewChoices } from '../../src/features/intelligence-compiler/recognition';
+import NetInfo from '@react-native-community/netinfo';
+import { startWhisperRecognition, useAndroidWhisper } from '../../src/features/intelligence-compiler/androidWhisper';
+import { androidTeluguVoiceAvailable, startTeluguVoice } from '../../src/features/intelligence-compiler/androidTeluguVoice';
 import { audioSession, recognition, synthesis } from '../../src/features/intelligence-compiler/voice';
 
 const locales: { value: Locale; label: string }[] = [
@@ -22,6 +25,14 @@ type Client = Awaited<ReturnType<typeof compilerClient>>;
 type Turn = { question: string; reply: Reply };
 const keyOf = (turn: Turn) => turn.reply.message_id;
 const operationLabel = {
+  'notices.status': 'Notice status',
+  'certificates.issued': 'Issued certificates',
+  'diary.coverage': 'Diary coverage',
+  'calendar.upcoming': 'Upcoming events',
+  'exams.missing_marks': 'Missing marks',
+  'academics.syllabus_coverage': 'Syllabus coverage',
+  'academics.assignment_completion': 'Assignment completion',
+  'students.intervention_status': 'Student intervention status',
   'admissions.document_review': 'Applications awaiting document review',
   'fees.class_defaulters': 'Outstanding school fees by class',
   'admissions.enquiries_summary': 'Admission enquiries',
@@ -113,6 +124,11 @@ function CopilotScreen({ userId }: { userId: string }) {
   const [preferred, setPreferred] = useState<Locale>();
   const [busy, setBusy] = useState(false);
   const [recording, setRecording] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
+  const [showVoiceSettings, setShowVoiceSettings] = useState(false);
+  const [preferDeviceMic, setPreferDeviceMic] = useState(false);
+  const [teluguVoice, setTeluguVoice] = useState<'default' | 'online' | 'device'>('default');
+  const finishRecording = useRef<null | (() => void)>(null);
   const [speaking, setSpeaking] = useState(false);
   const [muted, setMuted] = useState(false);
   const [checkedLocale, setCheckedLocale] = useState<Locale>();
@@ -129,6 +145,8 @@ function CopilotScreen({ userId }: { userId: string }) {
     audioRevision.current++;
     const cancelled = cancelRecognition.current?.();
     cancelRecognition.current = null;
+    finishRecording.current = null;
+    setTranscribing(false);
     if (cancelled || speakingRef.current) {
       const pending = Promise.all([audioStop.current, cancelled, speakingRef.current ? synthesis.stop() : undefined])
         .then(() => undefined).catch(() => undefined);
@@ -214,11 +232,48 @@ function CopilotScreen({ userId }: { userId: string }) {
   const reports = examples.flatMap((question, index) => {
     const intent = caps?.intents[index];
     const detail = caps?.reports?.find(report => report.intent === intent);
-    return [question, ...(detail?.examples?.[inputLocale] ?? [])].map(question => ({ question, title: intent ? operationLabel[intent] : question, detail }));
+    return [question, ...(detail?.examples?.[inputLocale] ?? [])].map(question => ({ question, title: intent ? translate(operationLabel[intent], inputLocale) : question, detail }));
   }).filter(report => [report.title, report.question, report.detail?.includes, ...(report.detail?.tables ?? [])]
     .some(value => value?.toLowerCase().includes(search)));
   const [showAllExamples, setShowAllExamples] = useState(false);
   const enabled = loaded && !!client && !!caps?.intents.length;
+  const voiceModel = useAndroidWhisper(caps?.android_whisper === true);
+  const modelStatus = voiceModel.status;
+  const whisperReady = modelStatus.state === 'ready';
+  const canUseOnlineTelugu = !!caps?.telugu_voice && androidTeluguVoiceAvailable && inputLocale === 'te-IN';
+  const onlineTeluguSelected = canUseOnlineTelugu && teluguVoice === 'online';
+  const deviceTeluguSelected = canUseOnlineTelugu && teluguVoice === 'device';
+  const whisperSelected = whisperReady && !preferDeviceMic && !onlineTeluguSelected && !deviceTeluguSelected;
+  const microphoneAvailable = (checkedLocale === inputLocale && canRecord) || whisperSelected || onlineTeluguSelected;
+
+  function enableOnlineTelugu() {
+    const revision = audioRevision.current;
+    Alert.alert(t('Online Telugu microphone'), t('Sarvam processes your recording online. You can switch to the device microphone anytime.'), [
+      { text: t('Cancel'), style: 'cancel' },
+      { text: t('Enable online Telugu'), onPress: () => {
+        if (audioRevision.current !== revision) return;
+        setTeluguVoice('online');
+        setError('');
+      } },
+    ]);
+  }
+
+  async function downloadVoiceModel() {
+    const startDownload = () => { void voiceModel.download()?.catch(() => setError('Offline dictation download failed.')); };
+    const network = await NetInfo.fetch().catch(() => null);
+    if (network?.type === 'wifi' || network?.type === 'ethernet') startDownload();
+    else Alert.alert(t('Download offline dictation'), t('This download uses about 60 MB. Continue on this connection?'), [
+      { text: t('Cancel'), style: 'cancel' }, { text: t('Download'), onPress: startDownload },
+    ]);
+  }
+
+  function stopMicrophone() {
+    if (transcribing) { if (onlineTeluguSelected) void stopAudio(); return; }
+    if (!finishRecording.current) { void stopAudio(); return; }
+    setTranscribing(true);
+    finishRecording.current();
+  }
+
   const onSuggestion = replaceDraft;
 
   function chooseConversation(next?: string) {
@@ -307,7 +362,7 @@ function CopilotScreen({ userId }: { userId: string }) {
   }
 
   async function startRecognition() {
-    if (!canRecord || running.current || recording) return;
+    if (!microphoneAvailable || running.current || recording) return;
     const token = await claimAudio();
     if (token === undefined) return;
     try {
@@ -315,27 +370,64 @@ function CopilotScreen({ userId }: { userId: string }) {
       let transcript = '';
       setRecording(true);
       setError('');
-      const cancel = recognition.start(inputLocale, (text, evidence) => {
+      const update: Parameters<typeof recognition.start>[1] = (text, evidence) => {
         if (token !== audioRevision.current || completed) return;
         transcript = text.trim();
         setDraft(transcript);
         setChoices(reviewChoices(transcript, evidence));
-      }, failed => {
+      };
+      const complete = (failed: boolean, voiceError?: string) => {
         if (token !== audioRevision.current || completed) return;
         completed = true;
         cancelRecognition.current = null;
+        finishRecording.current = null;
+        setTranscribing(false);
         setRecording(false);
         audio.release();
         if (failed || !transcript) {
           if (transcript) setChoices(prior => prior.length ? prior : [transcript]);
-          setError('Microphone unavailable. You can type your question.');
+          setError(voiceError ?? (whisperSelected ? 'Offline dictation could not transcribe this recording.' : 'Microphone unavailable. You can type your question.'));
         }
-      }, catalogSpeechHints(examples));
-      if (!completed) cancelRecognition.current = cancel;
+      };
+      if (onlineTeluguSelected && client) {
+        const network = await NetInfo.fetch().catch(() => null);
+        if (token !== audioRevision.current) return;
+        if (network?.isConnected === false || network?.isInternetReachable === false) {
+          complete(true, 'Online Telugu needs an internet connection.');
+          return;
+        }
+        const session = startTeluguVoice(client.transcribeTelugu, () => {
+          if (token === audioRevision.current) setTranscribing(true);
+        }, result => {
+          if (token !== audioRevision.current) return;
+          if ('transcript' in result) {
+            update(result.transcript);
+            // Saaras returns a single transcript. Ask the user to confirm or edit it before sending.
+            setChoices([result.transcript]);
+            complete(false);
+          } else {
+            complete(true, result.error instanceof APIError && result.error.code === 'VOICE_BUDGET_EXHAUSTED'
+              ? 'The monthly online voice limit has been reached.' : 'Online Telugu could not transcribe this recording.');
+          }
+        });
+        cancelRecognition.current = session.cancel;
+        finishRecording.current = session.finish;
+      } else if (whisperSelected) {
+        const session = startWhisperRecognition(inputLocale, update, complete);
+        if (!completed) {
+          cancelRecognition.current = session.cancel;
+          finishRecording.current = session.finish;
+        }
+      } else {
+        const cancel = recognition.start(inputLocale, update, complete, catalogSpeechHints(examples));
+        if (!completed) cancelRecognition.current = cancel;
+      }
     } catch {
+      if (token !== audioRevision.current) return;
       setRecording(false);
+      setTranscribing(false);
       audio.release();
-      setError('Microphone unavailable. You can type your question.');
+      setError(onlineTeluguSelected ? 'Online Telugu could not transcribe this recording.' : 'Microphone unavailable. You can type your question.');
     }
   }
 
@@ -442,7 +534,7 @@ function CopilotScreen({ userId }: { userId: string }) {
               renderItem={({ item }) => (
                 <Pressable accessibilityRole="button" onPress={() => chooseConversation(item.id)}
                   style={({ pressed }) => [chip(pressed, id === item.id), { marginTop: spacing.sm }]}>
-                  <Text style={note}>{item.last_intent ? operationLabel[item.last_intent] : t("New conversation")} · {item.updated_at.slice(0, 10)}</Text>
+                  <Text style={note}>{item.last_intent ? t(operationLabel[item.last_intent]) : t("New conversation")} · {item.updated_at.slice(0, 10)}</Text>
                 </Pressable>
               )} />
           ) : (
@@ -480,6 +572,10 @@ function CopilotScreen({ userId }: { userId: string }) {
           {error ? (
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginVertical: spacing.xs, flexWrap: 'wrap' }}>
               <Text accessibilityRole="alert" style={{ color: colors.danger }}>{t(error)}</Text>
+              {error === 'Offline dictation could not transcribe this recording.' && canRecord && (
+                <Pressable accessibilityRole="button" onPress={() => { setPreferDeviceMic(true); setError(''); }}
+                  style={({ pressed }) => chip(pressed)}><Text style={note}>{t('Use device microphone')}</Text></Pressable>
+              )}
               {canRecord && error.includes('Microphone') && (
                 <Pressable accessibilityRole="button" accessibilityLabel={t("Retry microphone")}
                   onPress={() => { setError(''); startRecognition(); }} style={({ pressed }) => chip(pressed)}>
@@ -492,7 +588,7 @@ function CopilotScreen({ userId }: { userId: string }) {
             <View style={{ gap: spacing.sm, paddingBottom: spacing.sm }}>
               <View style={[styles.controls, { gap: spacing.xs }]}>
                 {locales.map(locale => (
-                  <Pressable key={locale.value} accessibilityRole="button" accessibilityState={{ selected: inputLocale === locale.value }}
+                  <Pressable key={locale.value} accessibilityRole="button" accessibilityLabel={locale.label} accessibilityState={{ selected: inputLocale === locale.value }}
                     style={({ pressed }) => chip(pressed, inputLocale === locale.value)}
                     onPress={() => { stopAudio(); setPreferred(locale.value); }}>
                     <Text style={note}>{locale.label}</Text>
@@ -501,6 +597,52 @@ function CopilotScreen({ userId }: { userId: string }) {
                 {id && <Pressable accessibilityRole="button" disabled={busy} onPress={closeConversation}
                   style={({ pressed }) => chip(pressed)}><Text style={note}>{t("Close")}</Text></Pressable>}
               </View>
+              {canUseOnlineTelugu && (
+                <View style={[styles.controls, { gap: spacing.xs }]}>
+                  {onlineTeluguSelected && <Text style={note}>{t('Online Telugu microphone')}</Text>}
+                  <Pressable accessibilityRole="button" accessibilityLabel={t(onlineTeluguSelected ? 'Use device microphone' : 'Enable online Telugu')}
+                    disabled={recording || busy} style={({ pressed }) => chip(pressed)}
+                    onPress={onlineTeluguSelected ? () => { setTeluguVoice('device'); setError(''); } : enableOnlineTelugu}>
+                    <Text style={note}>{t(onlineTeluguSelected ? 'Use device microphone' : 'Enable online Telugu')}</Text>
+                  </Pressable>
+                </View>
+              )}
+              {modelStatus.state !== 'unavailable' && !onlineTeluguSelected && (
+                <View style={{ gap: spacing.xs }}>
+                  <Pressable accessibilityRole="button" accessibilityState={{ expanded: showVoiceSettings }}
+                    onPress={() => setShowVoiceSettings(value => !value)} style={({ pressed }) => chip(pressed)}>
+                    <Text style={note}>{t('Voice settings')}</Text>
+                  </Pressable>
+                  {showVoiceSettings && <View style={[styles.controls, { gap: spacing.xs }]}>
+                    {modelStatus.state === 'downloading' ? <>
+                      <Text accessibilityLiveRegion="polite" style={note}>{t('Downloading offline dictation…')} {Math.floor(100 * (modelStatus.downloaded ?? 0) / (modelStatus.bytes || 1))}%</Text>
+                      <Pressable accessibilityRole="button" onPress={() => void voiceModel.cancelDownload()}
+                        style={({ pressed }) => chip(pressed)}><Text style={note}>{t('Cancel')}</Text></Pressable>
+                    </> : whisperReady ? <>
+                      <Text style={note}>{t(whisperSelected ? 'Offline dictation ready' : 'Using device microphone')}</Text>
+                      {(canRecord || preferDeviceMic || deviceTeluguSelected) && <Pressable accessibilityRole="button" disabled={recording || busy} onPress={() => {
+                        if (deviceTeluguSelected) setTeluguVoice('default');
+                        setPreferDeviceMic(whisperSelected);
+                        setError('');
+                      }} style={({ pressed }) => chip(pressed)}>
+                        <Text style={note}>{t(whisperSelected ? 'Use device microphone' : 'Use offline dictation')}</Text>
+                      </Pressable>}
+                      <Pressable accessibilityRole="button" disabled={recording || busy} onPress={() => void voiceModel.remove().catch(() => {
+                        setError('Could not remove offline dictation.');
+                      })} style={({ pressed }) => chip(pressed)}>
+                        <Text style={note}>{t('Remove model')}</Text>
+                      </Pressable>
+                    </> : <>
+                      {modelStatus.state === 'failed' && <Text accessibilityRole="alert" style={note}>
+                        {t(modelStatus.error === 'space' ? 'Free some storage and try again.' : 'Offline dictation download failed.')}
+                      </Text>}
+                      <Pressable accessibilityRole="button" onPress={() => void downloadVoiceModel()} style={({ pressed }) => chip(pressed)}>
+                        <Text style={note}>{t('Download offline dictation')} · 60 MB</Text>
+                      </Pressable>
+                    </>}
+                  </View>}
+                </View>
+              )}
               {last && !busy && (
                 <View style={[styles.controls, { gap: spacing.xs }]}>
                   {!muted && <Pressable accessibilityRole="button" onPress={speaking ? stopAudio : speakLast}
@@ -519,6 +661,10 @@ function CopilotScreen({ userId }: { userId: string }) {
                       <Text style={note}>{rating === 'helpful' ? t("Helpful") : t("Needs work")}</Text>
                     </Pressable>
                   )))}
+                  {last.status === 'answer' && last.intent === 'fees.collection_summary' && (
+                    <Pressable accessibilityRole="button" onPress={() => replaceDraft(t('Compare with last month'))}
+                      style={({ pressed }) => chip(pressed)}><Text style={note}>{t('Compare with last month')}</Text></Pressable>
+                  )}
                   {last.status === 'answer' && last.source.module === 'attendance' && followups.slice(0, 1).map(example => (
                     <Pressable key={example} accessibilityRole="button" onPress={() => replaceDraft(example)}
                       style={({ pressed }) => chip(pressed)}><Text style={note}>{example}</Text></Pressable>
@@ -539,19 +685,22 @@ function CopilotScreen({ userId }: { userId: string }) {
                   </ScrollView>
                 </View>
               )}
-              {checkedLocale === inputLocale && !canRecord && <Text style={note}>{t("Local dictation is unavailable for this language. Type your question.")}</Text>}
+              {checkedLocale === inputLocale && !microphoneAvailable && <Text style={note}>{t("Local dictation is unavailable for this language. Type your question.")}</Text>}
+              {checkedLocale === inputLocale && !canRecord && onlineTeluguSelected && error && (
+                <Text style={note}>{t('Local dictation is unavailable for this language. Type your question.')}</Text>
+              )}
               {draft.length > 300 && <Text accessibilityRole="alert" style={note}>{t("Shorten the question to 300 characters.")}</Text>}
               <View style={[styles.composer, { gap: spacing.sm }]}>
                 <TextInput multiline maxLength={300} value={draft} onChangeText={replaceDraft} editable={!busy && !recording}
                   accessibilityLabel={recording ? t("Live transcription") : t("School question")}
-                  placeholder={recording ? t("Listening…") : t("Ask a school question")}
+                  placeholder={transcribing ? t("Transcribing…") : recording ? t("Listening…") : t("Ask a school question")}
                   placeholderTextColor={colors.textMuted}
                   style={[styles.input, {
                     color: colors.textPrimary, fontSize: typography.fontSizeMD, padding: spacing.md,
                     backgroundColor: colors.surface, borderColor: colors.border, borderRadius: shape.borderRadiusLG,
                   }]} />
-                {canRecord && !busy && <ClayIconButton size={44} accessibilityLabel={recording ? t("Stop microphone") : t("Start microphone")}
-                  isDark={isDark} accent={colors.primary} onPress={recording ? stopAudio : startRecognition}>
+                {microphoneAvailable && !busy && <ClayIconButton size={44} accessibilityLabel={transcribing && onlineTeluguSelected ? t('Cancel transcription') : recording ? t("Stop microphone") : t("Start microphone")}
+                  isDark={isDark} accent={colors.primary} onPress={recording ? stopMicrophone : startRecognition}>
                   <Ionicons name={recording ? 'stop' : 'mic-outline'} size={20} color={colors.textStrong} />
                 </ClayIconButton>}
                 <Pressable accessibilityRole="button" accessibilityLabel={t("Send question")}

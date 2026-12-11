@@ -29,9 +29,54 @@ class SicLocalSpeechModule : Module() {
     sendEvent("onVoiceEnd", mapOf("requestId" to id, "failed" to failed))
   }
 
+  private val whisperModel = WhisperModel { status ->
+    main.post { sendEvent("onWhisperModel", status) }
+  }
+  private val whisper = WhisperDictation(
+    { id, text -> main.post { sendEvent("onTranscript", mapOf("requestId" to id, "text" to text)) } },
+    { id, failed -> main.post { sendEvent("onEnd", mapOf("requestId" to id, "failed" to failed)) } },
+  )
+  private val teluguVoice = TeluguVoiceCapture { id, uri ->
+    main.post { sendEvent("onTeluguRecording", mapOf("requestId" to id, "uri" to uri)) }
+  }
+
   override fun definition() = ModuleDefinition {
     Name("SicLocalSpeech")
-    Events("onTranscript", "onEnd", "onVoiceEnd")
+    Events("onTranscript", "onEnd", "onVoiceEnd", "onWhisperModel", "onTeluguRecording")
+
+    AsyncFunction("startTeluguRecording") { id: String ->
+      val context = appContext.reactContext
+      if (context == null || whisper.running()) false
+      else {
+        clear()
+        teluguVoice.start(context, id)
+      }
+    }.runOnQueue(Queues.MAIN)
+    AsyncFunction("finishTeluguRecording") { id: String -> teluguVoice.finish(id) }
+    AsyncFunction("discardTeluguRecording") { id: String, promise: Promise -> teluguVoice.cancel(id) { promise.resolve(null) } }
+
+    AsyncFunction("whisperStatus") {
+      appContext.reactContext?.let(whisperModel::status) ?: mapOf("state" to "unavailable")
+    }
+    AsyncFunction("downloadWhisper") {
+      appContext.reactContext?.let(whisperModel::start) ?: false
+    }
+    AsyncFunction("cancelWhisperDownload") { whisperModel.cancel() }
+    AsyncFunction("removeWhisper") {
+      val context = appContext.reactContext
+      context != null && !whisper.running() && whisperModel.remove(context)
+    }.runOnQueue(Queues.MAIN)
+    AsyncFunction("startWhisper") { locale: String, id: String ->
+      val context = appContext.reactContext
+      val model = context?.let(whisperModel::installed)
+      if (context == null || locale !in locales || model == null || teluguVoice.running()) false
+      else {
+        clear()
+        whisper.start(context, model, locale, id)
+      }
+    }.runOnQueue(Queues.MAIN)
+    AsyncFunction("finishWhisper") { id: String -> whisper.finish(id) }
+    AsyncFunction("cancelWhisper") { id: String -> whisper.cancel(id) }
 
     AsyncFunction("voiceAvailable") { language: String, promise: Promise ->
       val context = appContext.reactContext
@@ -92,12 +137,12 @@ class SicLocalSpeechModule : Module() {
       if (session == requestId) clear()
     }.runOnQueue(Queues.MAIN)
 
-    OnDestroy { main.post { clear(); answerVoice.close() } }
+    OnDestroy { main.post { clear(); answerVoice.close(); teluguVoice.close(); whisper.close(); whisperModel.close() } }
   }
 
   private fun start(language: String, requestId: String, hints: List<String>): Boolean {
     val context = appContext.reactContext
-    if (context == null || Build.VERSION.SDK_INT < 33 || language !in locales
+    if (context == null || Build.VERSION.SDK_INT < 33 || language !in locales || teluguVoice.running()
       || ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
       || !SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {
       return false

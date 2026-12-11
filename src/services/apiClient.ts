@@ -227,6 +227,8 @@ export interface APIOptions extends RequestInit {
   _multipart?: boolean;
   /** Request timeout in ms (default 60000). Use longer values for bulk uploads. */
   timeoutMs?: number;
+  /** Disable inline retries when a user is waiting on a time-sensitive upload. */
+  retryRateLimit?: boolean;
   /** Frozen delegated staff target for retries and GET de-duplication. */
   _staffPortalId?: string;
   /** Public endpoint: never attach or recover a persisted Supabase session. */
@@ -301,7 +303,8 @@ async function apiRequestInner<T>(
   endpoint: string,
   options: APIOptions = {})
   : Promise<T> {
-  const { transportIdentity, silent: rawSilent, sendActiveContext, _isRetry, _retryCount = 0, _multipart, timeoutMs = 60000, _staffPortalId, omitAuth = false, ...fetchOptions } = options;
+  const { transportIdentity, silent: rawSilent, sendActiveContext, _isRetry, _retryCount = 0, _multipart, timeoutMs = 60000,
+    _staffPortalId, omitAuth = false, signal, retryRateLimit = true, ...fetchOptions } = options;
   // Suppress blocking error dialogs for transient cross-role failures while an
   // account/portal switch is settling (the request still runs and still throws).
   const silent = rawSilent || transientAlertsSuppressed();
@@ -400,7 +403,7 @@ async function apiRequestInner<T>(
   let finalBody = fetchOptions.body;
 
   const path = endpoint.split('?')[0];
-  const tenantFromSession = path.startsWith('/media/') || path.startsWith('/paperforge/');
+  const tenantFromSession = path.startsWith('/media/') || path.startsWith('/paperforge/') || path === '/intelligence/voice/transcribe';
   if (!tenantFromSession && (method === 'GET' || method === 'DELETE')) {
     const sep = endpoint.includes('?') ? '&' : '?';
     finalEndpoint = `${endpoint}${sep}school_id=${encodeURIComponent(SCHOOL_ID_PARAM)}`;
@@ -418,6 +421,9 @@ async function apiRequestInner<T>(
 
   const url = `${API_BASE_URL}${finalEndpoint}`;
 
+  const abort = () => controller.abort();
+  if (signal?.aborted) abort();
+  else signal?.addEventListener('abort', abort, { once: true });
   try {
     if (transportIdentity && (await getActiveContextId() !== transportIdentity.contextId || (await supabase.auth.getSession()).data.session?.user.id !== transportIdentity.authUserId)) throw new Error('Tracking identity changed');
     const response = await fetch(url, {
@@ -567,7 +573,7 @@ async function apiRequestInner<T>(
           ? retryAfterSec * 1000
           : (_retryCount + 1) * 1000;
         const MAX_RETRY_WAIT_MS = 5000;
-        if (_retryCount < 2 && waitMs <= MAX_RETRY_WAIT_MS) {
+        if (retryRateLimit && _retryCount < 2 && waitMs <= MAX_RETRY_WAIT_MS) {
           await new Promise((r) => setTimeout(r, waitMs));
           return await apiRequest<T>(endpoint, {
             ...options,
@@ -577,7 +583,7 @@ async function apiRequestInner<T>(
         }
         const message = errorData.error || errorData.message || 'Rate limit exceeded. Please try again later.';
         if (!silent) alertFn('Too Many Requests', message);
-        throw new APIError(message, 429, undefined, requestId);
+        throw new APIError(message, 429, undefined, requestId, errorData.code);
       }
 
       // Handle forbidden (403)
@@ -670,6 +676,8 @@ async function apiRequestInner<T>(
     // and retry on focus/reconnect; mutations still reject so callers never
     // mistake an unsent write for success.
     throw new APIError('Data refresh is temporarily unavailable.', 0);
+  } finally {
+    signal?.removeEventListener('abort', abort);
   }
 }
 

@@ -14,6 +14,9 @@ if (config.resolver.blockList) {
   config.resolver.blockList = [/\._[^/]+$/];
 }
 
+// Exclude CMake downloads and build intermediates from Metro's module map.
+config.resolver.blockList.push(/[/\\]sic-local-speech[/\\]android[/\\]\.cxx[/\\]/);
+
 // Enable inline requires for smaller and faster JS bundle
 config.transformer = {
     ...config.transformer,

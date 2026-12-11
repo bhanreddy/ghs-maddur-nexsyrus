@@ -1,12 +1,15 @@
 /* eslint-disable @typescript-eslint/no-require-imports */
 import React from 'react';
-import { Text, TextInput } from 'react-native';
+import { Alert, Text, TextInput } from 'react-native';
 import { readFileSync } from 'node:fs';
-import { apiClient } from '../../services/apiClient';
+import { APIError, apiClient } from '../../services/apiClient';
 import CopilotRoute from '../../../app/admin/copilot';
 import { recognition, synthesis } from './voice';
 import { detailedSpokenText } from './spokenAnswers';
 import { compilerClient, replySchema } from './client';
+import { intent } from './wireSchema';
+import { startTeluguVoice } from './androidTeluguVoice';
+import { translate } from './copy';
 
 const { create, act } = require('react-test-renderer');
 const date = '2025-10-01T08:00:00.000Z';
@@ -14,6 +17,8 @@ const id = '00000000-0000-4000-8000-000000000001';
 const ask = jest.fn();
 const mockCreate = jest.fn();
 let mockRole = 'principal';
+let mockTeluguCapable = false;
+let mockInternetConnected = true;
 
 jest.mock('expo-router', () => ({ Link: 'ReportLink', useFocusEffect: jest.fn(), useRouter: () => ({ canGoBack: () => true }) }));
 jest.mock('react-native-safe-area-context', () => ({ SafeAreaView: 'SafeAreaView' }));
@@ -33,6 +38,8 @@ jest.mock('../../hooks/useTheme', () => ({
 jest.mock('../../services/apiClient', () => ({ APIError: class APIError extends Error {}, apiClient: { post: jest.fn() } }));
 jest.mock('../../services/activeContextStore', () => ({ getActiveContextId: async () => null }));
 jest.mock('./client', () => ({ ...jest.requireActual('./client'), compilerClient: jest.fn() }));
+jest.mock('@react-native-community/netinfo', () => ({ fetch: async () => ({ isConnected: mockInternetConnected }) }));
+jest.mock('./androidTeluguVoice', () => ({ get androidTeluguVoiceAvailable() { return mockTeluguCapable; }, startTeluguVoice: jest.fn() }));
 jest.mock('./voice', () => ({
   audioSession: () => ({ acquire: async () => () => true, owns: () => true, release: jest.fn() }),
   recognition: { available: jest.fn(), start: jest.fn() },
@@ -42,6 +49,8 @@ jest.mock('./voice', () => ({
 let tree: ReturnType<typeof create>;
 beforeEach(() => {
   mockRole = 'principal';
+  mockTeluguCapable = false;
+  mockInternetConnected = true;
   jest.clearAllMocks();
   jest.mocked(recognition.available).mockResolvedValue(false);
   jest.mocked(synthesis.available).mockResolvedValue(false);
@@ -49,13 +58,63 @@ beforeEach(() => {
   mockCreate.mockResolvedValue({ id, last_intent: null, updated_at: date, expires_at: date });
   jest.mocked(compilerClient).mockResolvedValue({
     capabilities: async () => ({
-      version: '1.0', intents: ['attendance.count_absent'],
+      version: '1.0', intents: ['attendance.count_absent'], telugu_voice: mockTeluguCapable,
       languages: [{ locale: 'en-IN', examples: ['Count absent yesterday'] }],
     }),
-    list: async () => [], create: mockCreate, ask, remove: jest.fn(), feedback: jest.fn(),
+    list: async () => [], create: mockCreate, ask, remove: jest.fn(), feedback: jest.fn(), transcribeTelugu: jest.fn(),
   });
 });
 afterEach(() => { act(() => tree?.unmount()); });
+
+const telugu = (label: string) => translate(label, 'te-IN');
+function action(label: string) {
+  return tree.root.findAllByProps({ accessibilityLabel: label })
+    .find((node: { props: { onPress?: () => void } }) => typeof node.props.onPress === 'function').props;
+}
+async function mountTeluguVoice() {
+  mockTeluguCapable = true;
+  jest.mocked(recognition.available).mockResolvedValue(true);
+  jest.mocked(recognition.start).mockReturnValue(jest.fn());
+  jest.mocked(startTeluguVoice).mockReturnValue({ finish: jest.fn(), cancel: jest.fn() });
+  const consent = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+  await act(async () => { tree = create(<CopilotRoute />); });
+  await act(async () => { action('తెలుగు').onPress(); });
+  act(() => action(telugu('Enable online Telugu')).onPress());
+  expect(startTeluguVoice).not.toHaveBeenCalled();
+  expect(consent).toHaveBeenCalledWith(telugu('Online Telugu microphone'), expect.stringContaining('Sarvam'), expect.any(Array));
+  act(() => consent.mock.calls[0][2]?.[1].onPress?.());
+  consent.mockRestore();
+}
+
+test.each(['admin', 'principal'])('Telugu voice requires transcript review for %s', async role => {
+  mockRole = role;
+  await mountTeluguVoice();
+  await act(async () => { await action(telugu('Start microphone')).onPress(); });
+  expect(recognition.start).not.toHaveBeenCalled();
+  const [, uploading, completed] = jest.mocked(startTeluguVoice).mock.calls[0];
+  act(() => uploading());
+  expect(action(telugu('Cancel transcription'))).toBeDefined();
+  act(() => completed({ transcript: 'ఈరోజు 7B లో ఎంతమంది రాలేదు?' }));
+  expect(action(telugu('Send question')).disabled).toBe(true);
+  const edited = 'ఈరోజు 7D లో ఎంతమంది రాలేదు?';
+  act(() => tree.root.findByType(TextInput).props.onChangeText(edited));
+  ask.mockResolvedValue({ message_id: id, status: 'clarification', code: 'unknown_scope', locale: 'te-IN', text: 'తరగతి కనిపించలేదు.' });
+  await act(async () => { await action(telugu('Send question')).onPress(); });
+  expect(ask).toHaveBeenCalledWith(edited, id, 'te-IN');
+});
+
+test.each(['offline', 'budget', 'provider'])('Telugu voice leaves the device option available on %s failure', async failure => {
+  await mountTeluguVoice();
+  mockInternetConnected = failure !== 'offline';
+  await act(async () => { await action(telugu('Start microphone')).onPress(); });
+  if (failure === 'offline') expect(startTeluguVoice).not.toHaveBeenCalled();
+  else act(() => jest.mocked(startTeluguVoice).mock.calls[0][2]({ error: failure === 'budget'
+    ? Object.assign(new APIError('limit'), { code: 'VOICE_BUDGET_EXHAUSTED' }) : new Error('timeout') }));
+  expect(ask).not.toHaveBeenCalled();
+  act(() => action(telugu('Use device microphone')).onPress());
+  await act(async () => { await action(telugu('Start microphone')).onPress(); });
+  expect(recognition.start).toHaveBeenCalledWith('te-IN', expect.any(Function), expect.any(Function), expect.any(Array));
+});
 
 test('principal submits a typed question and can inspect the answer source', async () => {
   ask.mockResolvedValue({
@@ -222,7 +281,7 @@ test('report catalog filters permitted examples and inserts the selected questio
       version: '1.0', intents: ['attendance.count_absent', 'fees.period_trend'],
       languages: [{ locale: 'en-IN', examples: ['Count absent yesterday', 'Monthly fee collection trend'] }],
     }),
-    list: async () => [], create: mockCreate, ask, remove: jest.fn(), feedback: jest.fn(),
+    list: async () => [], create: mockCreate, ask, remove: jest.fn(), feedback: jest.fn(), transcribeTelugu: jest.fn(),
   });
   await act(async () => { tree = create(<CopilotRoute />); });
   const button = (label: string) => tree.root.findAllByProps({ accessibilityLabel: label })
@@ -404,7 +463,7 @@ test('rechecks catalog permissions when reports open', async () => {
     .mockResolvedValueOnce({ version: '1.0', intents: ['attendance.count_absent'],
       languages: [{ locale: 'en-IN', examples: ['Count absent yesterday'] }] });
   jest.mocked(compilerClient).mockResolvedValue({
-    capabilities, list: async () => [], create: mockCreate, ask, remove: jest.fn(), feedback: jest.fn(),
+    capabilities, list: async () => [], create: mockCreate, ask, remove: jest.fn(), feedback: jest.fn(), transcribeTelugu: jest.fn(),
   });
   await act(async () => { tree = create(<CopilotRoute />); });
   const reports = tree.root.findAllByProps({ accessibilityLabel: 'Reports' })
@@ -420,7 +479,7 @@ const wireFixturePath = process.env.SIC_COPILOT_WIRE_FIXTURES;
 (wireFixturePath ? test : test.skip)('renders fixture HTTP replies through the real Expo query client', async () => {
   const samples: { question: string; data: { text: string; intent: string } }[] = JSON.parse(readFileSync(wireFixturePath!, 'utf8'));
   expect(samples.length).toBeGreaterThanOrEqual(144);
-  expect(new Set(samples.map(sample => sample.data.intent).filter(Boolean)).size).toBe(51);
+  expect(new Set(samples.map(sample => sample.data.intent).filter(Boolean))).toEqual(new Set(intent.options));
   const transport = await jest.requireActual<typeof import('./client')>('./client').compilerClient('principal-id');
   const mockedClient = await compilerClient('principal-id');
   jest.mocked(compilerClient).mockResolvedValue({ ...mockedClient, ask: transport.ask });
@@ -443,6 +502,7 @@ const wireFixturePath = process.env.SIC_COPILOT_WIRE_FIXTURES;
       if (answer.format === 'school_fee_dues' && answer.students.length) expect(details).toContain('INR ' + answer.students[0].due);
       if (answer.format === 'fee_payment_methods' && answer.methods.length) expect(details).toContain(answer.methods[0].total_collected);
       const card = rendered.flat(Infinity).filter((value: unknown) => typeof value === 'string' || typeof value === 'number').join(' ');
+      if (answer.format === 'operations_report' && answer.entries.length) expect(card).toContain(answer.entries[0].label);
       if (answer.format === 'overdue_library_loans' && answer.loans.length) {
         expect(card).toContain(answer.loans[0].title);
         expect(card).toContain(answer.loans[0].accession_no);

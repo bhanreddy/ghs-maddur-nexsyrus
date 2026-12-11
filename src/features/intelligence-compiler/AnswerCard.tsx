@@ -1,5 +1,5 @@
 import { Link, type Href } from 'expo-router';
-import { cardCopy } from './copy';
+import { cardCopy, translate } from './copy';
 import React, { memo, useState } from 'react';
 import { Platform, Pressable, Share, StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../hooks/useTheme';
@@ -11,6 +11,17 @@ const moduleLabels = {
   attendance: 'Attendance', fees: 'Fees', attendance_and_fees: 'Attendance and fees',
   dashboard: 'School overview', transport: 'Transport', admissions: 'Admissions',
   staff: 'Staff attendance', exams: 'Exams', administration: 'Approvals', documents: 'Event documents', students: 'Student record', timetable: 'Timetable', academics: 'Academic planner', notifications: 'Your notifications',
+};
+
+const operationsSourceRoutes: Record<string, string> = {
+  'notices.status': '/admin/notices',
+  'certificates.issued': '/admin/certificate-generator',
+  'diary.coverage': '/admin/diary/viewer',
+  'calendar.upcoming': '/admin/calendar',
+  'exams.missing_marks': '/admin/exams',
+  'academics.syllabus_coverage': '/admin/syllabus',
+  'academics.assignment_completion': '/admin/curriculum-command-center',
+  'students.intervention_status': '/admin/attendance-risk',
 };
 
 export const AnswerCard = memo(function AnswerCard({ reply, onSuggestion }: {
@@ -25,6 +36,7 @@ export const AnswerCard = memo(function AnswerCard({ reply, onSuggestion }: {
   const value = { color: colors.textStrong, fontSize: typography.fontSizeLG, fontWeight: '700' as const };
   const copy = cardCopy[reply.locale];
   const number = new Intl.NumberFormat(reply.locale, { maximumFractionDigits: 2 });
+  const sourceLink = reply.status === 'answer' ? operationsSourceRoutes[reply.intent] : undefined;
   const chart = reply.status === 'answer' ? reply.visualization : null;
   const absentChart = chart?.metric === 'absent';
   const scale = absentChart ? Math.max(1, ...chart.values.map(point => point.value ?? 0)) : 100;
@@ -51,6 +63,20 @@ export const AnswerCard = memo(function AnswerCard({ reply, onSuggestion }: {
             ? reply.source.filters.map(filter => `Class ${filter.grade}${filter.section ? ` / ${filter.section}` : ''}`).join(', ') : 'None'}</Text>
           {'scope' in reply.answer && <Text style={label}>Record access: {reply.answer.scope}</Text>}
           {'incomplete' in reply.answer && reply.answer.incomplete && <Text accessibilityRole="alert" style={label}>Only part of the matching detail is shown. The totals cover all matching accessible records.</Text>}
+          {reply.answer.format === 'operations_report' && <>
+            {reply.answer.entries.map((row, index) => (
+              <View key={`${row.label}-${row.date ?? ''}-${index}`} style={styles.line}>
+                <View style={{ flex: 1, gap: spacing.xs }}>
+                  <Text style={label}>{row.label}{row.date ? ` · ${row.date}` : ''}</Text>
+                  {row.detail && <Text style={label}>{row.detail}</Text>}
+                </View>
+                {row.value !== undefined && <Text style={value}>{number.format(row.value)}</Text>}
+              </View>
+            ))}
+            {sourceLink && <Link href={sourceLink as Href} style={[label, styles.target]}>
+              {translate('Open report screen', reply.locale)}
+            </Link>}
+          </>}
           {reply.answer.format === 'class_fee_defaulters' && <>
             <Text style={label}>School fees only, all installments including future due dates; transport and legacy arrears excluded. “Defaulters” here means students with a positive outstanding balance.</Text>
             {reply.answer.classes.map(row => <View key={row.class_name} style={styles.line}>
@@ -73,7 +99,7 @@ export const AnswerCard = memo(function AnswerCard({ reply, onSuggestion }: {
             {reply.answer.pending_approvals.map(row => <Text key={row.type} style={label}>{row.type}: {row.count}</Text>)}
           </>}
           {reply.intent === 'admissions.document_review' && <Text style={label}>All academic years. Counts applications with UPLOADED or UNDER_REVIEW documents; missing documents are excluded.</Text>}
-          {(['attendance', 'fees', 'admissions', 'staff', 'administration'] as string[]).includes(reply.source.module) && (
+          {(['attendance', 'fees', 'admissions', 'staff', 'administration'] as string[]).includes(reply.source.module) && !sourceLink && (
             <Link href={(reply.source.module === 'admissions' ? '/admin/admissions'
               : reply.intent === 'complaints.pending_summary' ? '/admin/complaints'
               : reply.intent === 'staff.pending_leave' ? '/admin/leaves'
@@ -152,6 +178,10 @@ export const AnswerCard = memo(function AnswerCard({ reply, onSuggestion }: {
           {reply.answer.format === 'financial_summary' && (
             <View style={{ gap: spacing.sm }}>
               <Text style={value}>INR {reply.answer.total_collected}</Text>
+              {reply.answer.comparison && <View style={styles.line}>
+                <Text style={label}>{reply.answer.comparison.from} – {reply.answer.comparison.to}</Text>
+                <Text style={value}>INR {reply.answer.comparison.total_collected}</Text>
+              </View>}
               {reply.answer.ledgers.map(ledger => (
                 <View key={ledger.ledger} style={styles.line}>
                   <Text style={label}>{ledger.ledger}</Text>
