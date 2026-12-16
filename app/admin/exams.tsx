@@ -225,8 +225,9 @@ const EXAM_WEEKDAYS: { id: ExamWeekday; short: string; label: string }[] = [
   { id: 'thursday', short: 'Thu', label: 'Thursday' },
   { id: 'friday', short: 'Fri', label: 'Friday' },
   { id: 'saturday', short: 'Sat', label: 'Saturday' },
+  { id: 'sunday', short: 'Sun', label: 'Sunday' },
 ];
-const DEFAULT_EXAM_WEEKDAYS = EXAM_WEEKDAYS.map((day) => day.id);
+const DEFAULT_EXAM_WEEKDAYS = EXAM_WEEKDAYS.map((day) => day.id).filter((id) => id !== 'sunday');
 const DEFAULT_SESSION_TIMES: ExamSession[] = [
   { start_time: '09:30', end_time: '12:30' },
   { start_time: '13:30', end_time: '15:30' },
@@ -251,8 +252,8 @@ function localExamDateCount({
   if (!startDate || !endDate || endDate < startDate) return 0;
   const allowed = new Set(allowedWeekdays);
   const excluded = new Set(excludedDates);
-  const weekdayIds: (ExamWeekday | null)[] = [
-    null,
+  const weekdayIds: ExamWeekday[] = [
+    'sunday',
     'monday',
     'tuesday',
     'wednesday',
@@ -271,7 +272,7 @@ function localExamDateCount({
   ) {
     const weekday = weekdayIds[date.getUTCDay()];
     const iso = date.toISOString().slice(0, 10);
-    if (!weekday || !allowed.has(weekday) || excluded.has(iso)) continue;
+    if (!allowed.has(weekday) || excluded.has(iso)) continue;
     if (cooldown > 0) {
       cooldown -= 1;
       continue;
@@ -4000,6 +4001,8 @@ function GenerateModal({
                     <TouchableOpacity
                       key={day.id}
                       accessibilityLabel={day.label}
+                      accessibilityRole="checkbox"
+                      accessibilityState={{ checked: active }}
                       style={[styles.weekdayChip, active && styles.weekdayChipActive]}
                       onPress={() => toggleWeekday(day.id)}
                       activeOpacity={0.75}

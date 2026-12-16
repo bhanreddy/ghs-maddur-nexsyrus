@@ -11,7 +11,8 @@ export type ExamWeekday =
     | 'wednesday'
     | 'thursday'
     | 'friday'
-    | 'saturday';
+    | 'saturday'
+    | 'sunday';
 
 export interface ExamResultReadinessSummary {
     ready: boolean;

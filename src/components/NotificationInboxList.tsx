@@ -136,7 +136,7 @@ export default function NotificationInboxList({ onSendPress }: Props) {
                   {unread ? <View style={[styles.unreadDot, { backgroundColor: theme.colors.primary }]} /> : null}
                 </View>
                 <Text style={[styles.rowTitle, { color: theme.colors.textStrong }]} numberOfLines={1}>{item.title}</Text>
-                <Text style={[styles.rowBody, { color: theme.colors.textMuted }]} numberOfLines={2}>{item.body}</Text>
+                <Text style={[styles.rowBody, { color: theme.colors.textMuted }]} numberOfLines={item.type?.startsWith('EXAM_TIMETABLE_') ? undefined : 2}>{item.body}</Text>
               </View>
             </Pressable>
           );
