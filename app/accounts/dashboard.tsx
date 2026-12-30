@@ -2099,7 +2099,13 @@ function AccountsWorkspace() {
   const dashboardBody = (
     <>
       <PaymentDueBanner />
-      <CampusPanel dues={campus} dark={isDark} onTools={() => setIsMenuOpen(true)} waiting={loading} />
+      <CampusPanel
+        dues={campus}
+        dark={isDark}
+        onTools={() => setIsMenuOpen(true)}
+        waiting={loading}
+        todayCollection={!loading && config.todays_collection !== false ? stats?.todaysCollection : null}
+      />
       <View style={{ paddingHorizontal: bodyPadH, paddingTop: isWeb ? 24 : 16 }}>
       <SelfAttendanceEntry />
       <QuickJumpRow actions={quickActions} tokens={tokens} router={router} />

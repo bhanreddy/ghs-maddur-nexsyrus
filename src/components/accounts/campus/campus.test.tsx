@@ -47,7 +47,7 @@ jest.mock('../../../hooks/useApiQuery', () => ({ useApiQuery: (...args: unknown[
 
 function Home({ show = true }: { show?: boolean }) {
   const dues = useCampusDues('operator', mockSchool, show);
-  return <CampusPanel dues={dues} waiting={false} dark={false} onTools={jest.fn()} />;
+  return <CampusPanel dues={dues} waiting={false} dark={false} onTools={jest.fn()} todayCollection="₹250" />;
 }
 
 let tree: any;
@@ -97,8 +97,8 @@ it('uses the selected class and explicit student for all fee actions', async () 
   });
   expect(buttons('Select class, Class 2')).toHaveLength(1);
   await press('Next classes');
-  await press('Due slips ↗');
-  await press('Reminders ↗');
+  await press('Due slips');
+  await press('Reminders');
   await press('Collect fees');
   await press('Open Sam fee ledger, ₹500 due');
   expect(mockPush.mock.calls.map(([route]) => route)).toEqual([
@@ -121,6 +121,19 @@ it('does not show cached dues when the dashboard hides balances or the school ch
   expect(mockQuery.mock.calls.some(([url]) => url.endsWith('defaulters'))).toBe(false);
 });
 
+it('offers class actions and desk shortcuts even when balances are hidden', async () => {
+  await act(async () => {
+    tree = create(<Home show={false} />);
+  });
+  expect(buttons('Select class, Class 1')).toHaveLength(1);
+  expect(buttons('Due slips')).toHaveLength(1);
+  expect(buttons('Reminders')).toHaveLength(1);
+  await press('Today’s collection, ₹250');
+  await press('Receipts');
+  expect(mockPush.mock.calls).toEqual([['/accounts/fees/today-collection'], ['/accounts/receipts']]);
+  expect(mockQuery.mock.calls.some(([url]) => url.endsWith('defaulters'))).toBe(false);
+});
+
 it('rejects another class’s roster and hides unauthorised actions', async () => {
   mockWrongClass = true;
   mockPermissions = ['fees.view'];
@@ -128,7 +141,7 @@ it('rejects another class’s roster and hides unauthorised actions', async () =
     tree = create(<Home />);
   });
   expect(buttons('Retry students')).toHaveLength(1);
-  for (const label of ['Open Sam fee ledger, ₹500 due', 'Reminders ↗', 'Collect fees'])
+  for (const label of ['Open Sam fee ledger, ₹500 due', 'Reminders', 'Collect fees', 'Today’s collection, ₹250'])
     expect(buttons(label)).toHaveLength(0);
 });
 
