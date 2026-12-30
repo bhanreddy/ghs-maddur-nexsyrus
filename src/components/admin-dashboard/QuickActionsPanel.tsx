@@ -1,25 +1,11 @@
 import { MotionPressable as Pressable } from "./DashboardInteractions";
 import React, { useMemo, useState } from "react";
-import { ScrollView, Text, View } from "react-native";
+import { useWindowDimensions, Text, View } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
 import AppTextInput from "../AppTextInput";
-import {
-  dashboardAccents,
-  DashboardIcon,
-  DashboardTone,
-  IconButton,
-  Panel,
-  useDashboardPalette,
-} from "./primitives";
-const tones: DashboardTone[] = [
-  "blue",
-  "emerald",
-  "indigo",
-  "amber",
-  "rose",
-  "blue",
-];
+import { DashboardIcon, IconButton, useDashboardPalette } from "./primitives";
+import { inkFor, mix } from "./campus/geometry";
 const filters = [
   { key: "All", categories: [] },
   { key: "Academic", categories: ["Academic", "Analytics"] },
@@ -32,6 +18,8 @@ export default function QuickActionsPanel({
   onAction,
   onBrowse,
   compact = true,
+  onMeasure,
+  beside,
 }: {
   actions: {
     title: string;
@@ -42,230 +30,215 @@ export default function QuickActionsPanel({
   onAction: (route: string) => void;
   onBrowse: () => void;
   compact?: boolean;
+  onMeasure: (height: number) => void;
+  beside?: React.ReactNode;
 }) {
   const p = useDashboardPalette();
   const [filter, setFilter] = useState("All");
   const [search, setSearch] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
-  const [expanded, setExpanded] = useState(false);
+  const { width, fontScale } = useWindowDimensions();
+  const columns =
+    fontScale > 1.5 && width < 450 ? 1 : width >= 1220 ? 6 : width >= 900 ? 4 : width >= 620 ? 3 : 2;
+  const [tools, setTools] = useState(false);
   const matching = useMemo(
     () =>
       actions.filter(
         (action) =>
           (filter === "All" ||
-            filters
-              .find((item) => item.key === filter)
-              ?.categories.includes(action.category)) &&
-          `${action.title} ${action.category}`
-            .toLowerCase()
-            .includes(search.trim().toLowerCase()),
+            filters.find((item) => item.key === filter)?.categories.includes(action.category)) &&
+          `${action.title} ${action.category}`.toLowerCase().includes(search.trim().toLowerCase()),
       ),
     [actions, filter, search],
   );
-  const limit = compact ? 8 : 6;
-  const visible = expanded ? matching : matching.slice(0, limit);
+  const first = beside ? 2 : columns;
+  const rest = matching.slice(first);
+  const rows = Array.from({ length: Math.ceil(rest.length / columns) }, (_, i) =>
+    rest.slice(i * columns, (i + 1) * columns),
+  );
   return (
-    <Panel
-      title="Quick actions"
-      subtitle="Most opened screens first"
-      tintedHeader
-      tone="blue"
-      icon="flash-outline"
-      action={
-        <View style={{ flexDirection: "row" }}>
-          <IconButton
-            label="Search quick actions"
-            icon="search-outline"
-            onPress={() => {
-              setSearchOpen((current) => !current);
-              setSearch("");
-            }}
-          />
-          <IconButton
-            label="Browse all quick actions"
-            icon="apps-outline"
-            onPress={onBrowse}
-          />
-        </View>
-      }
-    >
-      <View style={{ padding: compact ? 10 : 16, gap: 10 }}>
-        {searchOpen && (
-          <AppTextInput
-            autoFocus
-            accessibilityLabel="Filter quick actions"
-            placeholder="Find a tool…"
-            value={search}
-            onChangeText={setSearch}
-            style={{
-              backgroundColor: p.soft,
-              borderColor: p.line,
-              borderWidth: 1,
-              borderRadius: 8,
-              minHeight: 38,
-              paddingHorizontal: 10,
-              color: p.text,
-              fontSize: 12,
-            }}
-          />
-        )}
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 5 }}>
-          {filters.map((item) => (
-            <Pressable
-              accessibilityRole="button"
-              aria-pressed={filter === item.key}
-              accessibilityState={{ selected: filter === item.key }}
-              accessibilityLabel={`Quick actions: ${item.key}`}
-              key={item.key}
-              onPress={() => {
-                setFilter(item.key);
-                setExpanded(false);
-              }}
+    <View testID="campus-actions" style={{ width: "100%", gap: 9 }}>
+      <View
+        style={{
+          flexDirection: beside ? "row" : "column",
+          gap: beside ? 12 : 0,
+          alignItems: beside ? "center" : "stretch",
+        }}
+      >
+        {beside}
+        <View
+          onLayout={(e) => {
+            if (!beside) onMeasure(e.nativeEvent.layout.height);
+          }}
+          style={{ gap: 6, flex: beside ? 1 : undefined }}
+        >
+          <View style={{ flexDirection: "row", alignItems: "center" }}>
+            <Text
+              accessibilityRole="header"
               style={{
-                paddingHorizontal: 8,
-                minHeight: 28,
-                justifyContent: "center",
-                borderRadius: 7,
-                backgroundColor: filter === item.key ? p.tint : p.soft,
-                borderWidth: 1,
-                borderColor: filter === item.key ? p.indigo : p.line,
+                flex: 1,
+                fontSize: beside && width < 540 ? 14 : width < 380 || beside ? 17 : 21,
+                fontWeight: "800",
+                letterSpacing: -0.55,
+                color: p.text,
               }}
             >
-              <Text
-                style={{
-                  color: filter === item.key ? p.indigo : p.secondary,
-                  fontSize: 10,
-                  fontWeight: "600",
-                }}
-              >
-                {item.key}
-              </Text>
-            </Pressable>
-          ))}
-        </View>
-        <ScrollView
-          nestedScrollEnabled
-          keyboardShouldPersistTaps="handled"
-          showsVerticalScrollIndicator={expanded}
-          style={{
-            maxHeight: expanded ? (compact ? 350 : 460) : undefined,
-            flexGrow: 0,
-          }}
-          contentContainerStyle={{
-            flexDirection: "row",
-            flexWrap: "wrap",
-            gap: 8,
-            padding: 2,
-          }}
-        >
-          {visible.map((action, index) => {
-            const accent = dashboardAccents[tones[index % tones.length]];
-            return (
-              <Pressable
-                key={action.route}
-                accessibilityRole="button"
-                accessibilityLabel={action.title}
-                onPress={() => onAction(action.route)}
-                style={({ hovered, pressed }) => [
-                  {
-                    flexBasis: "45%",
-                    flexGrow: 1,
-                    minWidth: 0,
-                    flexDirection: compact ? "row" : "column",
-                    alignItems: compact ? "center" : "flex-start",
-                    gap: compact ? 8 : 10,
-                    padding: compact ? 9 : 14,
-                    minHeight: compact ? 58 : 105,
-                    borderRadius: 10,
-                    backgroundColor: p.dark ? accent.darkWash : accent.wash,
-                    borderWidth: 1,
-                    borderColor: hovered
-                      ? accent.ink
-                      : p.dark
-                        ? p.line
-                        : accent.border,
-                    opacity: pressed ? 0.8 : 1,
-                  },
-                ]}
-              >
-                <LinearGradient
-                  colors={accent.gradient}
+              Quick actions
+            </Text>
+            <IconButton
+              label="Filter quick actions"
+              icon="options-outline"
+              onPress={() => setTools((v) => !v)}
+            />
+            <IconButton
+              label="Search quick actions"
+              icon="search-outline"
+              onPress={() => {
+                setSearchOpen(!searchOpen);
+                setSearch("");
+              }}
+            />
+            {width >= 390 && !beside && (
+              <IconButton label="Browse all quick actions" icon="apps-outline" onPress={onBrowse} />
+            )}
+          </View>
+          {searchOpen && (
+            <AppTextInput
+              autoFocus
+              accessibilityLabel="Filter quick actions"
+              placeholder="Find a tool…"
+              value={search}
+              onChangeText={setSearch}
+              style={{
+                backgroundColor: p.soft,
+                borderColor: p.line,
+                borderWidth: 1,
+                borderRadius: 8,
+                minHeight: 38,
+                paddingHorizontal: 10,
+                color: p.text,
+                fontSize: 12,
+              }}
+            />
+          )}
+          {(tools || filter !== "All") && (
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 5 }}>
+              {filters.map((item) => (
+                <Pressable
+                  accessibilityRole="button"
+                  aria-pressed={filter === item.key}
+                  accessibilityState={{ selected: filter === item.key }}
+                  accessibilityLabel={`Quick actions: ${item.key}`}
+                  key={item.key}
+                  onPress={() => {
+                    setFilter(item.key);
+                    setTools(false);
+                  }}
                   style={{
-                    width: compact ? 29 : 36,
-                    height: compact ? 29 : 36,
-                    borderRadius: 9,
-                    alignItems: "center",
+                    paddingHorizontal: 8,
+                    minHeight: 44,
                     justifyContent: "center",
+                    borderRadius: 7,
+                    backgroundColor: filter === item.key ? p.tint : p.soft,
+                    borderWidth: 1,
+                    borderColor: filter === item.key ? p.indigo : p.line,
                   }}
                 >
-                  <Ionicons
-                    name={action.icon}
-                    size={compact ? 16 : 19}
-                    color="#FFF"
-                  />
-                </LinearGradient>
-                <View style={{ flex: compact ? 1 : undefined, minWidth: 0 }}>
                   <Text
-                    numberOfLines={2}
                     style={{
-                      fontSize: 11,
-                      lineHeight: 16,
+                      color: filter === item.key ? p.indigo : p.secondary,
+                      fontSize: 10,
                       fontWeight: "600",
-                      color: p.text,
                     }}
                   >
-                    {action.title}
+                    {item.key}
                   </Text>
-                  {!compact && (
-                    <Text
-                      style={{
-                        fontSize: 10,
-                        lineHeight: 16,
-                        color: p.secondary,
-                        marginTop: 3,
-                      }}
-                    >
-                      {action.category}
-                    </Text>
-                  )}
-                </View>
-              </Pressable>
-            );
-          })}
-        </ScrollView>
-        {!matching.length && (
-          <Text
-            style={{
-              padding: 14,
-              textAlign: "center",
-              color: p.secondary,
-              fontSize: 12,
-            }}
-          >
-            No matching tools in this group.
-          </Text>
-        )}
-        {matching.length > limit && (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={
-              expanded
-                ? "Show fewer quick actions"
-                : `Show all ${matching.length} quick actions`
-            }
-            onPress={() => setExpanded((value) => !value)}
-            style={{
-              minHeight: 30,
-              justifyContent: "center",
-              alignItems: "center",
-            }}
-          >
-            <Text style={{ color: p.indigo, fontSize: 11, fontWeight: "600" }}>
-              {expanded ? "Show fewer" : `Show all ${matching.length} tools`} ↓
-            </Text>
-          </Pressable>
-        )}
+                </Pressable>
+              ))}
+            </View>
+          )}
+          {matching.length > 0 && (
+            <ActionRow
+              actions={matching.slice(0, first)}
+              columns={first}
+              compact={beside ? false : compact}
+              onAction={onAction}
+            />
+          )}
+        </View>
       </View>
-    </Panel>
+      {rows.map((row) => (
+        <ActionRow key={row[0].route} actions={row} columns={columns} compact={compact} onAction={onAction} />
+      ))}
+      {!matching.length && <Text style={{ color: p.secondary }}>No matching tools in this group.</Text>}
+    </View>
+  );
+}
+
+function ActionRow({
+  actions,
+  columns,
+  compact,
+  onAction,
+}: Pick<React.ComponentProps<typeof QuickActionsPanel>, "actions" | "compact" | "onAction"> & {
+  columns: number;
+}) {
+  const p = useDashboardPalette();
+  const { width, height } = useWindowDimensions();
+  const short = height <= 520 && width < 540;
+  const horizontal = compact && (width >= 370 || short);
+  return (
+    <View style={{ flexDirection: "row", gap: 9 }}>
+      {actions.map((action, i) => {
+        const color = i % 3 === 1 ? mix(p.brand, p.accent, 0.76) : p.brand;
+        return (
+          <Pressable
+            key={action.route}
+            accessibilityRole="button"
+            accessibilityLabel={action.title}
+            onPress={() => onAction(action.route)}
+            style={({ hovered, pressed }) => ({
+              flex: 1,
+              minWidth: 0,
+              minHeight: short ? 58 : compact ? 72 : 102,
+              backgroundColor: pressed ? p.tint : p.card,
+              borderColor: hovered ? p.indigo : p.line,
+              borderWidth: 1,
+              borderRadius: 17,
+              padding: short ? 7 : horizontal ? 11 : 10,
+              gap: 9,
+              flexDirection: horizontal ? "row" : "column",
+              alignItems: horizontal ? "center" : "flex-start",
+              justifyContent: "center",
+            })}
+          >
+            <LinearGradient
+              colors={[mix(color, "#FFFFFF", 0.13), color]}
+              style={{
+                height: 34,
+                width: 34,
+                borderRadius: 11,
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              <Ionicons name={action.icon} color={inkFor(color)} size={19} />
+            </LinearGradient>
+            <View style={{ minWidth: 0, flex: horizontal ? 1 : undefined, maxWidth: "100%" }}>
+              <Text style={{ fontSize: 13, fontWeight: "700", color: p.text }}>{action.title}</Text>
+              {!compact && (
+                <Text style={{ fontSize: 11, color: p.secondary, marginTop: 4 }}>{action.category}</Text>
+              )}
+            </View>
+          </Pressable>
+        );
+      })}
+      {Array.from({ length: columns - actions.length }, (_, i) => (
+        <View
+          key={i}
+          style={{ flex: 1, padding: compact ? 11 : 10, borderWidth: 1, borderColor: "transparent" }}
+        />
+      ))}
+    </View>
   );
 }

@@ -1,4 +1,4 @@
-import { api } from './apiClient';
+import { api, type APIOptions } from './apiClient';
 import { Platform } from 'react-native';
 import type {
     Student,
@@ -180,8 +180,11 @@ export const StudentService = {
     /**
      * Get paginated list of students
      */
-    getAll: async <T = Student>(params?: StudentListParams): Promise<StudentListPage<T>> => {
-        return api.get<StudentListPage<T>>('/students', params);
+    getAll: async <T = Student>(
+        params?: StudentListParams,
+        options?: Pick<APIOptions, 'transportIdentity'>,
+    ): Promise<StudentListPage<T>> => {
+        return api.get<StudentListPage<T>>('/students', params, options);
     },
 
     /** Fetch every page for complete user directories and full-dataset searches. */
@@ -306,7 +309,7 @@ export const StudentService = {
      * Get single student with full details
      */
     /** Get single student with full details (silent for certificate flows). */
-    getById: async (id: string, options?: { silent?: boolean }): Promise<Student> => {
+    getById: async (id: string, options?: Pick<APIOptions, 'transportIdentity' | 'silent'>): Promise<Student> => {
         return api.get<Student>(`/students/${id}`, undefined, options);
     },
 
@@ -355,7 +358,7 @@ export const StudentService = {
     /**
      * Get student enrollments
      */
-    getEnrollments: async (id: string, options?: { silent?: boolean }): Promise<StudentEnrollment[]> => {
+    getEnrollments: async (id: string, options?: Pick<APIOptions, 'transportIdentity' | 'silent'>): Promise<StudentEnrollment[]> => {
         return api.get<StudentEnrollment[]>(`/students/${id}/enrollments`, undefined, options);
     },
 
@@ -440,9 +443,9 @@ export const StudentService = {
     /**
      * Get student results (Typed as any for now, strict type available in backend check)
      */
-    getResults: async (id: string, academicYearId?: string): Promise<any> => {
+    getResults: async (id: string, academicYearId?: string, options?: Pick<APIOptions, 'transportIdentity' | 'silent'>): Promise<any> => {
         return api.get<any>(`/students/${id}/results`, academicYearId
             ? { academic_year_id: academicYearId }
-            : undefined);
+            : undefined, options);
     },
 };

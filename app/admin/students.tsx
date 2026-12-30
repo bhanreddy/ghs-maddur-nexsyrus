@@ -40,6 +40,11 @@ import LogoLoader from '../../src/components/LogoLoader';
 import { exportStudentCsv } from '../../src/utils/studentExport';
 import { SCHOOL_NAME } from '../../src/constants/school';
 import HardDeleteStudentModal from '../../src/components/accounts/HardDeleteStudentModal';
+import {
+  activeSelection, currentYear, readSelection, type StudentLinks, UnavailableStudentLink, useStudentLinks,
+} from '../../src/features/student-shortcuts/links';
+import type { Student } from '../../src/types/models';
+import type { AcademicYear } from '../../src/services/classService';
 import { alertCompat } from '../../src/utils/crossPlatformAlert';
 
 type AdmissionNumberFilter = 'dummy' | 'permanent';
@@ -670,6 +675,13 @@ const rowStyles = StyleSheet.create({
 });
 
 export default function AdminStudentsScreen() {
+  const links = useStudentLinks('students');
+  if (links.contextual && links.loading) return <LogoLoader />;
+  if (links.invalid) return <UnavailableStudentLink />;
+  return <StudentDirectory key={links.key} links={links} />;
+}
+
+function StudentDirectory({ links }: { links: StudentLinks }) {
   const { theme, isDark } = useTheme();
   const { width: viewportWidth } = useWindowDimensions();
   const isWide = viewportWidth >= 900;
@@ -677,6 +689,27 @@ export default function AdminStudentsScreen() {
   const router = useRouter();
   const { view } = useLocalSearchParams<{ view?: string }>();
   const isArchive = view === 'archive';
+
+  const [year, setYear] = useState<AcademicYear | null>(null);
+  const [focused, setFocused] = useState<Student | null>(null);
+  const [focusError, setFocusError] = useState(false);
+  useEffect(() => {
+    if (isArchive || !links.checkYear) return;
+    let active = true;
+    ClassService.getAcademicYears({ silent: true, transportIdentity: links.identity })
+      .then(years => { if (active) setYear(currentYear(years)); })
+      .catch(() => { if (active) setYear(null); });
+    return () => { active = false; };
+  }, [links.checkYear, links.identity, isArchive]);
+
+  useEffect(() => {
+    if (!links.selection) return;
+    let active = true;
+    readSelection(links.selection, links.identity)
+      .then(student => { if (active) setFocused(student); })
+      .catch(() => { if (active) setFocusError(true); });
+    return () => { active = false; };
+  }, [links.selection, links.identity]);
 
   // List & Pagination State
   const [students, setStudents] = useState<any[]>([]);
@@ -766,7 +799,7 @@ export default function AdminStudentsScreen() {
         sort_order: sortOrder
       };
 
-      const response = await StudentService.getAll(params);
+      const response = await StudentService.getAll(params, { transportIdentity: links.identity });
       if (requestId !== requestIdRef.current) return;
       setStudents(response.data || []);
       if (response.meta) {
@@ -786,6 +819,7 @@ export default function AdminStudentsScreen() {
     }
   }, [
     debouncedSearchQuery,
+    links.identity,
     isArchive,
     page,
     selectedAdmissionType,
@@ -1004,6 +1038,13 @@ export default function AdminStudentsScreen() {
   const hasAdjustedView = Boolean(searchQuery || activeFilterCount > 0);
   const firstVisibleResult = pagination.total === 0 ? 0 : (page - 1) * 15 + 1;
   const lastVisibleResult = Math.min(page * 15, pagination.total);
+  const target = activeSelection(rowActionTarget);
+  const matchesYear = target && year && target.academicYearId === year.id && target.yearCode === year.code;
+  const shortcuts = [
+    { id: 'W01', title: 'View portfolio', hint: 'Attendance, results and student details', icon: 'id-card-outline', visible: !links.checkYear || matchesYear },
+    { id: 'W02', title: 'Progress report', hint: 'Individual report for the current year', icon: 'stats-chart-outline', visible: matchesYear },
+  ] as const;
+  const showFocus = !hasAdjustedView && page === 1 && !isArchive && !!focused;
   const actionTargetName = rowActionTarget
     ? formatDisplayName(
       rowActionTarget.display_name
@@ -1017,7 +1058,7 @@ export default function AdminStudentsScreen() {
       <TourTarget id="screen.admin-students.overview" style={{ zIndex: 100, elevation: 20 }}><AdminHeader
         title={isArchive ? 'Student Archive' : 'Students'}
         showNotification={!isArchive}
-        showBackButton={isArchive}
+        showBackButton={isArchive || links.contextual}
         scrollY={scrollY}
         rightAction={!isArchive ? {
           icon: 'cloud-upload-outline',
@@ -1277,7 +1318,17 @@ export default function AdminStudentsScreen() {
         <Animated.FlatList
           onScroll={onScroll}
           scrollEventThrottle={16}
-          data={students}
+          data={showFocus ? students.filter(row => row.id !== focused.id) : students}
+          ListHeaderComponent={showFocus ? (
+            <View>
+              <Pressable accessibilityRole="button" onPress={() => setFocused(null)} style={styles.resetButton}>
+                <Text style={styles.resetButtonText}>Clear selected student</Text>
+              </Pressable>
+              {renderItem({ item: focused })}
+            </View>
+          ) : focusError ? (
+            <Text accessibilityRole="alert" style={styles.errorBannerText}>Selected student unavailable. Choose a current student below.</Text>
+          ) : null}
           keyExtractor={(item) => item.id}
           renderItem={renderItem}
           windowSize={7}
@@ -1286,7 +1337,7 @@ export default function AdminStudentsScreen() {
           removeClippedSubviews={Platform.OS !== 'web'}
           contentContainerStyle={[styles.listContent, !isWide && styles.listContentCompact]}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={theme.colors.primary} />}
-          ListEmptyComponent={
+          ListEmptyComponent={showFocus ? null :
             <Animated.View entering={FadeIn.duration(280)} style={styles.emptyState}>
               <View style={[styles.emptyIcon, clayCard(isDark, 'sm')]}>
                 <Ionicons name="people-outline" size={36} color={theme.colors.primary} />
@@ -1515,7 +1566,7 @@ export default function AdminStudentsScreen() {
             onPress={(event) => event.stopPropagation()}
           >
             {rowActionTarget ? (
-              <>
+              <ScrollView bounces={false} keyboardShouldPersistTaps="handled">
                 <View style={styles.actionSheetHeader}>
                   <StudentPhoto
                     photoUrl={rowActionTarget.photo_url || rowActionTarget.person?.photo_url || null}
@@ -1561,6 +1612,28 @@ export default function AdminStudentsScreen() {
                   <Ionicons name="chevron-forward" size={17} color={theme.colors.textSecondary} />
                 </Pressable>
 
+                {target && shortcuts.map(action => action.visible && links.enabled[action.id] ? (
+                  <Pressable
+                    key={action.id}
+                    accessibilityRole="button"
+                    accessibilityLabel={action.title}
+                    style={({ pressed }) => [styles.actionItem, pressed && styles.actionItemPressed]}
+                    onPress={() => {
+                      setRowActionTarget(null);
+                      links.push(action.id, target);
+                    }}
+                  >
+                    <View style={styles.actionItemIcon}>
+                      <Ionicons name={action.icon} size={18} color={theme.colors.primary} />
+                    </View>
+                    <View style={styles.actionItemCopy}>
+                      <Text style={styles.actionItemTitle}>{action.title}</Text>
+                      <Text style={styles.actionItemSubtitle}>{action.hint}</Text>
+                    </View>
+                    <Ionicons name="chevron-forward" size={17} color={theme.colors.textSecondary} />
+                  </Pressable>
+                ) : null)}
+
                 <View style={styles.actionDivider} />
 
                 <Pressable
@@ -1580,7 +1653,7 @@ export default function AdminStudentsScreen() {
                   </View>
                   <Ionicons name="chevron-forward" size={17} color="#DC2626" />
                 </Pressable>
-              </>
+              </ScrollView>
             ) : null}
           </Pressable>
         </Pressable>
@@ -1594,6 +1667,7 @@ export default function AdminStudentsScreen() {
         onClose={() => setDeleteTarget(null)}
         onDeleted={() => {
           const nm = deleteTarget?.name;
+          if (focused?.id === deleteTarget?.id) setFocused(null);
           setDeleteTarget(null);
           fetchStudents();
           alertCompat('Deleted', `${nm ?? 'Student'} and all associated data were permanently deleted.`);
@@ -2269,6 +2343,7 @@ const getStyles = (theme: Theme) => StyleSheet.create({
     fontWeight: '600'
   },
   actionSheet: {
+    maxHeight: '92%',
     width: '100%',
     maxWidth: 460,
     borderRadius: Radii.xxl,

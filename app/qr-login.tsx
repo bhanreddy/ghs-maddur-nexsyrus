@@ -1,3 +1,4 @@
+import { consumePendingMedia } from '../src/features/media/client';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -19,6 +20,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useAuth } from '@/src/hooks/useAuth';
 import { useTheme } from '@/src/hooks/useTheme';
+import { sharedApp } from '@/src/config/schoolScope';
 import { SCHOOL_ID } from '@/src/constants/school';
 import { getHomeRouteForRole } from '@/src/utils/portalRoutes';
 import { isStudentRole, isStaffPortalRole } from '@/src/utils/roleHelpers';
@@ -88,7 +90,7 @@ export default function QrLoginScannerScreen() {
     try {
       const scannedText = extractScannedLoginQrText(scan);
       const parsed = parseSchoolIMSLoginQr(scannedText);
-      if (String(parsed.schoolId) !== String(SCHOOL_ID)) {
+      if (!sharedApp && String(parsed.schoolId) !== String(SCHOOL_ID)) {
         throw new QrPayloadError('QR_SCHOOL_MISMATCH');
       }
       try {
@@ -119,6 +121,8 @@ export default function QrLoginScannerScreen() {
       const roleCode = user.role?.code;
       if (isStudentRole(roleCode) && user.has_student_profile === false) return router.replace('/no-profile');
       if (isStaffPortalRole(roleCode) && user.has_staff_profile === false) return router.replace('/no-profile');
+      const pending = !isAddMode && await consumePendingMedia().catch(()=>null);
+      if (pending) return router.replace({pathname:'/q/[token]',params:{token:pending}} as never);
       router.replace(getHomeRouteForRole(roleCode));
     } catch (caught) {
       showError(messageForQrLoginFailure(caught));

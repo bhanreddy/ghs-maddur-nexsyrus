@@ -4,6 +4,7 @@ import * as SecureStore from 'expo-secure-store';
 import type { Session } from '@supabase/supabase-js';
 import { Platform } from 'react-native';
 import { showAlert } from '../components/CustomAlert';
+import { sharedApp, activeScope } from '../config/schoolScope';
 import { API_URL, SCHOOL_ID } from '../constants/school';
 import { supabase } from './supabaseConfig';
 import { getOrCreateDeviceId } from './deviceId';
@@ -41,7 +42,11 @@ function transientAlertsSuppressed() {
 }
 
 /** school_id for all API requests — from build-time env. Never hardcode. */
-const SCHOOL_ID_PARAM = String(SCHOOL_ID);
+function checkScope(scope: typeof activeScope, authId?: string) {
+  if (sharedApp && (scope !== activeScope || (authId && authId !== scope.userId))) {
+    throw new APIError('Account changed. Please refresh.', 409);
+  }
+}
 
 export const getApiBaseUrl = () => {
   const url = API_URL.trim();
@@ -223,6 +228,7 @@ export interface APIOptions extends RequestInit {
    */
   sendActiveContext?: boolean;
   _isRetry?: boolean;
+  _scope?: typeof activeScope;
   _retryCount?: number; // tracks 503 / 429 retry attempts
   _multipart?: boolean;
   /** Request timeout in ms (default 60000). Use longer values for bulk uploads. */
@@ -252,9 +258,15 @@ export function normalizeApiEndpoint(endpoint: string, baseUrl: string = API_BAS
 
 function buildGetDedupeKey(endpoint: string, method: string, staffPortalId?: string): string | null {
   if (method !== 'GET') return null;
+  // These responses depend on the signed-in teacher. A second account must fetch its own scope.
+  const path = endpoint.split('?')[0];
+  if (path === '/attendance/v2/status/today' || path === '/attendance/staff/me') return null;
+  if (path === '/curriculum/lesson-rescues' || path === '/curriculum/lesson-rescues/actions' ||
+      path === '/curriculum/class-votes' || path === '/curriculum/class-votes/pilot' || path.startsWith('/curriculum/class-votes/pilot/') || path === '/curriculum/textbook-deliveries' || path.startsWith('/curriculum/published/page-links/') ||
+      /^\/academics\/(context|staff\/overview|curriculum\/effective|plans\/[^/]+\/recovery)$/.test(path)) return null;
   const sep = endpoint.includes('?') ? '&' : '?';
-  const finalEndpoint = `${endpoint}${sep}school_id=${encodeURIComponent(SCHOOL_ID_PARAM)}`;
-  return `GET:${API_BASE_URL}${finalEndpoint}:staff=${staffPortalId || 'self'}`;
+  const finalEndpoint = `${endpoint}${sep}school_id=${encodeURIComponent(String(SCHOOL_ID))}`;
+  return `GET:${activeScope.revision}:${API_BASE_URL}${finalEndpoint}:staff=${staffPortalId || 'self'}`;
 }
 
 export async function apiRequest<T>(
@@ -281,7 +293,7 @@ export async function apiRequest<T>(
     if (existing) return existing as Promise<T>;
   }
 
-  const promise = apiRequestInner<T>(endpoint, frozenOptions);
+  const promise = apiRequestInner<T>(endpoint, { ...frozenOptions, _scope: options._scope ?? activeScope });
   if (dedupeKey) {
     inflightGets.set(dedupeKey, promise);
     // The cleanup runs off a SEPARATE chain from the `promise` we return. If the
@@ -303,10 +315,17 @@ async function apiRequestInner<T>(
   endpoint: string,
   options: APIOptions = {})
   : Promise<T> {
-  const { transportIdentity, silent: rawSilent, sendActiveContext, _isRetry, _retryCount = 0, _multipart, timeoutMs = 60000,
+  const { _scope = activeScope, transportIdentity, silent: rawSilent, sendActiveContext, _isRetry, _retryCount = 0, _multipart, timeoutMs = 60000,
     _staffPortalId, omitAuth = false, signal, retryRateLimit = true, ...fetchOptions } = options;
   // Suppress blocking error dialogs for transient cross-role failures while an
   // account/portal switch is settling (the request still runs and still throws).
+  checkScope(_scope);
+  const route = endpoint.split('?')[0];
+  const verifying = sharedApp && route === '/auth/validate-school-user';
+  const resolvingQr = sharedApp && route === '/auth/qr/resolve';
+  if (sharedApp && !_scope.userId && !route.startsWith('/auth/') && !omitAuth) {
+    throw new APIError('A verified school is required.', 403);
+  }
   const silent = rawSilent || transientAlertsSuppressed();
   const isMultipart = _multipart === true;
   const liveSession = omitAuth ? null : (await supabase.auth.getSession()).data.session;
@@ -403,20 +422,22 @@ async function apiRequestInner<T>(
   let finalBody = fetchOptions.body;
 
   const path = endpoint.split('?')[0];
-  const tenantFromSession = path.startsWith('/media/') || path.startsWith('/paperforge/') || path === '/intelligence/voice/transcribe';
+  const tenantFromSession = verifying || resolvingQr || (sharedApp && !SCHOOL_ID) || path === '/curriculum/lesson-rescues' || path === '/curriculum/lesson-rescues/actions' ||
+      path === '/curriculum/class-votes' || path === '/curriculum/class-votes/pilot' || path.startsWith('/curriculum/class-votes/pilot/') || path === '/curriculum/textbook-deliveries' || path.startsWith('/curriculum/published/page-links/') ||
+    path.startsWith('/media/') || path.startsWith('/paperforge/') || path === '/intelligence/voice/transcribe';
   if (!tenantFromSession && (method === 'GET' || method === 'DELETE')) {
     const sep = endpoint.includes('?') ? '&' : '?';
-    finalEndpoint = `${endpoint}${sep}school_id=${encodeURIComponent(SCHOOL_ID_PARAM)}`;
+    finalEndpoint = `${endpoint}${sep}school_id=${encodeURIComponent(String(SCHOOL_ID))}`;
   } else if (!tenantFromSession && isMultipart) {
     const sep = endpoint.includes('?') ? '&' : '?';
-    finalEndpoint = `${endpoint}${sep}school_id=${encodeURIComponent(SCHOOL_ID_PARAM)}`;
+    finalEndpoint = `${endpoint}${sep}school_id=${encodeURIComponent(String(SCHOOL_ID))}`;
     if (fetchOptions.body instanceof FormData) {
-      fetchOptions.body.append('school_id', SCHOOL_ID_PARAM);
+      fetchOptions.body.append('school_id', String(SCHOOL_ID));
     }
     finalBody = fetchOptions.body;
   } else if (!tenantFromSession && (method === 'POST' || method === 'PUT' || method === 'PATCH')) {
     const parsed = fetchOptions.body ? JSON.parse(fetchOptions.body as string) : {};
-    finalBody = JSON.stringify({ school_id: SCHOOL_ID_PARAM, ...parsed });
+    finalBody = JSON.stringify({ school_id: String(SCHOOL_ID), ...parsed });
   }
 
   const url = `${API_BASE_URL}${finalEndpoint}`;
@@ -426,6 +447,7 @@ async function apiRequestInner<T>(
   else signal?.addEventListener('abort', abort, { once: true });
   try {
     if (transportIdentity && (await getActiveContextId() !== transportIdentity.contextId || (await supabase.auth.getSession()).data.session?.user.id !== transportIdentity.authUserId)) throw new Error('Tracking identity changed');
+    checkScope(_scope, verifying || resolvingQr ? undefined : session?.user?.id);
     const response = await fetch(url, {
       ...fetchOptions,
       body: finalBody,
@@ -442,6 +464,7 @@ async function apiRequestInner<T>(
 
     clearTimeout(timeoutId);
 
+    checkScope(_scope);
     const requestId = response.headers.get('x-request-id') || response.headers.get('request-id') || undefined;
 
     // Handle different status codes
@@ -484,6 +507,7 @@ async function apiRequestInner<T>(
         // rotates the refresh token and can fall back to the native saved login.
         if (!_isRetry && canRecoverAuthForEndpoint(endpoint)) {
           const recovered = await attemptSessionRecovery('unauthorized', token ?? undefined).catch(() => null);
+          checkScope(_scope);
           if (recovered) {
             await setTokens(recovered.access_token, recovered.refresh_token);
             return await apiRequest<T>(endpoint, {
@@ -623,8 +647,10 @@ async function apiRequestInner<T>(
 
     const json = await response.json();
 
-    // SchoolIMS F4: validate school_id in response matches build-time tenant
-    if (json && typeof json.school_id !== 'undefined' && String(json.school_id) !== SCHOOL_ID_PARAM) {
+    checkScope(_scope);
+    const expected = verifying ? json?.data?.schoolId : resolvingQr
+      ? JSON.parse(String(finalBody)).school_id : SCHOOL_ID;
+    if (json && typeof json.school_id !== 'undefined' && String(json.school_id) !== String(expected)) {
       throw new APIError('Tenant mismatch — response school_id does not match this app. Abort.', 403);
     }
 
@@ -636,6 +662,7 @@ async function apiRequestInner<T>(
     return json as T;
   } catch (error: any) {
     clearTimeout(timeoutId);
+    checkScope(_scope);
     if (error instanceof APIError) {
       throw error;
     }
@@ -688,11 +715,12 @@ export async function downloadFile(
   options: { discardTemporaryFile?: boolean } = {},
 ): Promise<void> {
   endpoint = normalizeApiEndpoint(endpoint);
+  const scope = activeScope;
   const { data: { session } } = await supabase.auth.getSession();
   const token = session?.access_token ?? null;
 
   const sep = endpoint.includes('?') ? '&' : '?';
-  const finalEndpoint = `${endpoint}${sep}school_id=${encodeURIComponent(SCHOOL_ID_PARAM)}`;
+  const finalEndpoint = `${endpoint}${sep}school_id=${encodeURIComponent(String(SCHOOL_ID))}`;
   const url = `${API_BASE_URL}${finalEndpoint}`;
 
   const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
@@ -709,7 +737,9 @@ export async function downloadFile(
     // Match normal API requests: context storage failures must not block downloads.
   }
 
+  checkScope(scope, session?.user?.id);
   const response = await fetch(url, { headers });
+  checkScope(scope);
 
   if (!response.ok) {
     const err = await response.json().catch(() => ({}));

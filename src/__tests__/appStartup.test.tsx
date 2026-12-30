@@ -2,7 +2,7 @@
 jest.mock('expo-router', () => {
   const Stack = ({ children }: any) => children;
   Stack.Screen = function Screen() { return null; };
-  return { Stack, useSegments: jest.fn(() => ['staff', 'dashboard']), Redirect: jest.fn(() => null) };
+  return { Stack, usePathname: () => '/staff/dashboard', useSegments: jest.fn(() => ['staff', 'dashboard']), Redirect: jest.fn(() => null) };
 });
 jest.mock('expo-font', () => ({ useFonts: jest.fn(() => [false, null]) }));
 jest.mock('@expo/vector-icons', () => ({ FontAwesome5: { font: {} } }));

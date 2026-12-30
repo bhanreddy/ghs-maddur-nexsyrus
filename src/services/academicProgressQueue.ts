@@ -3,7 +3,32 @@ import NetInfo from '@react-native-community/netinfo';
 import { AcademicPlannerService } from './academicPlannerService';
 import { getOrCreateDeviceId } from './deviceId';
 
-const QUEUE_KEY = 'SCHOOLIMS_ACADEMIC_PROGRESS_QUEUE';
+import { SCHOOL_ID } from '../constants/school';
+import { getActiveContextId } from './activeContextStore';
+import { supabase } from './supabaseConfig';
+
+// Legacy entries have no owner. Keep them intact and never replay them under another login.
+async function owner() {
+  const authUserId = (await supabase.auth.getSession()).data.session?.user.id;
+  if (!authUserId) return null;
+  const contextId = await getActiveContextId();
+  return { key: `SCHOOLIMS_ACADEMIC_PROGRESS_QUEUE:${SCHOOL_ID}:${authUserId}:${contextId ?? 'self'}`,
+    identity: { authUserId, contextId } };
+}
+
+let pending = Promise.resolve();
+function serialize<T>(operation: () => Promise<T>) {
+  const result = pending.then(operation);
+  pending = result.then(() => {}, () => {});
+  return result;
+}
+
+async function read(key: string): Promise<AcademicProgressQueueItem[]> {
+  const raw = await AsyncStorage.getItem(key);
+  const items = raw ? JSON.parse(raw) : [];
+  if (!Array.isArray(items)) throw new Error('Could not read pending progress.');
+  return items;
+}
 
 export interface AcademicProgressQueueItem {
   action: 'MARK_COMPLETED' | 'PARTIALLY_COMPLETED' | 'CONTINUE_NEXT_PERIOD' | 'SKIPPED';
@@ -17,46 +42,48 @@ export interface AcademicProgressQueueItem {
 
 export const academicProgressQueue = {
   async enqueue(item: Omit<AcademicProgressQueueItem, 'clientTimestamp' | 'deviceId' | 'syncStatus'>) {
+    const scope = await owner();
+    if (!scope) throw new Error('Sign in to save progress.');
     const queued: AcademicProgressQueueItem = {
       ...item,
       clientTimestamp: new Date().toISOString(),
       deviceId: await getOrCreateDeviceId(),
       syncStatus: 'PENDING',
     };
-    const existing = await this.list();
-    existing.push(queued);
-    await AsyncStorage.setItem(QUEUE_KEY, JSON.stringify(existing));
-    return queued;
+    return serialize(async () => {
+      const existing = await read(scope.key);
+      existing.push(queued);
+      await AsyncStorage.setItem(scope.key, JSON.stringify(existing));
+      return queued;
+    });
   },
 
-  async list(): Promise<AcademicProgressQueueItem[]> {
-    try {
-      const raw = await AsyncStorage.getItem(QUEUE_KEY);
-      return raw ? JSON.parse(raw) : [];
-    } catch {
-      return [];
-    }
+  async list() {
+    const scope = await owner();
+    return scope ? read(scope.key) : [];
   },
 
   async flush() {
-    const net = await NetInfo.fetch();
-    if (!net.isConnected) return;
-    const items = await this.list();
-    if (!items.length) return;
-    const remaining: AcademicProgressQueueItem[] = [];
-    for (const item of items) {
-      try {
-        await AcademicPlannerService.recordProgress(item.planId, {
-          plan_item_id: item.planItemId,
-          status: item.action === 'MARK_COMPLETED' ? 'COMPLETED' : item.action,
-          notes: item.notes,
-          source: 'OFFLINE_SYNC',
-          date: item.clientTimestamp.slice(0, 10),
-        });
-      } catch {
-        remaining.push(item);
+    const scope = await owner();
+    if (!scope || !(await NetInfo.fetch()).isConnected) return;
+    return serialize(async () => {
+      const items = await read(scope.key);
+      while (items.length) {
+        const item = items[0];
+        try {
+          await AcademicPlannerService.recordProgress(item.planId, {
+            plan_item_id: item.planItemId,
+            status: item.action === 'MARK_COMPLETED' ? 'COMPLETED' : item.action,
+            notes: item.notes,
+            source: 'OFFLINE_SYNC',
+            client_timestamp: item.clientTimestamp,
+          }, scope.identity);
+        } catch {
+          return;
+        }
+        items.shift();
+        await AsyncStorage.setItem(scope.key, JSON.stringify(items));
       }
-    }
-    await AsyncStorage.setItem(QUEUE_KEY, JSON.stringify(remaining));
+    });
   },
 };

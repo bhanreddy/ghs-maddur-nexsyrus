@@ -127,6 +127,15 @@ export interface FeeCollector {
     name: string;
 }
 
+export interface PreviousCollection {
+    total_amount: number | string;
+    receipt_no: string;
+    collected_by: string | null;
+    collection_date: string;
+    collection_time: string;
+    is_today: boolean;
+}
+
 export interface SchoolFeeType {
     id: string;
     name: string;
@@ -266,6 +275,11 @@ export const FeeService = {
         const summary = result?.summary;
         return Number(summary?.total_balance ?? summary?.balance ?? 0);
     },
+
+    /** Latest active receipt for each amount, dated in the school's time zone. */
+    getPreviousCollections: (studentId: string): Promise<PreviousCollection[]> =>
+        api.get<PreviousCollection[]>(`/fees/students/${encodeURIComponent(studentId)}/previous-collections`,
+            undefined, { silent: true, timeoutMs: 5000, retryRateLimit: false }),
 
     /** Serial receipt number linked to a fee transaction (RCT-YYYYMMDD-####). */
     lookupReceiptNo: async (transactionId: string): Promise<string | null> => {

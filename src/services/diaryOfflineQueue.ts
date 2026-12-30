@@ -20,10 +20,9 @@ export type DiaryQueueItem = {
   createdAt: number;
 };
 
-const PENDING_CLASS = `smart_diary_class_pending_${SCHOOL_ID}_`;
 
 export function pendingClassKey(teacherId: string) {
-  return `${PENDING_CLASS}${teacherId}`;
+  return `smart_diary_class_pending_${SCHOOL_ID}_${teacherId}`;
 }
 
 export async function readPendingClassDiary(teacherId: string) {
@@ -45,10 +44,9 @@ export async function writePendingClassDiary(teacherId: string, value: Record<st
   await AsyncStorage.setItem(pendingClassKey(teacherId), JSON.stringify(value));
 }
 
-const PREFIX = `smart_diary_queue_${SCHOOL_ID}_`;
 
 export function queueKey(teacherId: string) {
-  return `${PREFIX}${teacherId}`;
+  return `smart_diary_queue_${SCHOOL_ID}_${teacherId}`;
 }
 
 export { retryDelayMs, shouldAttempt };

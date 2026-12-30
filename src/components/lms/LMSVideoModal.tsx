@@ -12,6 +12,7 @@ import {
   AppState,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import {protectedDriver,type ProtectedPlayback,type LinkedPlayback} from '@/src/features/media/protectedAdapter';
 import {NativeMediaAdapter} from '@/src/features/media/NativeMediaAdapter';
 import type {MediaPlaybackDescriptor,MediaEvent} from '@/src/features/media/contracts';
 import {recoveryDelay,playerTransition,type PlayerState} from '@/src/features/media/playerState';
@@ -23,7 +24,8 @@ import { Ionicons, MaterialIcons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { api } from '@/src/services/apiClient';
 import { Theme } from '@/src/theme/themes';
-import { extractYoutubeVideoId } from '@/src/utils/youtube';
+import * as Application from 'expo-application';
+import { extractYoutubeVideoId, youtubeError } from '@/src/utils/youtube';
 import {
   getVideoProgress,
   upsertVideoProgress,
@@ -40,7 +42,9 @@ export type LMSVideoMaterial = {
   course_title: string;
   teacher_name: string;
   content_url: string;
-  playback?: MediaPlaybackDescriptor;
+  playback?: MediaPlaybackDescriptor | ProtectedPlayback | LinkedPlayback;
+  progressKey?: string;
+  transportIdentity?: {authUserId:string;contextId:string|null};
 };
 
 type Props = {
@@ -50,7 +54,9 @@ type Props = {
   isDark: boolean;
   onClose: () => void;
   onProgressUpdated: () => void;
-  onMediaEvent?: (event:MediaEvent,position:number,watched:number)=>void;
+  onMediaEvent?: (event:MediaEvent,position:number,watched:number,duration?:number)=>void;
+  reviewAction?:()=>void;
+  onReport?: ()=>Promise<unknown>;
   onRefreshAuthorization?: ()=>Promise<void>;
 };
 
@@ -67,6 +73,7 @@ function subjectAccent(courseTitle: string, isDark: boolean): { bg: string; text
 }
 
 export default function LMSVideoModal({
+  reviewAction,
   visible,
   material,
   theme,
@@ -75,7 +82,21 @@ export default function LMSVideoModal({
   onProgressUpdated,
   onMediaEvent,
   onRefreshAuthorization,
+  onReport,
 }: Props) {
+  const [reload,setReload]=useState(0);
+  const [reportMessage,setReportMessage]=useState('');
+  const playing=useRef(false);
+  const progressKey=material?.progressKey || material?.id;
+  const currentMaterial=useRef(material);
+  currentMaterial.current=material;
+  const ProtectedDriver=protectedDriver();
+  const scannerOnly=material?.playback?.smart===true;
+  const linked=material?.playback?.smart && material.playback.playbackMode!=='drm' ? material.playback : null;
+  const offset=linked?.start ?? 0;
+  const isSession=!!material?.playback;
+  const appOrigin='https://'+Application.applicationId;
+  const [youtubePlaying,setYoutubePlaying]=useState(false);
   const [foreground,setForeground]=useState(AppState.currentState==='active');
   const [mediaState,setMediaState]=useState<PlayerState>('IDLE');
   const [recoveryMessage,setRecoveryMessage]=useState('');
@@ -103,7 +124,7 @@ export default function LMSVideoModal({
   const materialIdRef = useRef<string | null>(null);
   const progressAnim = useSharedValue(0);
 
-  const videoId = material ? extractYoutubeVideoId(material.content_url) : null;
+  const videoId = linked ? linked.playbackAuthorization.videoId : material && !scannerOnly ? extractYoutubeVideoId(material.content_url) : null;
   const sheetHPad = isDesktopWeb ? 28 : 16;
   const playerW = Math.min(
     winW - sheetHPad * 2,
@@ -114,19 +135,21 @@ export default function LMSVideoModal({
   const syncProgressToStorage = useCallback(
     async (patch: Partial<VideoProgress> & { materialId: string }) => {
       const base: VideoProgress = {
-        materialId: patch.materialId,
+        materialId: progressKey || patch.materialId,
         maxWatchedTime: patch.maxWatchedTime ?? maxRef.current,
         duration: patch.duration ?? durationRef.current,
         completed: patch.completed ?? completedRef.current,
         viewCounted: patch.viewCounted ?? viewCountedRef.current,
         ...(material?.playback?{lastPositionSeconds:sample.current.time,watchedSeconds:watched.current}:{})
       };
+      if (material?.playback?.smart) return;
+      if (material?.playback && !started.current) return;
       if(material?.playback&&Date.now()-lastPersist.current<3000&&!base.completed)return;
       lastPersist.current=Date.now();
       await upsertVideoProgress(base);
       onProgressUpdated();
     },
-    [onProgressUpdated,material?.id]
+    [onProgressUpdated,progressKey,material?.playback]
   );
 
   useEffect(() => {
@@ -143,13 +166,15 @@ export default function LMSVideoModal({
   }, [viewCounted]);
 
   useEffect(() => {
+    // Refreshing a signed URL must not reload the initial seek point.
+    const material=currentMaterial.current;
     if (!visible || !material) return;
     materialIdRef.current = material.id;
     let cancelled = false;
     (async () => {
-      const saved = await getVideoProgress(material.id);
+      const saved = scannerOnly ? null : await getVideoProgress(progressKey || material.id);
       if (cancelled || materialIdRef.current !== material.id) return;
-      const d0 = saved?.duration ?? material.playback?.duration ?? 0;
+      const d0 = saved?.duration || material.playback?.duration || 0;
       const m0 = Math.max(saved?.maxWatchedTime ?? 0,material.playback?.progress.positionSeconds??0);
       watched.current=Math.max(material.playback?.progress.watchedSeconds??0,saved?.watchedSeconds??0);
       started.current=false;attempt.current=0;sample.current={time:saved?.lastPositionSeconds??material.playback?.progress.positionSeconds??m0,at:Date.now()};
@@ -168,13 +193,15 @@ export default function LMSVideoModal({
     return () => {
       cancelled = true;
     };
-  }, [visible, material?.id]);
+  }, [visible, progressKey, scannerOnly]);
 
+  // The page offset unlocks a starting position. It earns no watch time.
+  const displayedWatchTime=material?.playback?.smart ? watched.current : maxWatchedTime;
   useEffect(() => {
     const d = durationRef.current;
-    const pct = d > 0 ? Math.min(1, maxWatchedTime / d) : 0;
+    const pct = d > offset ? Math.min(1, displayedWatchTime / (d-offset)) : 0;
     progressAnim.value = withTiming(pct, { duration: 280 });
-  }, [maxWatchedTime, duration, progressAnim]);
+  }, [displayedWatchTime, duration, progressAnim, offset]);
 
   const barFillStyle = useAnimatedStyle(() => ({
     width: `${progressAnim.value * 100}%`,
@@ -183,7 +210,9 @@ export default function LMSVideoModal({
   const onReady = useCallback(async () => {
     setPlayerReady(true);setMediaState(state=>playerTransition(state,'ready'));setRecoveryMessage('');attempt.current=0;
     try {
-      const d = await playerRef.current?.getDuration?.();
+      const player=playerRef.current;
+      const d = await player?.getDuration?.();
+      if (!player || playerRef.current!==player) return;
       if (typeof d === 'number' && d > 0 && !Number.isNaN(d)) {
         setDuration(d);
         durationRef.current = d;
@@ -197,38 +226,64 @@ export default function LMSVideoModal({
           });
         }
       }
+      if (playerRef.current!==player) return;
       const start = material?.playback?sample.current.time:maxRef.current;
-      if (start > 1 && !completedRef.current && material?.id) {
+      if ((start > 1 || (material?.playback?.smart && start===1)) && !completedRef.current && material?.id) {
         playerRef.current?.seekTo(start, true);
       }
     } catch {
       /* ignore */
     }
-  }, [material?.id, syncProgressToStorage]);
+  }, [material, syncProgressToStorage]);
 
   const handleWebPlayerError = useCallback((msg: string) => {
     setPlayerReady(true);
-    if(material?.playback){
-      setMediaState(state=>playerTransition(state,'fail'));
-      setRecoveryMessage('This video could not be opened. Check your connection, then close and reopen the learning code.');
-      telemetry.current?.('playback_failed',sample.current.time,watched.current);
-    }
-    Toast.show({
-      type: 'error',
-      text1: 'Could not load the video player',
-      text2: msg,
-      position: 'bottom',
-      visibilityTime: 4500,
-    });
-  }, [material?.id]);
+    playing.current=false;
+    setYoutubePlaying(false);
+    setMediaState('ERROR');
+    setRecoveryMessage(youtubeError(msg));
+    telemetry.current?.('playback_failed',sample.current.time,watched.current);
+  }, []);
 
+  useEffect(()=>{
+    if (!visible || !videoId || playerReady) return;
+    const timer=setTimeout(()=>handleWebPlayerError('network'),20000);
+    return ()=>clearTimeout(timer);
+  },[visible,videoId,playerReady,reload,handleWebPlayerError]);
+
+  const handleLinkError=useCallback(()=>{
+    playing.current=false;
+    setMediaState('ERROR');
+    setRecoveryMessage('This video could not play. Retry or ask your school to check the link, expiry and format.');
+    telemetry.current?.('playback_failed',sample.current.time,watched.current);
+  },[]);
   const handlePrivateError=useCallback(()=>{
     setMediaState(state=>playerTransition(state,'fail'));setRecoveryMessage('Connection interrupted. Reconnecting…');
     if(retryTimer.current)clearTimeout(retryTimer.current);
     if(attempt.current>=5){setRecoveryMessage('Connection interrupted. Close and reopen this learning code to retry.');telemetry.current?.('playback_failed',sample.current.time,watched.current);return;}
     retryTimer.current=setTimeout(()=>{setMediaState('LOADING');void refreshCallback.current?.().catch(handlePrivateError);},recoveryDelay(attempt.current++));
   },[]);
-  useEffect(()=>{const sub=AppState.addEventListener('change',state=>{setForeground(state==='active');if(state!=='active'&&material?.playback){void upsertVideoProgress({materialId:material.id,maxWatchedTime:maxRef.current,duration:durationRef.current,completed:completedRef.current,viewCounted:viewCountedRef.current,lastPositionSeconds:sample.current.time,watchedSeconds:watched.current});telemetry.current?.('playback_paused',sample.current.time,watched.current);}});return()=>{sub.remove();if(retryTimer.current)clearTimeout(retryTimer.current);if(material?.playback){void upsertVideoProgress({materialId:material.id,maxWatchedTime:maxRef.current,duration:durationRef.current,completed:completedRef.current,viewCounted:viewCountedRef.current,lastPositionSeconds:sample.current.time,watchedSeconds:watched.current});telemetry.current?.('playback_paused',sample.current.time,watched.current);}};},[material?.id]);
+  const pause = useCallback(()=>{
+    if (!playing.current) return;
+    playing.current=false;
+    telemetry.current?.('playback_paused',sample.current.time,watched.current);
+  },[]);
+  useEffect(()=>{
+    const id=material?.id;
+    function flush() {
+      if (!isSession || !id || !started.current) return;
+      pause();
+      if(scannerOnly)return;
+      void upsertVideoProgress({materialId:id,maxWatchedTime:maxRef.current,duration:durationRef.current,
+        completed:completedRef.current,viewCounted:viewCountedRef.current,lastPositionSeconds:sample.current.time,
+        watchedSeconds:watched.current}).catch(()=>{});
+    }
+    const sub=AppState.addEventListener('change',state=>{
+      setForeground(state==='active');
+      if (state!=='active') {setYoutubePlaying(false);flush();}
+    });
+    return ()=>{sub.remove();if(retryTimer.current) clearTimeout(retryTimer.current);flush();};
+  },[material?.id,pause,isSession,scannerOnly]);
   const showSkipToast = useCallback(() => {
     const now = Date.now();
     if (now - lastSkipToastAt.current < TOAST_THROTTLE_MS) return;
@@ -244,17 +299,30 @@ export default function LMSVideoModal({
   const enforceWatchProgress = useCallback(async () => {
     if (!playerRef.current || !material?.id || completedRef.current) return;
     try {
-      const t = await playerRef.current.getCurrentTime();
-      if (typeof t !== 'number' || Number.isNaN(t)) return;
+      const player=playerRef.current;
+      const t = await player.getCurrentTime();
+      if (playerRef.current!==player || !Number.isFinite(t)) return;
+      if (!durationRef.current && t>0) {
+        const seconds=await player.getDuration();
+        if (playerRef.current!==player) return;
+        if (seconds>0) {durationRef.current=seconds;setDuration(seconds);}
+      }
       setCurrentTime(t);
-      if(material.playback){const elapsed=(Date.now()-sample.current.at)/1000,delta=t-sample.current.time;if(delta>0&&delta<Math.max(2,elapsed*2+1))watched.current+=Math.min(delta,elapsed*2);sample.current={time:t,at:Date.now()};telemetry.current?.('progress',t,watched.current);}
-
       const max = maxRef.current;
       const lim = max + SKIP_BUFFER_SEC;
       if (t > lim) {
         playerRef.current.seekTo(max, true);
         showSkipToast();
         return;
+      }
+      if (material.playback && playing.current) {
+        const elapsed=(Date.now()-sample.current.at)/1000,delta=t-sample.current.time;
+        if (delta>0 && delta<Math.max(2,elapsed*2+1)) watched.current+=Math.min(delta,elapsed*2);
+        // YouTube and some CDNs repeat the same position over several polls.
+        // Measure the interval between actual position changes.
+        if (delta !== 0) sample.current={time:t,at:Date.now()};
+        if (material.playback.smart && material.playback.playbackMode!=='drm') telemetry.current?.('progress',t,watched.current,durationRef.current);
+        else telemetry.current?.('progress',t,watched.current);
       }
       if (t > max) {
         setMaxWatchedTime(t);
@@ -270,7 +338,7 @@ export default function LMSVideoModal({
     } catch {
       /* ignore */
     }
-  }, [material?.id, showSkipToast, syncProgressToStorage]);
+  }, [material, showSkipToast, syncProgressToStorage]);
 
   useEffect(() => {
     if (!visible || !playerReady || (!videoId&&!privateMedia)) return;
@@ -283,9 +351,14 @@ export default function LMSVideoModal({
 
   const postViewIfNeeded = useCallback(async () => {
     if (viewCountedRef.current || !material?.id) return;
-    if(material.playback){viewCountedRef.current=true;setViewCounted(true);telemetry.current?.('playback_completed',sample.current.time,watched.current);return;}
+    if(material.playback){
+      viewCountedRef.current=true;setViewCounted(true);
+      if(material.playback.smart && material.playback.playbackMode!=='drm') telemetry.current?.('playback_completed',sample.current.time,watched.current,durationRef.current);
+      else telemetry.current?.('playback_completed',sample.current.time,watched.current);
+      return;
+    }
     try {
-      await api.post(`/lms/material/${material.id}/view`, {}, { silent: true });
+      await api.post(`/lms/material/${material.id}/view`, {videoId}, { silent: true,transportIdentity:material.transportIdentity });
       viewCountedRef.current = true;
       setViewCounted(true);
       await syncProgressToStorage({
@@ -304,16 +377,43 @@ export default function LMSVideoModal({
         viewCounted: false,
       });
     }
-  }, [material?.id, syncProgressToStorage]);
+  }, [material, syncProgressToStorage,videoId]);
 
   const handleStateChange = useCallback(
     async (state: PLAYER_STATES) => {
-      if(material?.playback){const event=state===PLAYER_STATES.PLAYING?'play':state===PLAYER_STATES.PAUSED?'pause':state===PLAYER_STATES.BUFFERING?'buffer':state===PLAYER_STATES.ENDED?'end':null;if(event)setMediaState(previous=>playerTransition(previous,event));if(state===PLAYER_STATES.PLAYING){telemetry.current?.(started.current?'playback_resumed':'playback_started',sample.current.time,watched.current);started.current=true;}if(state===PLAYER_STATES.PAUSED)telemetry.current?.('playback_paused',sample.current.time,watched.current);}
+      if (state===PLAYER_STATES.PLAYING) setYoutubePlaying(true);
+      if (state===PLAYER_STATES.PAUSED || state===PLAYER_STATES.ENDED) setYoutubePlaying(false);
+      if (material?.playback) {
+        const event=state===PLAYER_STATES.PLAYING?'play':state===PLAYER_STATES.PAUSED?'pause':
+          state===PLAYER_STATES.BUFFERING?'buffer':state===PLAYER_STATES.ENDED?'end':null;
+        if (event) setMediaState(previous=>playerTransition(previous,event));
+        if (state===PLAYER_STATES.PLAYING && !playing.current) {
+          playing.current=true;
+          sample.current.at=Date.now();
+          const event=started.current?'playback_resumed':'playback_started';
+          if(material.playback.smart && material.playback.playbackMode!=='drm') telemetry.current?.(event,sample.current.time,watched.current,durationRef.current);
+          else telemetry.current?.(event,sample.current.time,watched.current);
+          started.current=true;
+        }
+        if (state===PLAYER_STATES.PAUSED) pause();
+        if (state===PLAYER_STATES.ENDED) {
+          // The last native tick can precede ENDED by up to one player update.
+          const remaining=durationRef.current-sample.current.time;
+          const elapsed=(Date.now()-sample.current.at)/1000;
+          if (linked && playing.current && remaining>0 && remaining<=1 && remaining<=elapsed*2+0.05) {
+            watched.current+=Math.min(remaining,elapsed*2);
+            sample.current={time:durationRef.current,at:Date.now()};
+            maxRef.current=durationRef.current;
+            setMaxWatchedTime(durationRef.current);
+          }
+          playing.current=false;
+        }
+      }
 
       if (state === PLAYER_STATES.ENDED && material?.id) {
         const d = durationRef.current;
         const max = maxRef.current;
-        if (d > 0 && max / d >= COMPLETE_RATIO && !completedRef.current) {
+        if (d > offset && max / d >= COMPLETE_RATIO && !completedRef.current && (!material.playback?.smart || watched.current/(d-offset) >= COMPLETE_RATIO)) {
           completedRef.current = true;
           setCompleted(true);
           setShowCompletionOverlay(true);
@@ -321,7 +421,7 @@ export default function LMSVideoModal({
         }
       }
     },
-    [material?.id, postViewIfNeeded]
+    [material, postViewIfNeeded,pause,offset,linked]
   );
 
   const accent = material ? subjectAccent(material.course_title, isDark) : subjectAccent('', isDark);
@@ -333,7 +433,7 @@ export default function LMSVideoModal({
   const headPositionPct =
     duration > 0 ? Math.min(100, Math.max(0, (currentTime / duration) * 100)) : 0;
 
-  if (!material || (!videoId&&!privateMedia)) {
+  if (!material || (scannerOnly && Platform.OS==='web') || (material.playback?.playbackMode==='drm' && !ProtectedDriver) || (!videoId&&!privateMedia)) {
     return (
       <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
         <View style={[styles.backdrop, isDesktopWeb && styles.backdropDesktop]}>
@@ -422,33 +522,51 @@ export default function LMSVideoModal({
             bounces={false}
             keyboardShouldPersistTaps="handled"
           >
+            {reviewAction && <TouchableOpacity accessibilityRole="button" onPress={reviewAction}><Text style={{color:theme.colors.primary}}>Approve this draft</Text></TouchableOpacity>}
             <View style={styles.playerStage}>
-              {!!recoveryMessage&&<Text accessibilityLiveRegion="polite" style={{color:theme.colors.textSecondary,padding:12}}>{recoveryMessage}</Text>}
+              {!!recoveryMessage && <View style={{padding:12,gap:12}}>
+                <Text accessibilityLiveRegion="polite" style={{color:theme.colors.textSecondary}}>{recoveryMessage}</Text>
+                <TouchableOpacity accessibilityRole="button" onPress={()=>{
+                  if (retryTimer.current) clearTimeout(retryTimer.current);
+                  setMediaState('LOADING');setPlayerReady(false);setRecoveryMessage('');attempt.current=0;
+                  if (privateMedia && !linked) void refreshCallback.current?.().catch(handlePrivateError);
+                  else setReload(n=>n+1);
+                }}><Text style={{color:theme.colors.primary}}>Retry</Text></TouchableOpacity>
+                {onReport && <TouchableOpacity accessibilityRole="button" onPress={()=>void onReport().then(()=>setReportMessage('Reported to the media team.')).catch(()=>setReportMessage('Report failed. Retry when connected.'))}>
+                  <Text style={{color:theme.colors.primary}}>Report this video</Text></TouchableOpacity>}
+                {!!reportMessage && <Text style={{color:theme.colors.textSecondary}}>{reportMessage}</Text>}
+              </View>}
               <View style={[styles.playerStageRing, { borderColor: isDark ? 'rgba(255,255,255,0.1)' : 'rgba(15,23,42,0.1)' }]}>
                 <View style={[styles.playerWrap, { width: playerW, height: playerH }]}>
-                  {!playerReady ? (
+                  {!playerReady && privateMedia ? (
                     <View style={styles.playerLoading}>
                       <ActivityIndicator size="large" color={theme.colors.primary} />
                     </View>
                   ) : null}
-                  {material.playback&&loadedMaterialId!==material.id?null:privateMedia&&material.playback ? (
-                    <NativeMediaAdapter key={material.playback.playbackAuthorization.url} ref={playerRef} descriptor={material.playback} width={playerW} height={playerH} playing={foreground&&!['PAUSED','ENDED','ERROR'].includes(mediaState)} onReady={onReady} onState={handleStateChange} onError={handlePrivateError}/>
+                  {loadedMaterialId!==material.id?null:material.playback?.playbackMode==='drm' ? (
+                    ProtectedDriver && <ProtectedDriver session={material.playback.session} ref={playerRef} width={playerW} height={playerH}
+                      playing={foreground&&!['PAUSED','ENDED','ERROR'].includes(mediaState)}
+                      onReady={onReady} onState={handleStateChange} onError={onClose}/>
+                  ) : privateMedia&&material.playback ? (
+                    <NativeMediaAdapter key={linked?reload:material.playback.playbackAuthorization.url} ref={playerRef} descriptor={material.playback} width={playerW} height={playerH} playing={foreground&&!['PAUSED','ENDED','ERROR'].includes(mediaState)} onReady={onReady} onState={handleStateChange} onError={linked?handleLinkError:handlePrivateError}/>
                   ) : Platform.OS === 'web' ? (
-                    <LMSWebYoutubePlayer
+                    <LMSWebYoutubePlayer key={reload}
                       ref={playerRef}
                       videoId={videoId!}
                       width={playerW}
                       height={playerH}
                       hostDomId={material.id}
-                      paused={material.playback?!foreground:undefined}
+                      paused={!foreground}
                       onReady={onReady}
                       onChangeState={handleStateChange}
                       onError={handleWebPlayerError}
                     />
                   ) : (
-                    <YoutubePlayer
+                    <YoutubePlayer key={reload}
+                      useLocalHTML
+                      baseUrlOverride={appOrigin+'/'}
                       ref={playerRef}
-                      play={material.playback?foreground&&mediaState==='PLAYING':undefined}
+                      play={foreground && youtubePlaying}
                       height={playerH}
                       width={playerW}
                       videoId={videoId!}
@@ -460,11 +578,16 @@ export default function LMSVideoModal({
                         preventFullScreen: false,
                       }}
                       webViewProps={{
+                        mediaPlaybackRequiresUserAction: true,
+                        onError:()=>handleWebPlayerError('network'),
+                        onOpenWindow:()=>{},
+                        onShouldStartLoadWithRequest:(r:{url:string;isTopFrame?:boolean})=>r.url==='about:blank'||r.url===appOrigin+'/'||
+                          (r.isTopFrame!==true && r.url.startsWith('https://www.youtube.com/embed/')),
                         androidLayerType: Platform.OS === 'android' ? 'hardware' : undefined,
                       }}
                     />
                   )}
-                  {showCompletionOverlay ? (
+                  {showCompletionOverlay && privateMedia ? (
                     <Animated.View entering={FadeIn.duration(420)} style={styles.completionOverlay}>
                       <Ionicons name="checkmark-circle" size={72} color={theme.colors.success} />
                       <Text style={styles.completionTitle}>Video Completed!</Text>
@@ -520,13 +643,13 @@ export default function LMSVideoModal({
 
                 <View style={styles.timeRow}>
                   <Text style={styles.timeMain}>
-                    <Text style={styles.timeElapsed}>{formatClock(maxWatchedTime)}</Text>
+                    <Text style={styles.timeElapsed}>{formatClock(displayedWatchTime)}</Text>
                     <Text style={styles.timeSep}> / </Text>
                     <Text style={styles.timeTotal}>{formatClock(duration)}</Text>
                   </Text>
                   {duration > 0 ? (
                     <Text style={styles.pctLabel}>
-                      {Math.min(100, Math.round((maxWatchedTime / duration) * 100))}% watched
+                      {Math.min(100, Math.round((displayedWatchTime / duration) * 100))}% watched
                     </Text>
                   ) : null}
                 </View>

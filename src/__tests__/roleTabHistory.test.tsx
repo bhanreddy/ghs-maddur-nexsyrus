@@ -14,6 +14,7 @@ jest.mock('../hooks/useRequireRole', () => ({ useRequireRole: jest.fn() }));
 jest.mock('../hooks/useFeatures', () => ({ useFeatures: () => ({ isEnabled: () => true }) }));
 jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 jest.mock('../components/StaffFooter', () => () => null);
+jest.mock('../features/driver/DriverSession', () => ({ DriverSession: () => null }));
 jest.mock('../components/DriverFooter', () => () => null);
 jest.mock('../components/StudentBottomDock', () => () => null);
 jest.mock('../features/library/LibraryAppearanceProvider', () => () => null);
@@ -26,7 +27,7 @@ it.each([
   ['parent', StudentLayout, 'home', 'timetable', 'fees'],
 ] as const)('%s Back follows visited pages inside its own portal', (portal, Layout, home, first, second) => {
   const layout = Layout() as React.ReactElement<any>;
-  const tabs = portal === 'library' ? layout.props.children : layout;
+  const tabs = portal === 'library' || portal === 'driver' ? layout.props.children : layout;
   const config = {
     routeNames: React.Children.toArray(tabs.props.children)
       .filter(React.isValidElement).map((child: any) => child.props.name),

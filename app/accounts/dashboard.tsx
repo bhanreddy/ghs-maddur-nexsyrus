@@ -2,7 +2,7 @@ import SelfAttendanceEntry from '../../src/components/attendance/SelfAttendanceE
 import { AppTourQuickAction, TourTarget, TourScrollView } from '@/src/features/app-tour';
 import React, { useState, useEffect, useRef, useMemo, useCallback, memo } from 'react';
 import {
-  View, Text, StyleSheet, ScrollView, StatusBar, RefreshControl,
+  View, Text, ScrollView, StatusBar, RefreshControl,
   Pressable, Platform, useWindowDimensions,
   TextInput,
 } from 'react-native';
@@ -18,8 +18,11 @@ import Animated, {
   type SharedValue,
 } from 'react-native-reanimated';
 import * as Haptics from '@/src/utils/haptics';
-import AdminHeader from '../../src/components/AdminHeader';
-import DashboardMenuOverlay from '../../src/components/DashboardMenuOverlay';
+import CampusHeader from '../../src/components/accounts/campus/CampusHeader';
+import CampusPanel from '../../src/components/accounts/campus/CampusPanel';
+import { campusColors } from '../../src/components/accounts/campus/model';
+import { useCampusDues } from '../../src/components/accounts/campus/useCampusDues';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '../../src/hooks/useAuth';
 import { usePermissions } from '../../src/hooks/usePermissions';
@@ -35,10 +38,9 @@ import { dashboardData } from '../../src/components/admin-dashboard/DashboardInt
 import { accountsCardHover, accountsHoverBar, accountsHoverChip } from '../../src/components/accounts/AccountsHoverStyles';
 import AccountsHero from '../../src/components/accounts-hero/AccountsHero';
 import { ACCOUNTS_STAT_KEYS, normalizeAccountsDashboardConfig } from '../../src/utils/constants';
-import { DASHBOARD_SIDEBAR_COLLAPSED, DASHBOARD_SIDEBAR_EXPANDED } from '../../src/components/DashboardWebSidebar';
 import { schoolStoriesService, type SchoolStoryAuthor } from '../../src/services/schoolStoriesService';
 import { schoolHeroSlidesService, type HeroSlideItem } from '../../src/services/schoolHeroSlidesService';
-import { accountsPalette, getDashboardTokens, type DashboardTokens } from '../../src/styles/clayTokens';
+import { getDashboardTokens, type DashboardTokens } from '../../src/styles/clayTokens';
 import { Springs } from '../../src/utils/motion';
 import { SCHOOL_CONFIG, schoolColorWithAlpha } from '../../src/constants/schoolConfig';
 import { usePopupUnreadCount } from '../../src/features/popups/popupUnreadStore';
@@ -203,12 +205,11 @@ const webCardShadow = (
 };
 
 // ─── Layout hook ──────────────────────────────────────────────────────────────
-function useLayout(shellActive: boolean, sidebarCollapsed: boolean) {
+function useLayout(shellActive: boolean) {
   const { width: winW } = useWindowDimensions();
   const isWeb = IS_WEB && shellActive;
 
-  const sidebarWidth = sidebarCollapsed ? DASHBOARD_SIDEBAR_COLLAPSED : DASHBOARD_SIDEBAR_EXPANDED;
-  const contentW = isWeb ? Math.max(0, winW - sidebarWidth - 56) : winW;
+  const contentW = isWeb ? Math.max(0, winW - 56) : winW;
   const CARD_H_PAD = isWeb ? 0 : 20;
 
   return { isWeb, contentW, CARD_H_PAD, winW };
@@ -814,9 +815,9 @@ const QuickJumpChip = memo(function QuickJumpChip({
           paddingHorizontal: 14,
           paddingVertical: 11,
           borderRadius: tokens.radii.control,
-          backgroundColor: primary ? accountsPalette.plum : pressed ? accentSoft : tokens.colors.surface,
+          backgroundColor: primary ? tokens.colors.brand.gradient[1] : pressed ? accentSoft : tokens.colors.surface,
           borderWidth: 1,
-          borderColor: primary ? accountsPalette.primary : tokens.colors.surfaceBorder,
+          borderColor: primary ? tokens.colors.brand.gradient[0] : tokens.colors.surfaceBorder,
           transform: hovered ? [{ translateY: -2 }] : [{ translateY: 0 }],
           minWidth: 132,
         },
@@ -833,7 +834,7 @@ const QuickJumpChip = memo(function QuickJumpChip({
           justifyContent: 'center',
         }}
       >
-        <IconLib name={item.icon} size={16} color={primary ? accountsPalette.gold : accentColor} />
+        <IconLib name={item.icon} size={16} color={primary ? '#FFD9C8' : accentColor} />
       </View>
       <View style={{ flexShrink: 1 }}>
         <Text
@@ -902,7 +903,7 @@ const ActionRow = memo(function ActionRow({
   const { accentColor, accentSoft } = resolveActionAccent(item, tokens);
   const { cardStyle, chevronStyle, iconStyle, onPressIn, onPressOut, onHoverIn, onHoverOut } = useDeskCardMotion();
   const titleColor = featured ? '#FFFFFF' : tokens.colors.textPrimary;
-  const detailColor = featured ? accountsPalette.gold : tokens.colors.textSecondary;
+  const detailColor = featured ? '#FFD9C8' : tokens.colors.textSecondary;
 
   return (
     <Animated.View
@@ -910,9 +911,9 @@ const ActionRow = memo(function ActionRow({
         {
           width,
           borderRadius: tokens.radii.control,
-          backgroundColor: featured ? accountsPalette.plum : tokens.colors.surface,
+          backgroundColor: featured ? tokens.colors.brand.gradient[1] : tokens.colors.surface,
           borderWidth: 1,
-          borderColor: featured ? accountsPalette.primary : tokens.colors.surfaceBorder,
+          borderColor: featured ? tokens.colors.brand.gradient[0] : tokens.colors.surfaceBorder,
         },
         tokens.shadows.card,
         cardStyle,
@@ -937,7 +938,7 @@ const ActionRow = memo(function ActionRow({
             width: 34, height: 34, borderRadius: 11, alignItems: 'center', justifyContent: 'center',
             backgroundColor: featured ? 'rgba(255,255,255,0.14)' : accentSoft,
           }, iconStyle]}>
-            <IconLib name={item.icon} size={18} color={featured ? accountsPalette.gold : accentColor} />
+            <IconLib name={item.icon} size={18} color={featured ? '#FFD9C8' : accentColor} />
           </Animated.View>
           <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 10, fontWeight: '600', letterSpacing: 0.8, color: detailColor }}>
             {featured ? 'START HERE' : ACTION_TAGS[item.id] ?? ACTION_TAGS[item.group]}
@@ -1109,8 +1110,8 @@ const OperationsDesk = memo(function OperationsDesk({
                   paddingVertical: 7,
                   borderRadius: tokens.radii.control,
                   borderWidth: 1.5,
-                  backgroundColor: active ? accountsPalette.plum : hovered || pressed ? chip.soft : tokens.colors.surface,
-                  borderColor: active ? accountsPalette.primary : hovered ? chip.border : tokens.colors.surfaceBorder,
+                  backgroundColor: active ? tokens.colors.brand.gradient[1] : hovered || pressed ? chip.soft : tokens.colors.surface,
+                  borderColor: active ? tokens.colors.brand.gradient[0] : hovered ? chip.border : tokens.colors.surfaceBorder,
                   transform: hovered && !active ? [{ translateY: -1 }] : [{ translateY: 0 }],
                 },
                 webCursor,
@@ -1167,7 +1168,7 @@ const OperationsDesk = memo(function OperationsDesk({
                   width: 28,
                   height: 28,
                   borderRadius: 10,
-                  backgroundColor: accountsPalette.primary,
+                  backgroundColor: tokens.colors.brand.gradient[0],
                   alignItems: 'center',
                   justifyContent: 'center',
                 }}
@@ -1807,16 +1808,45 @@ function mapDashboardTransactions(rows: any[]) {
 
 // ─── Main AccountsDashboard Component ─────────────────────────────────────────
 export default function AccountsDashboard() {
+  const { user, schoolId, role } = useAuth();
+  return <AccountsWorkspace key={`${schoolId}:${user?.userId || user?.id}:${role}`} />;
+}
+
+function AccountsWorkspace() {
   const router = useRouter();
   const { t } = useTranslation();
-  const { user, role } = useAuth();
+  const { user, role, schoolId } = useAuth();
   const { hasPermission } = usePermissions();
   const { theme, isDark } = useTheme();
-  const { shellActive, sidebarCollapsed } = useAccountsWebChrome();
-  const layout = useLayout(shellActive, sidebarCollapsed);
+  const { shellActive } = useAccountsWebChrome();
+  const layout = useLayout(shellActive);
   const { isWeb, contentW, CARD_H_PAD, winW } = layout;
 
-  const tokens = useMemo(() => getDashboardTokens(theme, isDark), [theme, isDark]);
+  const tokens = useMemo<DashboardTokens>(() => {
+    const base = getDashboardTokens(theme, isDark);
+    const palette = campusColors(isDark);
+    return {
+      ...base,
+      colors: {
+        ...base.colors,
+        canvas: isDark ? '#141518' : '#F8F6F4',
+        surface: palette.paper,
+        surfaceBorder: palette.border,
+        innerPanel: palette.map,
+        textPrimary: palette.ink,
+        textSecondary: palette.faint,
+        textMuted: palette.faint,
+        brand: {
+          primary: palette.accent,
+          primaryLight: '#FF896D',
+          primarySoft: palette.tint,
+          primaryBorder: schoolColorWithAlpha(palette.accent, 0.23),
+          shadow: schoolColorWithAlpha(palette.accent, 0.18),
+          gradient: ['#D9361D', '#202124'],
+        },
+      },
+    };
+  }, [theme, isDark]);
 
   const shimmerClock = useSharedValue(0);
   useEffect(() => {
@@ -1831,7 +1861,8 @@ export default function AccountsDashboard() {
     return () => cancelAnimation(shimmerClock);
   }, [shimmerClock]);
 
-  const headerScrollY = useSharedValue(60);
+  const scrollRef = useRef<ScrollView>(null);
+  const insets = useSafeAreaInsets();
 
   const [loading, setLoading] = useState(true);
   const [config, setConfig] = useState<Record<string, boolean>>({});
@@ -1855,9 +1886,12 @@ export default function AccountsDashboard() {
     'accounts-dashboard-stats',
     DASHBOARD_CACHE_TTL_MS,
     authUserId,
-    { query: { for_accounts: '1' }, persist: true }
+    { query: { for_accounts: '1' }, persist: true, revalidateOnMount: true }
   );
 
+  const campus = useCampusDues(authUserId, schoolId,
+    statsData?.stats?.pending_dues != null && normalizeAccountsDashboardConfig(statsData?.config).pending_dues !== false);
+  const refreshCampus = campus.refresh;
   const recentFromStats = statsData?.stats?.recent_transactions;
   const shouldFetchRecentTx = !!authUserId && !(Array.isArray(recentFromStats) && recentFromStats.length > 0);
   const recentTxQuery = canSeeAllCollections ? '' : `received_by=${authUserId}`;
@@ -1902,11 +1936,11 @@ export default function AccountsDashboard() {
     setRefreshing(true);
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     try {
-      await Promise.all([refetchStats(), refetchRecentTransactions(), refetchStories(), refetchSlides()]);
+      await Promise.all([refreshCampus(), refetchStats(), refetchRecentTransactions(), refetchStories(), refetchSlides()]);
     } finally {
       setRefreshing(false);
     }
-  }, [refetchStats, refetchRecentTransactions, refetchStories, refetchSlides]);
+  }, [refreshCampus, refetchStats, refetchRecentTransactions, refetchStories, refetchSlides]);
 
   useEffect(() => {
     const showLoader = statsLoading && !statsData;
@@ -1925,11 +1959,11 @@ export default function AccountsDashboard() {
     setConfig(effectiveConfig);
 
     setStats({
-      totalCollection: rawStats.total_collection_month !== undefined ? `₹${rawStats.total_collection_month.toLocaleString()}` : null,
+      totalCollection: rawStats.total_collection_month !== undefined ? `₹${rawStats.total_collection_month.toLocaleString('en-IN')}` : null,
       totalCollectionRaw: Number(rawStats.total_collection_month ?? 0),
-      todaysCollection: rawStats.todays_collection !== undefined ? `₹${rawStats.todays_collection.toLocaleString()}` : null,
+      todaysCollection: rawStats.todays_collection !== undefined ? `₹${rawStats.todays_collection.toLocaleString('en-IN')}` : null,
       todaysCollectionRaw: Number(rawStats.todays_collection ?? 0),
-      pendingDues: rawStats.pending_dues !== undefined ? `₹${rawStats.pending_dues.toLocaleString()}` : null,
+      pendingDues: rawStats.pending_dues !== undefined ? `₹${rawStats.pending_dues.toLocaleString('en-IN')}` : null,
       pendingDuesRaw: Number(rawStats.pending_dues ?? 0),
     });
 
@@ -2058,33 +2092,16 @@ export default function AccountsDashboard() {
   const bodyPadH = isWeb ? 28 : CARD_H_PAD;
   const roleLine = user?.role?.name || 'Accountant';
 
+  const openRoute = (route: string) => {
+    setIsMenuOpen(false);
+    router.push(route as never);
+  };
   const dashboardBody = (
     <>
-      <View style={{ paddingHorizontal: bodyPadH, paddingTop: isWeb ? 22 : 76 }}>
-        <AccountsHero
-          firstName={firstName}
-          roleLine={roleLine}
-          chipLabel={SCHOOL_CONFIG.name}
-          photoUrl={user?.photoUrl}
-          pendingDues={stats?.pendingDuesRaw || 0}
-          todaysCollection={stats?.todaysCollectionRaw || 0}
-          unreadUpdates={popupUnread || 0}
-          slides={heroSlides ?? []}
-          stories={schoolStories ?? []}
-          canAddStories
-          addPhotoUrl={user?.photoUrl}
-          onReviewDues={() => router.push('/accounts/fees/fee-due-slips' as any)}
-          onViewTodayCollection={() => router.push('/accounts/fees/today-collection' as any)}
-          onCollectFees={() => router.push('/accounts/fees' as any)}
-          onViewUpdates={() => router.push('/accounts/updates' as any)}
-          onPublished={() => { void refetchStories(); }}
-          onAccountSwitched={onRefresh}
-        />
-      </View>
-
-      <View style={{ paddingHorizontal: bodyPadH, paddingTop: isWeb ? 24 : 20 }}>
       <PaymentDueBanner />
-
+      <CampusPanel dues={campus} dark={isDark} onTools={() => setIsMenuOpen(true)} waiting={loading} />
+      <View style={{ paddingHorizontal: bodyPadH, paddingTop: isWeb ? 24 : 16 }}>
+      <SelfAttendanceEntry />
       <QuickJumpRow actions={quickActions} tokens={tokens} router={router} />
 
       {carouselCards.length > 0 && (
@@ -2219,89 +2236,38 @@ export default function AccountsDashboard() {
     </>
   );
 
-  if (isWeb) {
-    return (
-      <View style={{ flex: 1, backgroundColor: tokens.colors.canvas }}>
-        <TourScrollView
-          showsVerticalScrollIndicator={false}
-          contentContainerStyle={{ paddingBottom: 56 }}
-          overScrollMode="never"
-          scrollEventThrottle={16}
-          refreshControl={
-            <RefreshControl
-              refreshing={refreshing}
-              onRefresh={onRefresh}
-              tintColor={tokens.colors.brand.primary}
-              colors={[tokens.colors.brand.primary]}
-            />
-          }
-        >
-          {dashboardBody}
-        </TourScrollView>
-      </View>
-    );
-  }
-
   return (
     <View style={{ flex: 1, backgroundColor: tokens.colors.canvas }}>
-      <StatusBar barStyle="light-content" />
-
-      <TourTarget id="screen.accounts-dashboard.overview" style={{ zIndex: 100, elevation: 20 }}><AdminHeader
-        title={t('accounts_dashboard.dashboard_title', 'Dashboard')}
-        onMenuPress={() => setIsMenuOpen(true)}
-        scrollY={headerScrollY}
-      /></TourTarget>
-
-      <DashboardMenuOverlay
-        accountsAppearance
-        isOpen={isMenuOpen}
-        onClose={() => setIsMenuOpen(false)}
-        items={[
-          {
-            title: 'Dashboard',
-            description: 'Financial Overview',
-            icon: 'grid-outline',
-            route: '/accounts/dashboard',
-            gradient: tokens.colors.brand.gradient,
-          },
-          ...quickActions.map((a) => ({
-            title: a.title,
-            description: a.description,
-            icon: a.icon,
-            route: a.route,
-            gradient: a.semantic === 'danger'
-              ? tokens.colors.semantic.dangerGradient
-              : a.semantic === 'warning'
-              ? tokens.colors.semantic.warningGradient
-              : tokens.colors.brand.gradient,
-          })),
-        ]}
-        onItemPress={(route) => {
-          setIsMenuOpen(false);
-          router.push(route as any);
-        }}
-        activeRoute="/accounts/dashboard"
-      />
-
-      <TourTarget id="screen.accounts-dashboard.workspace" native><TourScrollView
-        showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ paddingBottom: 52 }}
-        overScrollMode="never"
-        scrollEventThrottle={16}
-        bounces
-        refreshControl={
-          <RefreshControl
-            refreshing={refreshing}
-            onRefresh={onRefresh}
-            tintColor={tokens.colors.brand.primary}
-            colors={[tokens.colors.brand.primary]}
-            progressBackgroundColor={tokens.colors.surface}
-          />
-        }
-      >
-        <SelfAttendanceEntry />
-        {dashboardBody}
-      </TourScrollView></TourTarget>
+      <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
+      <CampusHeader tools={quickActions} unread={popupUnread} open={isMenuOpen} setOpen={setIsMenuOpen}
+        refresh={onRefresh} home={() => scrollRef.current?.scrollTo({ y: 0, animated: false })}>
+        <AccountsHero
+          firstName={firstName}
+          roleLine={roleLine}
+          chipLabel={SCHOOL_CONFIG.name}
+          pendingDues={stats?.pendingDuesRaw || 0}
+          todaysCollection={stats?.todaysCollectionRaw || 0}
+          unreadUpdates={popupUnread || 0}
+          slides={heroSlides ?? []}
+          stories={schoolStories ?? []}
+          canAddStories
+          onReviewDues={() => openRoute('/accounts/fees/fee-due-slips')}
+          onViewTodayCollection={() => openRoute('/accounts/fees/today-collection')}
+          onCollectFees={() => openRoute('/accounts/fees')}
+          onViewUpdates={() => openRoute('/accounts/updates')}
+          onPublished={() => { void refetchStories(); }}
+          onAccountSwitched={onRefresh}
+        />
+      </CampusHeader>
+      <TourTarget id="screen.accounts-dashboard.workspace" style={{ flex: 1 }}>
+        <TourScrollView ref={scrollRef} style={{ flex: 1 }} keyboardShouldPersistTaps="handled"
+          contentContainerStyle={{ paddingBottom: 52 + insets.bottom }} overScrollMode="never"
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh}
+            tintColor={tokens.colors.brand.primary} colors={[tokens.colors.brand.primary]}
+            progressBackgroundColor={tokens.colors.surface} />}>
+          {dashboardBody}
+        </TourScrollView>
+      </TourTarget>
     </View>
   );
 }

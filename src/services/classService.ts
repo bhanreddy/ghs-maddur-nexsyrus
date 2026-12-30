@@ -1,4 +1,4 @@
-import { api } from './apiClient';
+import { api, type APIOptions } from './apiClient';
 
 export interface ClassInfo {
     id: string;
@@ -26,6 +26,7 @@ export interface ClassSection {
 }
 
 export interface AcademicYear {
+    is_current?: boolean;
     id: string;
     code: string;
     start_date: string;
@@ -46,8 +47,8 @@ export const ClassService = {
         return api.get<ClassSection[]>('/academics/class-sections', { academic_year_id: academicYearId });
     },
 
-    getAcademicYears: async (): Promise<AcademicYear[]> => {
-        return api.get<AcademicYear[]>('/academics/academic-years');
+    getAcademicYears: async (options?: Pick<APIOptions, 'transportIdentity' | 'silent'>): Promise<AcademicYear[]> => {
+        return api.get<AcademicYear[]>('/academics/academic-years', undefined, options);
     },
 
     getCurrentAcademicYear: async (): Promise<AcademicYear | null> => {

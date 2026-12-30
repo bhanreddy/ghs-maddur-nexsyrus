@@ -5,17 +5,17 @@ import {
   Text,
   StyleSheet,
   TouchableOpacity,
-  ScrollView,
   FlatList,
   Modal,
   ActivityIndicator,
   TextInput,
   RefreshControl,
   Platform,
+  Image,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
-import { useRouter, useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams } from 'expo-router';
 import { useTheme } from '../../src/hooks/useTheme';
 import type { SchoolTheme } from '../../src/theme/types';
 import StaffHeader from '../../src/components/StaffHeader';
@@ -27,8 +27,7 @@ type FilterType = 'ALL' | 'FLAGGED' | 'LOW_CONFIDENCE' | 'MULTIPLE' | 'UNIDENTIF
 export default function OmrReviewScreen() {
   const { theme, isDark } = useTheme();
   const styles = useMemo(() => getStyles(theme, isDark), [theme, isDark]);
-  const router = useRouter();
-  const params = useLocalSearchParams<{ examId?: string; batchId?: string }>();
+  const params = useLocalSearchParams<{ examId?: string; batchId?: string; scanId?: string }>();
 
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -89,7 +88,7 @@ export default function OmrReviewScreen() {
       if (activeFilter === 'FLAGGED') return scan.status === 'REVIEW_REQUIRED' || scan.is_flagged;
       if (activeFilter === 'LOW_CONFIDENCE') return scan.confidence_score < 70;
       if (activeFilter === 'MULTIPLE') {
-        return scan.answers?.some((a: OmrScanAnswer) => a.fill_status === 'MULTIPLE' || a.is_flagged);
+        return Number(scan.multiple_count) > 0;
       }
       if (activeFilter === 'UNIDENTIFIED') {
         return !scan.student_id;
@@ -107,17 +106,31 @@ export default function OmrReviewScreen() {
     try {
       const detail = await OmrService.getScan(scan.id);
       if (detail.success && detail.data) setSelectedScan(detail.data);
-    } catch {}
+    } catch (error: any) {
+      alertCompat('Unable to open sheet', error.message);
+      setReviewModalVisible(false);
+    }
   };
+
+  const opened = React.useRef('');
+  useEffect(() => {
+    if (!params.scanId || params.scanId === opened.current) return;
+    const target = scans.find(s => s.id === params.scanId);
+    if (target) {
+      opened.current = target.id;
+      void handleOpenReview(target);
+    }
+  }, [scans, params.scanId]);
 
   const handleSelectQuestion = (answer: OmrScanAnswer) => {
     setSelectedQuestion(answer);
-    setOverrideOption(answer.detected_option || 'BLANK');
+    setOverrideOption(answer.manual_override_option || (answer.is_flagged ? '' : answer.detected_option || 'BLANK'));
     setOverrideReason('');
   };
 
   const handleSubmitOverride = async () => {
     if (!selectedScan || !selectedQuestion) return;
+    if (!overrideOption) return alertCompat('Select an answer', 'Choose the confirmed option or BLANK.');
     if (!overrideReason.trim()) {
       alertCompat('Reason Required', 'Please provide a brief justification for the manual override (audit requirement).');
       return;
@@ -127,12 +140,14 @@ export default function OmrReviewScreen() {
       setOverrideSubmitting(true);
       const res = await OmrService.overrideAnswer(selectedScan.id, {
         question_number: selectedQuestion.question_number,
-        new_option: overrideOption === 'BLANK' ? null : overrideOption,
+        new_option: overrideOption,
         reason: overrideReason.trim(),
       });
 
       if (res.success && res.data) {
-        alertCompat('Answer Overridden', 'Mark updated and exam results re-evaluated.');
+        const analytics = res.data.omr_exam_id ? (await OmrService.getAnalytics(res.data.omr_exam_id)).data : null;
+        const stats = analytics ? ` Average ${analytics.summary.average_score}%, pass rate ${analytics.summary.passPercentage ?? 0}%.` : '';
+        alertCompat('Score recalculated', `${selectedScan.final_score} → ${res.data.final_score}.${stats} ${res.data.approval_required ? 'Pass change requires approval. ' : ''}Finalize the exam to post official marks.`);
         setSelectedScan(res.data);
         fetchScansAndExceptions();
         setSelectedQuestion(null);
@@ -211,7 +226,7 @@ export default function OmrReviewScreen() {
           <Ionicons name="checkmark-done-circle-outline" size={64} color={isDark ? '#34D399' : '#10B981'} />
           <Text style={styles.emptyTitle}>All Clear!</Text>
           <Text style={styles.emptySubtitle}>
-            No OMR sheets matching "{activeFilter.replace('_', ' ')}" require verification.
+            No sheets match the {activeFilter.replace('_', ' ')} filter.
           </Text>
         </View>
       ) : (
@@ -295,7 +310,7 @@ export default function OmrReviewScreen() {
 
             <TourScrollView style={styles.modalBody}>
               {/* Question list with bubbles */}
-              <Text style={styles.sectionHeader}>Detected Answers & Fill States</Text>
+              <Text style={styles.sectionHeader}>Score {selectedScan?.final_score} · {selectedScan?.status}</Text>
               <View style={styles.questionsGrid}>
                 {selectedScan?.answers?.map((ans: OmrScanAnswer) => {
                   const isFlagged = ans.is_flagged || ans.fill_status === 'AMBIGUOUS' || ans.fill_status === 'MULTIPLE';
@@ -316,7 +331,7 @@ export default function OmrReviewScreen() {
                       </View>
                       <View style={styles.qAnswerBox}>
                         <Text style={styles.qAnswerText}>
-                          {ans.detected_option || 'BLANK'}
+                          {ans.manual_override_option || ans.detected_option || 'BLANK'}
                         </Text>
                         <Text style={styles.qStatusText}>{ans.fill_status}</Text>
                       </View>
@@ -348,9 +363,11 @@ export default function OmrReviewScreen() {
                     Current Detected: {selectedQuestion.detected_option || 'BLANK'} ({selectedQuestion.fill_status})
                   </Text>
 
-                  {/* Option Selector Buttons */}
+                  {!!selectedQuestion.evidence_crop && <Image source={{ uri: selectedQuestion.evidence_crop }}
+                    accessibilityLabel="Original bubble evidence" resizeMode="contain" style={{ width: '100%', height: 90 }} />}
+                  <Text style={styles.overrideHelp}>Awarded {selectedQuestion.marks_awarded} · effective answer {selectedQuestion.manual_override_option || selectedQuestion.detected_option || 'BLANK'}</Text>
                   <View style={styles.optionButtonsRow}>
-                    {['A', 'B', 'C', 'D', 'BLANK'].map((opt) => {
+                    {[...(selectedScan?.options || []), 'BLANK'].map((opt) => {
                       const isOptActive = overrideOption === opt;
                       return (
                         <TouchableOpacity
@@ -364,7 +381,10 @@ export default function OmrReviewScreen() {
                     })}
                   </View>
 
-                  {/* Reason input */}
+                  {['Multiple marks checked against original', 'Faint or erased mark checked against original'].map(reason =>
+                    <TouchableOpacity key={reason} onPress={() => setOverrideReason(reason)}>
+                      <Text style={[styles.overrideHelp, { paddingVertical: 6 }]}>{reason}</Text>
+                    </TouchableOpacity>)}
                   <TextInput
                     style={styles.reasonInput}
                     placeholder="Audit reason (e.g. 'Student lightly filled B, erased C')"

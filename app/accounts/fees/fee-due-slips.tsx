@@ -4,12 +4,14 @@ import {
   View,
   Text,
   StyleSheet,
-  ScrollView,
   StatusBar,
   RefreshControl,
+  Pressable,
   Platform,
   Alert,
 } from 'react-native';
+import { useLocalSearchParams } from 'expo-router';
+import NativeDueSlips from '../../../src/components/fee-due-slips/NativeDueSlips';
 import { useTheme } from '../../../src/hooks/useTheme';
 import { useAccountsWebChrome } from '../../../src/contexts/AccountsWebChromeContext';
 import AdminHeader from '../../../src/components/AdminHeader';
@@ -53,6 +55,12 @@ const DEFAULT_FILTERS: FeeFilterState = {
 };
 
 export default function FeeDueSlipsScreen() {
+  const params = useLocalSearchParams<{ classId?: string }>();
+  const classId = typeof params.classId === 'string' && params.classId ? params.classId : undefined;
+  return Platform.OS === 'web' ? <WebDueSlips key={classId} classId={classId} /> : <NativeDueSlips key={classId} classId={classId} />;
+}
+
+function WebDueSlips({ classId }: { classId?: string }) {
   const { theme, isDark } = useTheme();
   const { shellActive } = useAccountsWebChrome();
 
@@ -60,14 +68,14 @@ export default function FeeDueSlipsScreen() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('generate');
 
   // Filter State
-  const [filters, setFilters] = useState<FeeFilterState>(DEFAULT_FILTERS);
+  const [filters, setFilters] = useState<FeeFilterState>({ ...DEFAULT_FILTERS, class_id: classId });
   const [page, setPage] = useState(1);
   const [limit] = useState(50);
   const [totalPages, setTotalPages] = useState(1);
 
   // Metadata Sources
   const [classes, setClasses] = useState<ClassWithSections[]>([]);
-  const [academicYears, setAcademicYears] = useState<Array<{ id: string; code: string; name?: string }>>([]);
+  const [academicYears, setAcademicYears] = useState<{ id: string; code: string; name?: string }[]>([]);
 
   // Student Data
   const [students, setStudents] = useState<DueStudentItem[]>([]);
@@ -100,7 +108,10 @@ export default function FeeDueSlipsScreen() {
   const [batchStatus, setBatchStatus] = useState<'processing' | 'completed' | 'failed' | 'cancelled'>('processing');
   const [batchError, setBatchError] = useState<string | null>(null);
 
-  const pollIntervalRef = useRef<any>(null);
+  const requestId = useRef(0);
+  const [loadError, setLoadError] = useState(false);
+  const batch = useRef<{ html: string; ids: string[]; template?: string; year?: string } | null>(null);
+  const generating = useRef(false);
 
   // ─── Fetch Metadata ────────────────────────────────────────────────────────
   useEffect(() => {
@@ -155,26 +166,37 @@ export default function FeeDueSlipsScreen() {
 
   // ─── Fetch Students ────────────────────────────────────────────────────────
   const loadStudents = useCallback(async () => {
+    const request = ++requestId.current;
     setStudentsLoading(true);
+    setLoadError(false);
+    setStudents([]);
+    setSummary(DEFAULT_SUMMARY);
     try {
       const res = await FeeDueSlipService.fetchDueStudents({
         ...filters,
         page,
         limit,
       });
+      if (requestId.current !== request) return;
+      if (filters.class_id && res.students.some(row => row.class_id !== filters.class_id)) {
+        throw new Error('Unexpected class in fee due list');
+      }
       setStudents(res.students || []);
       setSummary(res.summary || DEFAULT_SUMMARY);
       setTotalPages(res.pagination?.total_pages || 1);
-    } catch (err) {
-      console.error('Failed to load due students:', err);
+    } catch {
+      if (requestId.current === request) setLoadError(true);
     } finally {
-      setStudentsLoading(false);
+      if (requestId.current === request) setStudentsLoading(false);
     }
   }, [filters, page, limit]);
 
   useEffect(() => {
     if (activeTab === 'generate') {
-      loadStudents();
+      void loadStudents();
+    } else {
+      requestId.current++;
+      setStudentsLoading(false);
     }
   }, [activeTab, loadStudents]);
 
@@ -241,28 +263,30 @@ export default function FeeDueSlipsScreen() {
   }, []);
 
   const handleSinglePreview = useCallback(async (student: DueStudentItem) => {
-    if (!selectedTemplate) return;
     try {
-      const html = await FeeDueSlipService.previewHtml(selectedTemplate.id, {
+      const html = await FeeDueSlipService.previewHtml(selectedTemplate?.id, {
+        class_id: filters.class_id,
+        academic_year_id: filters.academic_year_id,
         student_ids: [student.student_id],
       });
       openPreviewForHtml(html, 1);
     } catch (err: any) {
       Alert.alert('Preview Error', err.message || 'Failed to render preview');
     }
-  }, [selectedTemplate, openPreviewForHtml]);
+  }, [selectedTemplate, filters, openPreviewForHtml]);
 
   const handleSinglePrint = useCallback(async (student: DueStudentItem) => {
-    if (!selectedTemplate) return;
     try {
-      const html = await FeeDueSlipService.previewHtml(selectedTemplate.id, {
+      const html = await FeeDueSlipService.previewHtml(selectedTemplate?.id, {
+        class_id: filters.class_id,
+        academic_year_id: filters.academic_year_id,
         student_ids: [student.student_id],
       });
-      printSlipsOnWeb(html);
+      await printSlipsOnWeb(html);
     } catch (err: any) {
       Alert.alert('Print Error', err.message || 'Failed to print slip');
     }
-  }, [selectedTemplate]);
+  }, [selectedTemplate, filters]);
 
   const handleSingleGenerate = useCallback(async (student: DueStudentItem) => {
     await handleSinglePrint(student);
@@ -270,94 +294,80 @@ export default function FeeDueSlipsScreen() {
 
   // ─── Bulk Actions ──────────────────────────────────────────────────────────
   const handleBulkPrint = useCallback(async () => {
-    if (!selectedTemplate) return;
     const targetIds = selectedIds.size > 0 ? Array.from(selectedIds) : students.map((s) => s.student_id);
     if (targetIds.length === 0) {
       Alert.alert('Selection Required', 'Please select at least one student.');
       return;
     }
     try {
-      const html = await FeeDueSlipService.previewHtml(selectedTemplate.id, {
-        student_ids: targetIds.slice(0, 50),
+      const html = await FeeDueSlipService.previewHtml(selectedTemplate?.id, {
+        class_id: filters.class_id,
+        academic_year_id: filters.academic_year_id,
+        student_ids: targetIds,
       });
       openPreviewForHtml(html, targetIds.length);
     } catch (err: any) {
       Alert.alert('Preview Error', err.message || 'Failed to load preview');
     }
-  }, [selectedTemplate, selectedIds, students, openPreviewForHtml]);
+  }, [selectedTemplate, filters, selectedIds, students, openPreviewForHtml]);
 
-  // ─── Batch Job Progress Polling ───────────────────────────────────────────
-  const startJobPolling = useCallback((jobId: string) => {
-    if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
-    pollIntervalRef.current = setInterval(async () => {
-      try {
-        const job = await FeeDueSlipService.pollBatchJob(jobId);
-        setBatchProgress(job.progress || 0);
-        setBatchProcessed(job.processed_records || job.student_count || 0);
-        setBatchTotal(job.total_records || job.student_count || 0);
-        setBatchStatus(job.status as any);
-
-        if (job.status === 'completed' || job.status === 'failed' || job.status === 'cancelled') {
-          clearInterval(pollIntervalRef.current);
-          pollIntervalRef.current = null;
-        }
-      } catch (err: any) {
-        console.error('Job polling error:', err);
-      }
-    }, 1500);
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
-    };
-  }, []);
-
+  // The server returns the finished document. Its job endpoint only returns
+  // metadata, so keep the rendered HTML in memory until the user dismisses it.
   const handleBulkCombinedPdf = useCallback(async () => {
-    if (!selectedTemplate) return;
-    const targetIds = selectedIds.size > 0 ? Array.from(selectedIds) : undefined;
+    if (generating.current || !selectedIds.size) return;
+    generating.current = true;
+    const ids = Array.from(selectedIds);
     try {
-      const res = await FeeDueSlipService.startBatchJob({
-        template_id: selectedTemplate.id,
-        format: 'pdf',
-        student_ids: targetIds,
-        filters: targetIds ? undefined : filters,
+      const res = await FeeDueSlipService.generateSlips({
+        template_id: selectedTemplate?.id,
+        academic_year_id: filters.academic_year_id,
+        output_format: 'pdf',
+        student_ids: ids,
+        filters,
       });
+      if (!res.html || res.student_count !== ids.length) throw new Error('Refresh the list and select students again.');
+      batch.current = { html: res.html, ids, template: selectedTemplate?.id, year: filters.academic_year_id };
       setActiveJobId(res.job_id);
-      setBatchProgress(0);
-      setBatchTotal(res.total_records || (targetIds ? targetIds.length : students.length));
-      setBatchProcessed(0);
-      setBatchStatus('processing');
+      setBatchProgress(res.progress);
+      setBatchTotal(res.student_count);
+      setBatchProcessed(res.student_count);
+      setBatchStatus('completed');
       setBatchError(null);
       setBatchModalOpen(true);
-      startJobPolling(res.job_id);
     } catch (err: any) {
-      Alert.alert('Generation Error', err.message || 'Failed to start batch generation.');
+      Alert.alert('Generation Error', err.message || 'Failed to generate slips.');
+    } finally {
+      generating.current = false;
     }
-  }, [selectedTemplate, selectedIds, filters, students, startJobPolling]);
+  }, [selectedTemplate, selectedIds, filters]);
 
   const handleBulkZip = useCallback(async () => {
-    if (!selectedTemplate) return;
-    const targetIds = selectedIds.size > 0 ? Array.from(selectedIds) : undefined;
+    const completed = batch.current;
+    const ids = completed?.ids ?? Array.from(selectedIds);
+    if (!ids.length || generating.current) return;
+    generating.current = true;
     try {
-      const res = await FeeDueSlipService.startBatchJob({
-        template_id: selectedTemplate.id,
-        format: 'zip',
-        student_ids: targetIds,
-        filters: targetIds ? undefined : filters,
+      const blob = await FeeDueSlipService.exportZip({
+        template_id: completed ? completed.template : selectedTemplate?.id,
+        academic_year_id: completed ? completed.year : filters.academic_year_id,
+        student_ids: ids,
       });
-      setActiveJobId(res.job_id);
-      setBatchProgress(0);
-      setBatchTotal(res.total_records || (targetIds ? targetIds.length : students.length));
-      setBatchProcessed(0);
-      setBatchStatus('processing');
-      setBatchError(null);
-      setBatchModalOpen(true);
-      startJobPolling(res.job_id);
+      downloadBlob(blob, 'Fee_Due_Slips.zip');
     } catch (err: any) {
-      Alert.alert('Generation Error', err.message || 'Failed to start ZIP generation.');
+      Alert.alert('Export Error', err.message || 'Failed to export ZIP.');
+    } finally {
+      generating.current = false;
     }
-  }, [selectedTemplate, selectedIds, filters, students, startJobPolling]);
+  }, [selectedTemplate, selectedIds, filters]);
+
+  const printBatch = async () => {
+    if (!batch.current) return;
+    try {
+      await printSlipsOnWeb(batch.current.html);
+    } catch {
+      Alert.alert('Print Error', 'Failed to open print preview.');
+    }
+  };
 
   const handleExportExcel = useCallback(async () => {
     try {
@@ -480,10 +490,12 @@ export default function FeeDueSlipsScreen() {
             <StudentFilterPanel
               filters={filters}
               onFilterChange={(updated) => {
+                setSelectedIds(new Set());
                 setFilters((prev) => ({ ...prev, ...updated }));
                 setPage(1);
               }}
               onReset={() => {
+                setSelectedIds(new Set());
                 setFilters(DEFAULT_FILTERS);
                 setPage(1);
               }}
@@ -493,6 +505,9 @@ export default function FeeDueSlipsScreen() {
             />
 
             {/* Students Table with Selection & Action Bar */}
+            {loadError && <Pressable onPress={() => void loadStudents()} accessibilityRole="button">
+              <Text style={{ color: theme.colors.textPrimary, padding: 12 }}>Couldn’t load due slips. Tap to retry.</Text>
+            </Pressable>}
             <StudentDueTable
               students={students}
               summary={summary}
@@ -593,23 +608,9 @@ export default function FeeDueSlipsScreen() {
           generatedCount={batchProcessed}
           status={batchStatus}
           errorMessage={batchError}
-          onPrint={() => {
-            if (activeJobId) {
-              // Direct print
-            }
-          }}
-          onDownloadCombinedPdf={async () => {
-            if (activeJobId) {
-              const blob = await FeeDueSlipService.downloadBatchResult(activeJobId, 'pdf');
-              downloadBlob(blob, `Batch_Fee_Due_Slips_${activeJobId}.pdf`);
-            }
-          }}
-          onDownloadZip={async () => {
-            if (activeJobId) {
-              const blob = await FeeDueSlipService.downloadBatchResult(activeJobId, 'zip');
-              downloadBlob(blob, `Batch_Fee_Due_Slips_${activeJobId}.zip`);
-            }
-          }}
+          onPrint={printBatch}
+          onDownloadCombinedPdf={printBatch}
+          onDownloadZip={handleBulkZip}
           onCancel={async () => {
             if (activeJobId) {
               await FeeDueSlipService.cancelBatchJob(activeJobId);
@@ -617,6 +618,7 @@ export default function FeeDueSlipsScreen() {
             }
           }}
           onClose={() => {
+            batch.current = null;
             setBatchModalOpen(false);
             loadHistory();
           }}

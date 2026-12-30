@@ -1,5 +1,5 @@
-import SelfAttendanceEntry from '../../src/components/attendance/SelfAttendanceEntry';
-import { useFeatures } from '../../src/hooks/useFeatures';
+import SelfAttendanceEntry from "../../src/components/attendance/SelfAttendanceEntry";
+import { useFeatures } from "../../src/hooks/useFeatures";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   BackHandler,
@@ -27,7 +27,6 @@ import { usePermissions } from "../../src/hooks/usePermissions";
 import { usePersistedSWR } from "../../src/hooks/usePersistedSWR";
 import { useAnalytics } from "../../src/hooks/useAnalytics";
 import { useAdminSidebarItems } from "../../src/hooks/useAdminSidebarItems";
-import { useAdminWebChrome } from "../../src/contexts/AdminWebChromeContext";
 import { AdminService } from "../../src/services/adminService";
 import { AccessControlService } from "../../src/services/accessControlService";
 import {
@@ -53,11 +52,23 @@ import { buildAdminQuickActions } from "../../src/constants/adminQuickActions";
 import { ADMIN_CORE_QUICK_ACTIONS as coreActions } from "../../src/config/adminCoreQuickActions";
 import { rankQuickActionsByUsage } from "../../src/utils/quickActionRanking";
 import { useAdminQuickActionUsage } from "../../src/hooks/useAdminQuickActionUsage";
-import { SCHOOL_NAME } from "../../src/constants/school";
-import DashboardWebSidebar, {
-  DASHBOARD_SIDEBAR_COLLAPSED,
-  DASHBOARD_SIDEBAR_EXPANDED,
-} from "../../src/components/DashboardWebSidebar";
+import {
+  CampusColors,
+  useCampus,
+  type Campus,
+} from "../../src/components/admin-dashboard/campus/useCampus";
+import CampusMap from "../../src/components/admin-dashboard/campus/CampusMap";
+import {
+  CampusNav,
+  CampusDock,
+  CampusSheet,
+} from "../../src/components/admin-dashboard/campus/CampusControls";
+import {
+  campusLinks,
+  type Destination,
+} from "../../src/components/admin-dashboard/campus/campusLinks";
+import { campusHeight } from "../../src/components/admin-dashboard/campus/geometry";
+import { CompilerEntry } from "../../src/features/intelligence-compiler/Entry";
 import DashboardNavigationDrawer from "../../src/components/admin-dashboard/DashboardNavigationDrawer";
 import PaymentDueBanner from "../../src/components/PaymentDueBanner";
 import SchoolStoriesStrip from "../../src/components/school-stories/SchoolStoriesStrip";
@@ -117,32 +128,53 @@ const categoryIcons: Record<string, DashboardIcon> = {
 };
 
 export default function AdminDashboard() {
+  const { user, schoolId } = useAuth();
+  if (!user || !schoolId) return null;
+  return <SchoolDashboard key={`${schoolId}:${user.userId}`} />;
+}
+
+function SchoolDashboard() {
+  const campus = useCampus();
+  return (
+    <CampusColors.Provider value={campus}>
+      <DashboardContent campus={campus} />
+    </CampusColors.Provider>
+  );
+}
+
+function DashboardContent({ campus }: { campus: Campus }) {
   const p = useDashboardPalette();
   const { user } = useAuth();
   const { hasPermission } = usePermissions();
   const { t } = useTranslation();
   const router = useRouter();
-  const { width } = useWindowDimensions();
+  const windowSize = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const reducedMotion = useReducedMotion();
-  const chrome = useAdminWebChrome();
-  const wideWeb = Platform.OS === "web" && width >= 768;
-  const [localCollapsed, setLocalCollapsed] = useState(false);
-  const collapsed = chrome.shellActive
-    ? chrome.sidebarCollapsed
-    : localCollapsed;
+  const [viewport, setViewport] = useState({
+    width: windowSize.width,
+    height: windowSize.height - 100,
+  });
+  const { width, height } = viewport;
+  const [rowHeight, setRowHeight] = useState(128);
+  const [zoomed, setZoomed] = useState(false);
+  const [place, setPlace] = useState<Destination | null>(null);
+  const zoomRef = React.useRef(false);
+  zoomRef.current = zoomed;
+  const scrollRef = React.useRef<ScrollView>(null);
   const workspace = useDashboardPreferences(user?.userId);
   const compact = workspace.preferences.density === "compact";
   const visible = workspace.preferences.sections;
   const contentPadding = width < 600 ? 16 : compact ? 24 : 32;
-  const contentWidth =
-    width -
-    (wideWeb
-      ? collapsed
-        ? DASHBOARD_SIDEBAR_COLLAPSED
-        : DASHBOARD_SIDEBAR_EXPANDED
-      : 0) -
-    contentPadding * 2;
+  const contentWidth = width - contentPadding * 2;
+  const dockHeight = insets.bottom + 78;
+  const mapHeight = campusHeight(
+    width,
+    height,
+    0,
+    visible.quickActions ? rowHeight : 0,
+    dockHeight,
+  );
   const [preferencesOpen, setPreferencesOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [quickOpen, setQuickOpen] = useState(false);
@@ -240,7 +272,7 @@ export default function AdminDashboard() {
       const requests = await AccessControlService.getPendingRequests();
       setPendingCount(requests.length);
     } catch {
-      /* Unknown is not a zero. */
+      setPendingCount(null);
     }
   }, [user, hasPermission]);
   const refresh = async () => {
@@ -248,6 +280,7 @@ export default function AdminDashboard() {
     setRefreshing(true);
     try {
       await Promise.allSettled([
+        campus.refresh(),
         stats.refetch(),
         analytics.refreshData(),
         actionCenter.refetch(),
@@ -300,6 +333,10 @@ export default function AdminDashboard() {
       const subscription = BackHandler.addEventListener(
         "hardwareBackPress",
         () => {
+          if (zoomRef.current) {
+            setZoomed(false);
+            return true;
+          }
           BackHandler.exitApp();
           return true;
         },
@@ -314,7 +351,9 @@ export default function AdminDashboard() {
       legacyActions.map((action, index) => [action.route, index]),
     );
     const permitted = [...coreActions, ...legacyActions].filter(
-      (item) => isRouteEnabled(item.route) && (!item.permission || hasPermission(item.permission)),
+      (item) =>
+        isRouteEnabled(item.route) &&
+        (!item.permission || hasPermission(item.permission)),
     );
     return rankQuickActionsByUsage(
       permitted
@@ -335,7 +374,7 @@ export default function AdminDashboard() {
     setQuickOpen(false);
     navigate(route);
   };
-  const attentionItems = useMemo(() => {
+  const rawAttention = useMemo(() => {
     const sections = actionCenter.data?.sections;
     const items: ActionCenterItem[] = [
       ...(sections?.critical ?? []),
@@ -378,6 +417,48 @@ export default function AdminDashboard() {
     staffLeaves.data,
     canReviewLeaves,
   ]);
+  const counts = {
+    leaves: staffLeaves.error ? null : staffLeaves.data?.length,
+    admissions: admissions.error ? null : admissions.data?.funnel.newEnquiries,
+    complaints: stats.error ? null : stats.data?.complaints,
+    access: pendingCount,
+    staff: stats.data?.staffPresent,
+    total: stats.data?.totalStaff,
+    attendance: attendance?.avg_attendance,
+  };
+  const links = campusLinks(
+    counts,
+    isRouteEnabled,
+    hasPermission,
+    rawAttention,
+  );
+  const attentionItems = links.allowedQueue;
+  const canOpen = (route: string) => {
+    if (!isRouteEnabled(route)) return false;
+    if (route === "/admin/complaints") return hasPermission("complaints.view");
+    if (route === "/admin/finance") return links.fees;
+    if (route === "/admin/attendance") return !!links.groups.staff.length;
+    return true;
+  };
+  const openQuick = () => {
+    setQuickSearch("");
+    setQuickOpen(true);
+  };
+  const resetCampus = () => {
+    setZoomed(false);
+    scrollRef.current?.scrollTo({ y: 0, animated: !reducedMotion });
+  };
+  const campusNav = (
+    <CampusNav
+      links={links}
+      open={setPlace}
+      navigate={navigate}
+      reset={resetCampus}
+    />
+  );
+  const landscape = width >= 480 && height < 455 && visible.quickActions;
+  const inlineNav =
+    (width >= 1100 || landscape) && windowSize.fontScale <= 1.25;
   const visibleNotices = useMemo(
     () =>
       [...(notices.data ?? [])]
@@ -586,34 +667,36 @@ export default function AdminDashboard() {
   const metricColumns = contentWidth >= 1080 ? 6 : contentWidth >= 720 ? 3 : 2;
   const metrics = (
     <View style={[s.metrics, { flexWrap: "wrap", gap: compact ? 10 : 14 }]}>
-      {metricItems.filter(item => isRouteEnabled(item.route)).map((item, index) => (
-        <View
-          key={item.label}
-          style={{
-            flexBasis: `${100 / metricColumns - 2}%`,
-            flexGrow: 1,
-            minWidth: 0,
-          }}
-        >
-          <MetricCard
-            {...item}
-            tone={
-              (
-                [
-                  "blue",
-                  "indigo",
-                  "emerald",
-                  "amber",
-                  "emerald",
-                  "rose",
-                ] as const
-              )[index]
-            }
-            compact={compact || width < 600}
-            onPress={() => navigate(item.route)}
-          />
-        </View>
-      ))}
+      {metricItems
+        .filter((item) => canOpen(item.route))
+        .map((item, index) => (
+          <View
+            key={item.label}
+            style={{
+              flexBasis: `${100 / metricColumns - 2}%`,
+              flexGrow: 1,
+              minWidth: 0,
+            }}
+          >
+            <MetricCard
+              {...item}
+              tone={
+                (
+                  [
+                    "blue",
+                    "indigo",
+                    "emerald",
+                    "amber",
+                    "emerald",
+                    "rose",
+                  ] as const
+                )[index]
+              }
+              compact={compact || width < 600}
+              onPress={() => navigate(item.route)}
+            />
+          </View>
+        ))}
     </View>
   );
   const finance = (
@@ -1122,10 +1205,30 @@ export default function AdminDashboard() {
           />
         ),
       }));
+  const campusMap = (
+    <CampusMap
+      campus={campus}
+      width={landscape ? Math.max(236, (contentWidth - 12) * 0.53) : width}
+      height={
+        landscape
+          ? Math.max(186, height - dockHeight - (inlineNav ? 10 : 70))
+          : Math.max(154, mapHeight - (inlineNav ? 0 : 60))
+      }
+      now={now}
+      counts={counts}
+      links={links}
+      open={setPlace}
+      zoomed={zoomed}
+      setZoomed={setZoomed}
+      onRefresh={() => void refresh()}
+    />
+  );
   const quickStart = (
     <QuickActionsPanel
       compact={compact}
       actions={quickActions}
+      onMeasure={setRowHeight}
+      beside={landscape ? campusMap : undefined}
       onAction={runAction}
       onBrowse={() => {
         setQuickSearch("");
@@ -1204,11 +1307,6 @@ export default function AdminDashboard() {
       node: attention,
       estimatedHeight: 150 + Math.min(attentionItems.length, 4) * 60,
     },
-    quickActions: {
-      id: "quickActions",
-      node: quickStart,
-      estimatedHeight: compact ? 410 : 560,
-    },
     calendar: {
       id: "calendar",
       node: <PlanningCalendar refreshKey={refreshRevision} compact={compact} />,
@@ -1227,7 +1325,6 @@ export default function AdminDashboard() {
       ? [
           "attention",
           "finance",
-          "quickActions",
           "pulse",
           "calendar",
           "notices",
@@ -1237,7 +1334,6 @@ export default function AdminDashboard() {
       : [
           "attention",
           "finance",
-          "quickActions",
           "calendar",
           "pulse",
           "notices",
@@ -1245,18 +1341,23 @@ export default function AdminDashboard() {
           "stories",
         ];
   const featureRoutes: Partial<Record<DashboardSection, string>> = {
-    finance: '/admin/finance', calendar: '/admin/calendar', pulse: '/admin/analytics',
-    insights: '/admin/analytics', stories: '/admin/school-stories',
+    finance: "/admin/finance",
+    calendar: "/admin/calendar",
+    pulse: "/admin/analytics",
+    insights: "/admin/analytics",
+    stories: "/admin/school-stories",
   };
-  const dashboardCards = cardOrder.filter(id => !featureRoutes[id] || isRouteEnabled(featureRoutes[id]!)).flatMap((id) =>
-    !visible[id] || !availableSections.includes(id)
-      ? []
-      : id === "pulse"
-        ? pulseCards
-        : ordinaryCards[id]?.node
-          ? [ordinaryCards[id]!]
-          : [],
-  );
+  const dashboardCards = cardOrder
+    .filter((id) => !featureRoutes[id] || canOpen(featureRoutes[id]!))
+    .flatMap((id) =>
+      !visible[id] || !availableSections.includes(id)
+        ? []
+        : id === "pulse"
+          ? pulseCards
+          : ordinaryCards[id]?.node
+            ? [ordinaryCards[id]!]
+            : [],
+    );
   return (
     <DashboardDensityProvider compact={compact}>
       <TourTarget id="screen.admin-dashboard.workspace" native>
@@ -1268,31 +1369,30 @@ export default function AdminDashboard() {
           <DashboardInteractionStyles />
           <TourTarget id="screen.admin-dashboard.overview">
             <DashboardHeader
+              campus={campus}
+              navigation={inlineNav ? campusNav : undefined}
               pendingCount={pendingCount ?? 0}
-              onMenu={() =>
-                wideWeb
-                  ? chrome.shellActive
-                    ? chrome.setSidebarCollapsed((current) => !current)
-                    : setLocalCollapsed((current) => !current)
-                  : setMenuOpen(true)
-              }
-              onQuickActions={() => {
-                setQuickSearch("");
-                setQuickOpen(true);
-              }}
+              onMenu={() => setMenuOpen(true)}
             />
           </TourTarget>
-          <View style={{ flex: 1, flexDirection: "row", minHeight: 0 }}>
-            {wideWeb && !chrome.shellActive && (
-              <DashboardWebSidebar collapsed={collapsed} items={sidebarItems} />
-            )}
+          <View style={{ flex: 1, minHeight: 0 }}>
             <TourScrollView
+              ref={scrollRef}
+              onLayout={(e) => {
+                const { width: w, height: h } = e.nativeEvent.layout;
+                if (w > 0 && h > 0)
+                  setViewport((prev) =>
+                    prev.width === w && prev.height === h
+                      ? prev
+                      : { width: w, height: h },
+                  );
+              }}
+              scrollEnabled={!zoomed}
               style={{ flex: 1, minWidth: 0 }}
               contentContainerStyle={[
                 s.scroll,
                 {
-                  paddingHorizontal: contentPadding,
-                  paddingBottom: Math.max(36, insets.bottom + 20),
+                  paddingBottom: dockHeight + 24,
                 },
               ]}
               showsVerticalScrollIndicator={false}
@@ -1304,25 +1404,51 @@ export default function AdminDashboard() {
                 />
               }
             >
+              {!inlineNav && (
+                <View
+                  style={{
+                    width: "100%",
+                    paddingVertical: 4,
+                    backgroundColor: p.card,
+                  }}
+                >
+                  {campusNav}
+                </View>
+              )}
+              {!landscape && campusMap}
               <Animated.View
                 entering={reducedMotion ? undefined : FadeIn.duration(260)}
-                style={[s.content, { gap: compact ? 20 : 28 }]}
+                style={[
+                  s.content,
+                  {
+                    paddingHorizontal: contentPadding,
+                    paddingTop: 6,
+                    gap: compact ? 20 : 28,
+                  },
+                ]}
               >
-        <SelfAttendanceEntry />
+                {visible.quickActions && quickStart}
+                <CompilerEntry inline />
+                <SelfAttendanceEntry />
                 <PaymentDueBanner />
                 <DashboardWelcome
+                  canOpen={canOpen}
                   greeting={greeting}
                   name={user?.displayName?.split(" ")[0] || "Admin"}
                   displayName={user?.displayName || "Administrator"}
                   photoUrl={user?.photoUrl}
                   userId={user?.userId}
-                  school={SCHOOL_NAME}
+                  school={campus.name}
                   date={now}
                   diary={stats.data?.diaryEntriesToday}
                   collected={
                     financials?.today_collection ?? stats.data?.todayCollection
                   }
-                  complaints={stats.data?.complaints}
+                  complaints={
+                    hasPermission("complaints.view")
+                      ? stats.data?.complaints
+                      : undefined
+                  }
                   compact={compact}
                   narrow={contentWidth < 850}
                   refreshing={refreshing}
@@ -1480,7 +1606,7 @@ export default function AdminDashboard() {
                 <AppTourQuickAction portal="admin" />
                 <View style={[s.footer, { borderTopColor: p.line }]}>
                   <Text style={{ color: p.secondary, fontSize: 10 }}>
-                    {SCHOOL_NAME} · Administration workspace
+                    {campus.name} · Administration workspace
                   </Text>
                   <View
                     style={{
@@ -1502,6 +1628,24 @@ export default function AdminDashboard() {
               </Animated.View>
             </TourScrollView>
           </View>
+          <CampusDock
+            links={links}
+            navigate={navigate}
+            open={setPlace}
+            quick={openQuick}
+            bottom={insets.bottom}
+          />
+          <CampusSheet
+            place={place}
+            close={() => {
+              setPlace(null);
+              setZoomed(false);
+            }}
+            links={links}
+            navigate={navigate}
+            open={setPlace}
+            unavailable={approvalChecksUnavailable || actionCenter.loading}
+          />
           <WorkspacePreferencesDialog
             open={preferencesOpen}
             onClose={() => setPreferencesOpen(false)}
@@ -1597,7 +1741,7 @@ export default function AdminDashboard() {
 }
 const s = StyleSheet.create({
   root: { flex: 1, minHeight: 0 },
-  scroll: { paddingTop: 24, alignItems: "center" },
+  scroll: { paddingTop: 0, alignItems: "center" },
   content: { width: "100%", maxWidth: 1640, gap: 24 },
 
   eyebrow: { fontSize: 9, letterSpacing: 1.3, fontWeight: "600" },

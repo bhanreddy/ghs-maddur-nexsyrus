@@ -1,7 +1,6 @@
 import { Platform } from 'react-native';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
-import * as FileSystem from 'expo-file-system/legacy';
 
 /**
  * Print HTML directly using an isolated hidden iframe on web to completely exclude
@@ -64,7 +63,7 @@ export async function printSlipsOnWeb(fullHtml: string): Promise<void> {
 /**
  * Print or generate PDF on mobile or web.
  */
-export async function printOrSaveSlips(html: string, filename = 'Fee-Due-Slips.pdf'): Promise<void> {
+export async function printOrSaveSlips(html: string, filename = 'Fee-Due-Slips.pdf', pageSize?: 'A4'): Promise<void> {
   if (Platform.OS === 'web') {
     await printSlipsOnWeb(html);
     return;
@@ -72,7 +71,10 @@ export async function printOrSaveSlips(html: string, filename = 'Fee-Due-Slips.p
 
   // Native iOS / Android via expo-print
   try {
-    const { uri } = await Print.printToFileAsync({ html });
+    const options = pageSize === 'A4'
+      ? { html, width: 595.28, height: 841.89, margins: { top: 0, right: 0, bottom: 0, left: 0 } }
+      : { html };
+    const { uri } = await Print.printToFileAsync(options);
     if (await Sharing.isAvailableAsync()) {
       await Sharing.shareAsync(uri, {
         UTI: '.pdf',
@@ -80,7 +82,7 @@ export async function printOrSaveSlips(html: string, filename = 'Fee-Due-Slips.p
         dialogTitle: filename,
       });
     } else {
-      await Print.printAsync({ html });
+      await Print.printAsync({ uri });
     }
   } catch (error) {
     console.error('[documentSlipPdf] Native print failed:', error);

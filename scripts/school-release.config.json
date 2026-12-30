@@ -186,6 +186,38 @@
         "androidPackage": "com.schoolims.default2",
         "schoolId": "1"
       }
+    },
+    {
+      "key": "mana",
+      "folder": "Mana School File",
+      "repo": "https://github.com/bhanreddy/Mana-School-app-nexsyrus.git",
+      "account": "bhan_reddy",
+      "profile": "production",
+      "branch": "main",
+      "brandMode": "mana",
+      "firebaseProject": "testapp-7dd9e",
+      "expected": {
+        "owner": "bhan_reddy",
+        "slug": "mana-school",
+        "androidPackage": "com.nexsyrus.manaschool",
+        "projectId": "b16eb371-9d8a-4d67-a76a-2e4a5df045d1"
+      }
+    },
+    {
+      "key": "namma",
+      "folder": "Namma School File",
+      "repo": "https://github.com/bhanreddy/Namma-School-Nexsyrus.git",
+      "account": "bhan_reddy",
+      "profile": "production",
+      "branch": "main",
+      "brandMode": "namma",
+      "firebaseProject": "testapp-7dd9e",
+      "expected": {
+        "owner": "bhan_reddy",
+        "slug": "namma-school",
+        "androidPackage": "com.nexsyrus.nammaschool",
+        "projectId": "054ad015-8439-41f8-b830-a4bc6c7259b5"
+      }
     }
   ]
 }

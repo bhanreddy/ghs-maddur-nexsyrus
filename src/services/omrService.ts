@@ -3,6 +3,9 @@
  * Connects frontend screens to backend OMR Engine endpoints.
  */
 
+import { SCHOOL_ID } from '../config/schoolScope';
+import { supabase } from './supabaseConfig';
+import { getActiveContextId } from './activeContextStore';
 import { api } from './apiClient';
 
 export interface OmrTemplate {
@@ -34,6 +37,7 @@ export interface OmrExam {
   subject_name?: string;
   class_name?: string;
   exam_name?: string;
+  template_code?: string;
   template_name?: string;
   total_questions?: number;
   question_count?: number;
@@ -46,6 +50,8 @@ export interface OmrExam {
   };
   total_scans?: number;
   finalized_scans?: number;
+  approvals_pending?: number;
+  key_published?: boolean;
   pending_reviews?: number;
 }
 
@@ -70,6 +76,8 @@ export interface OmrScanAnswer {
   id: string;
   question_number: number;
   detected_option: string | null;
+  manual_override_option?: string | null;
+  evidence_crop?: string | null;
   fill_status: string;
   confidence_score: number;
   is_flagged: boolean;
@@ -90,6 +98,9 @@ export interface OmrScan {
   correct_count?: number;
   wrong_count?: number;
   blank_count?: number;
+  options?: string[];
+  approval_required?: boolean;
+  multiple_count?: number;
   final_score?: number;
   answers?: OmrScanAnswer[];
   created_at?: string;
@@ -117,16 +128,17 @@ export interface OmrBatch {
 export interface OmrAnalyticsReport {
   summary: {
     total_sheets: number;
+    passPercentage?: number;
     average_score: number;
     highest_score: number;
     lowest_score: number;
   };
-  question_statistics: Array<{
+  question_statistics: {
     question_number: number;
     correct_percentage: number;
     difficulty_level: string;
     option_distribution: Record<string, number>;
-  }>;
+  }[];
 }
 
 export interface OmrAuditLog {
@@ -134,7 +146,13 @@ export interface OmrAuditLog {
   action: string;
   entity: string;
   entity_id: string;
-  details: any;
+  user_id?: string;
+  first_name?: string;
+  last_name?: string;
+  reason?: string;
+  old_values?: any;
+  new_values?: any;
+  details?: any;
   created_at: string;
 }
 
@@ -162,14 +180,14 @@ export interface OmrScanResult {
     status: 'GOOD' | 'WARNING' | 'REJECT';
     guidance: string;
   };
-  answers: Array<{
+  answers: {
     questionNumber: number;
     detectedOption: string;
     effectiveOption: string;
     confidence: number;
     isCorrect: boolean;
     marksAwarded: number;
-  }>;
+  }[];
 }
 
 export interface OmrExceptionItem {
@@ -200,22 +218,54 @@ function unwrapOmrList<T>(res: any): T[] {
   return Array.isArray(data) ? data : [];
 }
 
+export interface QueueIdentity { schoolId: number; authUserId: string; contextId: string | null }
+export interface OfflinePack {
+  exam: OmrExam & { template_id: string };
+  key: { id: string; version: number };
+  questions: OmrAnswerKeyQuestion[];
+  geometry: any;
+  roster: { sheet_id: string; roll_number: number; section_name: string }[];
+}
+
 export const omrService = {
+  async queueIdentity(): Promise<QueueIdentity> {
+    const authUserId = (await supabase.auth.getSession()).data.session?.user.id;
+    if (!authUserId || !SCHOOL_ID) throw new Error('Sign in to the school before opening saved scans.');
+    return { schoolId: SCHOOL_ID, authUserId, contextId: await getActiveContextId() };
+  },
+
+  async getOfflinePack(id: string, transportIdentity: QueueIdentity): Promise<OfflinePack> {
+    const res = await api.get<any>(`/omr/exams/${id}/offline`, undefined, { transportIdentity, silent: true });
+    return unwrapOmr(res);
+  },
+
+  async getApprovalPolicy() {
+    const settings = unwrapOmr<any>(await api.get('/omr/settings'));
+    return !!settings.require_pass_change_approval;
+  },
+
+  async setApprovalPolicy(enabled: boolean) {
+    const settings = unwrapOmr<any>(await api.put('/omr/settings', { require_pass_change_approval: enabled }));
+    return !!settings.require_pass_change_approval;
+  },
+
   async getTemplates(): Promise<{ success: boolean; data: OmrTemplate[] }> {
     const res = await api.get<any>('/omr/templates');
     return { success: true, data: unwrapOmrList<OmrTemplate>(res) };
   },
 
-  async getPapers(): Promise<{ success: boolean; data: Array<{
+  async getPapers(): Promise<{ success: boolean; data: {
     id: string;
     exam_id: string;
     exam_name: string;
     subject_name: string;
     class_name: string;
     max_marks: number;
+    section_name?: string;
+    exam_type?: string;
     academic_year: string;
     has_omr: boolean;
-  }> }> {
+  }[] }> {
     const res = await api.get<any>('/omr/papers');
     return { success: true, data: unwrapOmrList(res) };
   },
@@ -239,9 +289,11 @@ export const omrService = {
         final_score: scan.total_score,
         answers: (scan.answers || []).map((a: any) => ({
           ...a,
-          fill_status: a.is_multiple ? 'MULTIPLE' : a.is_blank ? 'BLANK' : a.is_ambiguous ? 'AMBIGUOUS' : 'FILLED',
+          is_manually_verified: !!a.manual_override_option,
+          fill_status: a.manual_override_option ? (a.manual_override_option === 'BLANK' ? 'BLANK' : 'FILLED') : a.is_multiple ? 'MULTIPLE' : a.is_blank ? 'BLANK' : a.is_ambiguous ? 'AMBIGUOUS' : 'FILLED',
           confidence_score: Number(a.confidence || 0),
-          is_flagged: a.is_ambiguous || a.is_multiple || Number(a.confidence || 100) < 70,
+          is_flagged: !a.manual_override_option && (a.is_ambiguous || a.is_multiple ||
+            scan.reviewItems?.some((item: any) => item.status === 'pending' && item.question_number === a.question_number)),
         })),
       },
     };
@@ -285,6 +337,7 @@ export const omrService = {
       exam_subject_id: payload.exam_subject_id,
       template_id: payload.template_id,
       title: payload.title,
+      question_count: payload.question_count,
       positive_marks: payload.marking_scheme?.positive ?? payload.positive_marks,
       negative_marks: payload.marking_scheme?.negative ?? payload.negative_marks,
       blank_marks: payload.marking_scheme?.blank ?? payload.blank_marks,
@@ -296,12 +349,8 @@ export const omrService = {
   },
 
   async getAnswerKey(examId: string): Promise<{ success: boolean; data: OmrAnswerKey | null }> {
-    try {
-      const res = await api.get<any>(`/omr/exams/${examId}/answer-key`);
-      return { success: true, data: unwrapOmr(res) || null };
-    } catch {
-      return { success: true, data: null };
-    }
+    const res = await api.get<any>(`/omr/exams/${examId}/answer-key`);
+    return { success: true, data: unwrapOmr<OmrAnswerKey | null>(res) || null };
   },
 
   async saveAnswerKey(payload: {
@@ -329,9 +378,10 @@ export const omrService = {
       detected_key: Record<number, string>;
     };
   }> {
-    return await api.post<any>(`/omr/exams/${payload.exam_id}/answer-key/scan`, {
+    const res = await api.post<any>(`/omr/exams/${payload.exam_id}/answer-key/scan`, {
       imageBase64: payload.image_base64,
     });
+    return { success: true, data: unwrapOmr(res), message: 'Sheet read' };
   },
 
   async getScans(params?: {
@@ -340,7 +390,8 @@ export const omrService = {
     status?: string;
     limit?: number;
   }): Promise<{ success: boolean; data: OmrScan[] }> {
-    const query = params?.exam_id ? `?exam_id=${params.exam_id}` : '';
+    const query = '?' + Object.entries(params || {}).filter(([,value]) => value != null)
+      .map(([name,value]) => `${name}=${encodeURIComponent(value)}`).join('&');
     const res = await api.get<any>(`/omr/scans${query}`);
     return { success: true, data: unwrapOmrList<OmrScan>(res) };
   },
@@ -350,12 +401,13 @@ export const omrService = {
     imageBase64: string;
     sheet_id?: string;
     client_scan_id?: string;
+    answer_key_id?: string;
     batch_id?: string;
     qr_payload?: string;
     replace_existing?: boolean;
     device_id?: string;
-  }): Promise<OmrScanResult> {
-    const res = await api.post<any>('/omr/scan', payload, { silent: true });
+  }, transportIdentity?: QueueIdentity): Promise<OmrScanResult> {
+    const res = await api.post<any>('/omr/scan', payload, { silent: true, transportIdentity });
     return unwrapOmr<OmrScanResult>(res);
   },
 
@@ -363,8 +415,8 @@ export const omrService = {
     omr_exam_id: string;
     batch_id?: string;
     scans: any[];
-  }): Promise<{ success: boolean; processed: number; data: any[] }> {
-    const res = await api.post<any>('/omr/batch-scan', payload, { silent: true });
+  }, transportIdentity?: QueueIdentity): Promise<{ success: boolean; processed: number; data: any[] }> {
+    const res = await api.post<any>('/omr/batch-scan', payload, { silent: true, transportIdentity });
     if (res && typeof res === 'object' && 'processed' in res) return res;
     return { success: true, processed: Array.isArray(res) ? res.length : 0, data: Array.isArray(res) ? res : unwrapOmrList(res) };
   },
@@ -383,15 +435,15 @@ export const omrService = {
     new_option: string | null;
     reason?: string;
   }): Promise<{ success: boolean; data: OmrScan }> {
-    const res = await api.post<any>(`/omr/scans/${scanId}/override`, {
+    await api.post<any>(`/omr/scans/${scanId}/override`, {
       question_number: payload.question_number,
-      override_option: payload.new_option,
+      override_option: payload.new_option || 'BLANK',
       reason: payload.reason,
     });
-    return { success: true, data: unwrapOmr<OmrScan>(res) || (res as OmrScan) };
+    return omrService.getScan(scanId);
   },
 
-  async finalizeExam(omrExamId: string, options?: { allow_unverified_override?: boolean }): Promise<{
+  async finalizeExam(omrExamId: string, options?: { reason?: string; allow_unverified_override?: boolean }): Promise<{
     success: boolean;
     message: string;
     data: {

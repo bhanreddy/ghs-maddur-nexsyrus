@@ -1,503 +1,273 @@
-import { TourTarget } from '@/src/features/app-tour';
-import React, { useState, useEffect, useCallback } from 'react';
-import {
-  View, Text, StyleSheet, FlatList, TouchableOpacity,
-  StatusBar, RefreshControl, Linking, Modal,
-} from 'react-native';
-import ScreenLayout from '../../src/components/ScreenLayout';
-import StudentHeader from '../../src/components/StudentHeader';
+import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
+import { FlatList, Linking, Text, TextInput, View } from 'react-native';
+import { useTranslation } from 'react-i18next';
 import { Ionicons } from '@expo/vector-icons';
-import { LinearGradient } from 'expo-linear-gradient';
-import Animated, { FadeInDown, FadeInUp } from 'react-native-reanimated';
+import { TourTarget } from '@/src/features/app-tour';
 import { api } from '../../src/services/apiClient';
 import { alertCompat } from '../../src/utils/crossPlatformAlert';
-import LogoLoader from '../../src/components/LogoLoader';
-import { useTheme } from '../../src/hooks/useTheme';
-import { useTranslation } from 'react-i18next';
-import { translateDriverDirection, translateRelationship } from '../../src/utils/driverI18n';
+import { translateRelationship } from '../../src/utils/driverI18n';
+import { useDriver } from '../../src/features/driver/DriverSession';
+import { TripChoice } from '../../src/features/driver/TripChoice';
+import {
+  Empty,
+  Header,
+  HearName,
+  IconButton,
+  Sheet,
+  Skeleton,
+  Tap,
+  useDriverTheme,
+} from '../../src/features/driver/ui';
 
-interface StudentInfo {
+type Contact = { relationship: string; contact_name?: string; phone: string; is_primary: boolean };
+type Student = {
   student_id: string;
   student_name: string;
-  admission_no: string | null;
-  class_name: string | null;
-  section_name: string | null;
-  phone_contacts: PhoneContact[];
-}
+  admission_no?: string;
+  class_name?: string;
+  section_name?: string;
+  phone_contacts: Contact[];
+};
+type Roster = { id: string; stops: { stop_id: string; stop_name: string; students: Student[] }[] };
+type Row = { key: string; title: string; student?: Student; last?: boolean };
 
-interface PhoneContact {
-  relationship: string;
-  contact_name: string | null;
-  phone: string;
-  is_primary: boolean;
-}
-
-interface StopInfo {
-  stop_id: string;
-  stop_name: string;
-  stop_order: number;
-  students: StudentInfo[];
-}
-
-interface RouteInfo {
-  id: string;
-  name: string;
-  direction: string;
-  stops: StopInfo[];
-}
+const RosterRow = memo(function RosterRow({ row, onCall }: { row: Row; onCall: (student: Student) => void }) {
+  const { s, c } = useDriverTheme();
+  const { t } = useTranslation();
+  const student = row.student;
+  if (!student)
+    return (
+      <View style={[s.row, { paddingVertical: 12, paddingHorizontal: 4, gap: 6 }]}>
+        <Ionicons name="location" size={22} color={c.accent} />
+        <Text style={[s.name, s.flex]}>{row.title}</Text>
+      </View>
+    );
+  const name = student.student_name || t('driver_ui.unknown');
+  const phone = student.phone_contacts?.some((contact) => contact.phone?.trim());
+  return (
+    <View
+      style={[
+        s.row,
+        { padding: 12, backgroundColor: c.surface, borderBottomWidth: 1, borderColor: c.line },
+        row.last && { borderBottomLeftRadius: c.radii.control, borderBottomRightRadius: c.radii.control },
+      ]}
+    >
+      <HearName id={row.key} name={name} />
+      <View style={s.flex}>
+        <Text style={s.name}>{name}</Text>
+        <Text style={s.sub}>
+          {[[student.class_name, student.section_name].filter(Boolean).join(' '), student.admission_no]
+            .filter(Boolean)
+            .join(' · ')}
+        </Text>
+      </View>
+      <Tap
+        style={[s.icon, { backgroundColor: phone ? c.goodSoft : c.canvas }]}
+        accessibilityLabel={phone ? t('driver_ui.call_student', { name }) : t('driver_ui.no_phone')}
+        onPress={() => onCall(student)}
+        disabled={!phone}
+      >
+        <Ionicons name={phone ? 'call' : 'call-outline'} color={phone ? c.good : c.muted} size={24} />
+      </Tap>
+    </View>
+  );
+});
 
 export default function DriverStudents() {
-  const [routes, setRoutes] = useState<RouteInfo[]>([]);
-  const [selectedRouteIdx, setSelectedRouteIdx] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [callContacts, setCallContacts] = useState<PhoneContact[]>([]);
-  const [callStudentName, setCallStudentName] = useState('');
-  const { theme } = useTheme();
+  const { s, c } = useDriverTheme();
   const { t } = useTranslation();
-  const PRIMARY_GRADIENT: [string, string] = [theme.colors.primary, theme.colors.primaryDark];
-  const s = React.useMemo(() => getStyles(theme), [theme]);
+  const { bus, route, routeName, stops, selection, error, refresh } = useDriver();
+  const [routes, setRoutes] = useState<Roster[]>();
+  const [version, setVersion] = useState(0);
+  const [failed, setFailed] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [calling, setCalling] = useState<Student>();
+  const [query, setQuery] = useState('');
+  const list = React.useRef<FlatList<Row>>(null);
 
-  const fetchStudents = useCallback(async () => {
-    try {
-      const data = await api.get<any>('/transport/driver/my-students');
-      setRoutes(data.routes || []);
-    } catch {
-      alertCompat(t('driver_ui.error'), t('driver_ui.failed_to_load_students'));
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, [t]);
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    void api
+      .get<{ routes: Roster[] }>('/transport/driver/my-students', undefined, { silent: true })
+      .then((data) => {
+        if (!cancelled) {
+          setRoutes(data.routes);
+          setFailed(false);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setFailed(true);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [version]);
+  useEffect(() => {
+    setQuery('');
+    setCalling(undefined);
+    list.current?.scrollToOffset({ offset: 0, animated: false });
+  }, [route?.id]);
 
-  useEffect(() => { fetchStudents(); }, [fetchStudents]);
-
-  const onRefresh = () => { setRefreshing(true); fetchStudents(); };
-
-  const currentRoute = routes[selectedRouteIdx] || null;
-
-  // Flatten students for stats
-  const allStudents = currentRoute?.stops?.flatMap((s) => s.students) || [];
-  const totalStudents = allStudents.length;
-  const totalStops = currentRoute?.stops?.length || 0;
-  const stopsWithStudents = currentRoute?.stops?.filter((s) => s.students.length > 0).length || 0;
-
-  const dialPhone = async (phone: string) => {
-    setCallContacts([]);
-    try {
-      await Linking.openURL(`tel:${encodeURIComponent(phone.trim())}`);
-    } catch {
-      alertCompat(t('driver_ui.call_unavailable'), t('driver_ui.could_not_open_phone', { phone }));
-    }
-  };
-
-  const openCallOptions = (student: StudentInfo) => {
-    const contacts = (student.phone_contacts || []).filter((contact) => contact.phone?.trim());
-    if (contacts.length === 0) {
-      alertCompat(t('driver_ui.no_phone'), t('driver_ui.no_phone_linked'));
-      return;
-    }
-    if (contacts.length === 1) {
-      void dialPhone(contacts[0].phone);
-      return;
-    }
-    setCallStudentName(student.student_name || t('driver_ui.student'));
-    setCallContacts(contacts);
-  };
-
-  /* ─── Loading State ─── */
-  if (loading) {
-    return (
-      <ScreenLayout>
-        <StudentHeader title={t('driver_ui.passenger_roster')} menuUserType="driver" showBackButton={false} />
-        <View style={s.center}><LogoLoader size={60} color={theme.colors.primary} /></View>
-      </ScreenLayout>
+  const rows = useMemo(() => {
+    const roster = routes?.find((r) => r.id === route?.id);
+    const order = new Map(stops.map((stop, index) => [stop.stop_id, index]));
+    const sorted = [...(roster?.stops ?? [])].sort(
+      (a, b) => (order.get(a.stop_id) ?? Infinity) - (order.get(b.stop_id) ?? Infinity),
     );
-  }
+    const term = query.trim().toLowerCase();
+    const items: Row[] = [];
+    for (const stop of sorted) {
+      const students = stop.students.filter((student) =>
+        [stop.stop_name, student.student_name, student.admission_no].some((field) =>
+          field?.toLowerCase().includes(term),
+        ),
+      );
+      if (!students.length) continue;
+      items.push({ key: stop.stop_id, title: stop.stop_name });
+      students.forEach((student, index) =>
+        items.push({
+          key: stop.stop_id + student.student_id,
+          title: student.student_name,
+          student,
+          last: index === students.length - 1,
+        }),
+      );
+    }
+    return items;
+  }, [stops, routes, route?.id, query]);
 
-  /* ─── Empty State ─── */
-  if (routes.length === 0) {
-    return (
-      <ScreenLayout>
-        <StatusBar barStyle="dark-content" />
-        <StudentHeader title={t('driver_ui.passenger_roster')} menuUserType="driver" showBackButton={false} />
-        <View style={s.center}>
-          <View style={s.emptyIcon}>
-            <Ionicons name="people-outline" size={48} color="#CBD5E1" />
-          </View>
-          <Text style={s.emptyTitle}>{t('driver_ui.no_students_assigned')}</Text>
-          <Text style={s.emptySub}>
-            {t('driver_ui.students_appear_when_assigned')}
-          </Text>
-        </View>
-      </ScreenLayout>
-    );
-  }
-
+  const dial = useCallback(
+    async (number: string) => {
+      setCalling(undefined);
+      try {
+        await Linking.openURL('tel:' + encodeURIComponent(number.trim()));
+      } catch {
+        alertCompat(t('driver_ui.call_unavailable'), t('driver_ui.could_not_open_phone', { phone: number }));
+      }
+    },
+    [t],
+  );
+  const call = useCallback(
+    (student: Student) => {
+      const available = student.phone_contacts.filter((contact) => contact.phone?.trim());
+      if (available.length === 1) return void dial(available[0].phone);
+      setCalling({ ...student, phone_contacts: available });
+    },
+    [dial],
+  );
+  const render = useCallback(({ item }: { item: Row }) => <RosterRow row={item} onCall={call} />, [call]);
+  const reload = () => {
+    void refresh();
+    setVersion((v) => v + 1);
+  };
+  const total = rows.filter((row) => row.student).length;
   return (
-    <ScreenLayout>
-      <StatusBar barStyle="light-content" />
-      <TourTarget id="screen.driver-students.overview"><StudentHeader title={t('driver_ui.passenger_roster')} menuUserType="driver" showBackButton={false} /></TourTarget>
-
-      <TourTarget id="screen.driver-students.workspace" native><FlatList
-        data={currentRoute?.stops || []}
-        keyExtractor={(item) => item.stop_id}
-        contentContainerStyle={s.scroll}
-        refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={onRefresh}
-            tintColor="transparent" colors={['transparent']}
-            progressBackgroundColor="transparent" />
-        }
-        ListHeaderComponent={
-          <>
-            {refreshing && (
-              <View style={{ width: '100%', alignItems: 'center', paddingVertical: 16 }}>
-                <LogoLoader size={30} />
-              </View>
-            )}
-
-            {/* ═══════ Hero Card ═══════ */}
-            <Animated.View entering={FadeInDown.delay(80).duration(500)} style={s.heroWrap}>
-              <LinearGradient colors={PRIMARY_GRADIENT} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={s.hero}>
-                <View style={[s.heroDecor, { top: -30, right: -30, width: 120, height: 120 }]} />
-                <View style={[s.heroDecor, { bottom: -15, left: -15, width: 60, height: 60 }]} />
-
-                <View style={s.heroRow}>
-                  <View style={s.heroStatBox}>
-                    <Text style={s.heroStatNum}>{totalStudents}</Text>
-                    <Text style={s.heroStatLabel}>{t('driver_ui.students')}</Text>
-                  </View>
-                  <View style={s.heroStatDivider} />
-                  <View style={s.heroStatBox}>
-                    <Text style={s.heroStatNum}>{totalStops}</Text>
-                    <Text style={s.heroStatLabel}>{t('driver_ui.stops')}</Text>
-                  </View>
-                  <View style={s.heroStatDivider} />
-                  <View style={s.heroStatBox}>
-                    <Text style={s.heroStatNum}>{stopsWithStudents}</Text>
-                    <Text style={s.heroStatLabel}>{t('driver_ui.active_stops')}</Text>
-                  </View>
-                </View>
-
-                <View style={s.heroDivider} />
-
-                <View style={s.heroBottom}>
-                  <View style={s.heroRoutePill}>
-                    <Ionicons name="navigate" size={12} color="#FFF" />
-                    <Text style={s.heroRouteText}>
-                      {currentRoute?.name} · {translateDriverDirection(currentRoute?.direction, t)}
-                    </Text>
-                  </View>
-                </View>
-              </LinearGradient>
-            </Animated.View>
-
-            {/* ═══════ Route Selector ═══════ */}
-            {routes.length > 1 && (
-              <Animated.View entering={FadeInDown.delay(120).duration(400)}>
-                <View style={s.secHeader}>
-                  <View style={s.secIconBox}>
-                    <Ionicons name="map" size={14} color={theme.colors.primary} />
-                  </View>
-                  <Text style={s.secTitle}>{t('driver_ui.select_route')}</Text>
-                </View>
-                <FlatList
-                  horizontal
-                  data={routes}
-                  showsHorizontalScrollIndicator={false}
-                  keyExtractor={(r) => r.id}
-                  style={{ marginBottom: 16 }}
-                  renderItem={({ item, index }) => (
-                    <TouchableOpacity
-                      style={[s.routeChip, selectedRouteIdx === index && s.routeChipActive]}
-                      onPress={() => setSelectedRouteIdx(index)}
-                      activeOpacity={0.7}
-                    >
-                      <Ionicons name="navigate-outline" size={14}
-                        color={selectedRouteIdx === index ? '#FFF' : theme.colors.primary} />
-                      <Text style={[s.routeChipText, selectedRouteIdx === index && { color: '#FFF' }]}>
-                        {item.name}
-                      </Text>
-                      <Text style={[s.routeChipDir, selectedRouteIdx === index && { color: 'rgba(255,255,255,0.7)' }]}>
-                        {translateDriverDirection(item.direction, t)}
-                      </Text>
-                    </TouchableOpacity>
-                  )}
-                />
-              </Animated.View>
-            )}
-
-            {/* ═══════ Section Header ═══════ */}
-            <Animated.View entering={FadeInDown.delay(160).duration(400)}>
-              <View style={s.secHeader}>
-                <View style={[s.secIconBox, { backgroundColor: '#ECFDF5' }]}>
-                  <Ionicons name="people" size={14} color="#10B981" />
-                </View>
-                <Text style={s.secTitle}>{t('driver_ui.students_by_stop')}</Text>
-              </View>
-            </Animated.View>
-          </>
-        }
-        renderItem={({ item: stop, index }) => {
-          const students = stop.students || [];
-          if (students.length === 0) return null;
-
-          return (
-            <Animated.View
-              entering={FadeInUp.delay(200 + index * 60).duration(400)}
-              style={s.stopSection}
-            >
-              {/* Stop Header */}
-              <View style={s.stopHeader}>
-                <View style={s.stopOrderBadge}>
-                  <Text style={s.stopOrderText}>{stop.stop_order}</Text>
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={s.stopName}>{stop.stop_name}</Text>
-                  <Text style={s.stopMeta}>
-                    {t('driver_ui.student_count', { count: students.length })}
-                  </Text>
-                </View>
-                <View style={s.stopCountPill}>
-                  <Ionicons name="people" size={12} color={theme.colors.primary} />
-                  <Text style={s.stopCountText}>{students.length}</Text>
-                </View>
-              </View>
-
-              {/* Student List */}
-              {students.map((stu, sIdx) => (
+    <View style={s.page}>
+      <View style={s.column}>
+        <TourTarget id="screen.driver-students.overview">
+          <Header
+            title={t('driver_ui.students')}
+            speech={[routeName, t('driver_ui.student_count', { count: total }), t('driver_ui.listen_students')]}
+          />
+        </TourTarget>
+        <TourTarget id="screen.driver-students.workspace" style={s.flex}>
+          <View style={s.flex}>
+            <View style={[s.body, { paddingBottom: 8 }]}>
+              {bus && <TripChoice compact />}
+              {!!route && (
                 <View
-                  key={stu.student_id || `${stop.stop_id}-${sIdx}`}
-                  style={[s.studentCard, sIdx === students.length - 1 && { marginBottom: 0 }]}
+                  style={[
+                    s.row,
+                    {
+                      backgroundColor: c.surface,
+                      borderRadius: c.radii.control,
+                      paddingHorizontal: 12,
+                      borderWidth: 1,
+                      borderColor: c.line,
+                    },
+                  ]}
                 >
-                  {/* Avatar */}
-                  <View style={s.avatar}>
-                    <Text style={s.avatarText}>
-                      {(stu.student_name || '?')[0]?.toUpperCase()}
-                    </Text>
-                  </View>
-
-                  {/* Info */}
-                  <View style={s.studentInfo}>
-                    <Text style={s.studentName} numberOfLines={1}>
-                      {stu.student_name || t('driver_ui.unknown')}
-                    </Text>
-                    <View style={s.studentMetaRow}>
-                      {stu.admission_no && (
-                        <View style={s.metaChip}>
-                          <Ionicons name="id-card-outline" size={10} color="#64748B" />
-                          <Text style={s.metaText}>{stu.admission_no}</Text>
-                        </View>
-                      )}
-                      {stu.class_name && (
-                        <View style={s.metaChip}>
-                          <Ionicons name="school-outline" size={10} color="#64748B" />
-                          <Text style={s.metaText}>
-                            {stu.class_name}{stu.section_name ? ` - ${stu.section_name}` : ''}
-                          </Text>
-                        </View>
-                      )}
-                    </View>
-                  </View>
-
-                  {/* Call Button */}
-                  <TouchableOpacity
-                    style={[s.callBtn, !(stu.phone_contacts?.length) && { opacity: 0.3 }]}
-                    onPress={() => openCallOptions(stu)}
-                    activeOpacity={0.7}
-                    accessibilityRole="button"
-                    accessibilityLabel={t('driver_ui.call_student', { name: stu.student_name || t('driver_ui.student') })}
-                  >
-                    <Ionicons name="call" size={16} color={theme.colors.success} />
-                  </TouchableOpacity>
+                  <Ionicons name="search" size={22} color={c.muted} />
+                  <TextInput
+                    accessibilityLabel={t('driver_ui.search')}
+                    style={[s.flex, s.regular, { minHeight: 50 }]}
+                    placeholder={t('driver_ui.search')}
+                    placeholderTextColor={c.muted}
+                    value={query}
+                    onChangeText={(value) => {
+                      setQuery(value);
+                      list.current?.scrollToOffset({ offset: 0, animated: false });
+                    }}
+                  />
+                  {query ? (
+                    <IconButton label={t('driver_ui.clear_search')} icon="close" onPress={() => setQuery('')} />
+                  ) : (
+                    <Text style={s.label}>{total}</Text>
+                  )}
                 </View>
-              ))}
-            </Animated.View>
-          );
-        }}
-        ListEmptyComponent={
-          <View style={s.center}>
-            <Ionicons name="people-outline" size={40} color="#CBD5E1" />
-            <Text style={s.emptyTitle}>{t('driver_ui.no_students_on_route')}</Text>
-          </View>
-        }
-        ListFooterComponent={<View style={{ height: 100 }} />}
-      /></TourTarget>
-
-      <Modal
-        visible={callContacts.length > 0}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setCallContacts([])}
-      >
-        <TouchableOpacity style={s.modalBackdrop} activeOpacity={1} onPress={() => setCallContacts([])}>
-          <TouchableOpacity style={s.callSheet} activeOpacity={1}>
-            <View style={s.callSheetHeader}>
-              <View style={s.callSheetIcon}>
-                <Ionicons name="call" size={20} color={theme.colors.success} />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={s.callSheetTitle}>{t('driver_ui.call_contact')}</Text>
-                <Text style={s.callSheetSub}>{t('driver_ui.choose_number_for', { name: callStudentName })}</Text>
-              </View>
-              <TouchableOpacity onPress={() => setCallContacts([])} style={s.closeBtn}>
-                <Ionicons name="close" size={20} color={theme.colors.textSecondary} />
-              </TouchableOpacity>
+              )}
             </View>
-
-            {callContacts.map((contact, index) => (
-              <TouchableOpacity
-                key={`${contact.relationship}-${contact.phone}-${index}`}
-                style={s.contactOption}
-                onPress={() => void dialPhone(contact.phone)}
-                activeOpacity={0.7}
+            <FlatList
+              ref={list}
+              data={failed ? [] : rows}
+              renderItem={render}
+              keyExtractor={(row) => row.key}
+              keyboardShouldPersistTaps="handled"
+              windowSize={7}
+              initialNumToRender={12}
+              contentContainerStyle={[s.body, { gap: 0 }]}
+              refreshing={!!routes && loading}
+              onRefresh={reload}
+              ListEmptyComponent={
+                failed || (error && !selection) ? (
+                  <Empty
+                    icon="cloud-offline-outline"
+                    title={t('driver_ui.failed_to_load_students')}
+                    onPress={reload}
+                  />
+                ) : loading || !selection ? (
+                  <Skeleton />
+                ) : (
+                  <Empty
+                    icon="people-outline"
+                    title={t(query ? 'driver_ui.no_matches' : 'driver_ui.no_students_on_route')}
+                    onPress={query ? () => setQuery('') : reload}
+                    label={query ? t('driver_ui.clear_search') : undefined}
+                  />
+                )
+              }
+            />
+          </View>
+        </TourTarget>
+        {calling && (
+          <Sheet
+            title={t('driver_ui.choose_number_for', { name: calling.student_name })}
+            onClose={() => setCalling(undefined)}
+          >
+            {calling.phone_contacts.map((contact, index) => (
+              <Tap
+                key={contact.phone + index}
+                style={[s.row, s.inset, { backgroundColor: c.goodSoft }]}
+                onPress={() => void dial(contact.phone)}
               >
-                <View style={{ flex: 1 }}>
-                  <Text style={s.contactName}>
-                    {contact.contact_name || translateRelationship(contact.relationship, t)}
+                <Ionicons name="call" size={24} color={c.good} />
+                <View style={s.flex}>
+                  <Text style={s.name}>
+                    {[contact.contact_name, translateRelationship(contact.relationship, t)]
+                      .filter(Boolean)
+                      .join(' · ')}
                   </Text>
-                  <Text style={s.contactMeta}>{translateRelationship(contact.relationship, t)} · {contact.phone}</Text>
+                  <Text style={s.regular}>{contact.phone}</Text>
                 </View>
-                <Ionicons name="call-outline" size={20} color={theme.colors.success} />
-              </TouchableOpacity>
+              </Tap>
             ))}
-          </TouchableOpacity>
-        </TouchableOpacity>
-      </Modal>
-    </ScreenLayout>
+          </Sheet>
+        )}
+      </View>
+    </View>
   );
 }
-
-/* ════════════════════════════ STYLES ════════════════════════════ */
-const getStyles = (theme: any) => StyleSheet.create({
-  center: { flex: 1, justifyContent: 'center', alignItems: 'center', paddingVertical: 40 },
-  scroll: { padding: 20 },
-
-  modalBackdrop: {
-    flex: 1, backgroundColor: 'rgba(15,23,42,0.45)', justifyContent: 'center',
-    alignItems: 'center', padding: 20,
-  },
-  callSheet: {
-    width: '100%', maxWidth: 460, maxHeight: '80%', backgroundColor: theme.colors.surface,
-    borderRadius: 24, padding: 18, shadowColor: '#000', shadowOffset: { width: 0, height: 12 },
-    shadowOpacity: 0.2, shadowRadius: 24, elevation: 12,
-  },
-  callSheetHeader: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 10 },
-  callSheetIcon: {
-    width: 42, height: 42, borderRadius: 14, alignItems: 'center', justifyContent: 'center',
-    backgroundColor: '#ECFDF5',
-  },
-  callSheetTitle: { fontSize: 18, fontWeight: '800', color: theme.colors.text },
-  callSheetSub: { fontSize: 12, color: theme.colors.textSecondary, marginTop: 2 },
-  closeBtn: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
-  contactOption: {
-    flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 13,
-    paddingHorizontal: 14, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.colors.border,
-  },
-  contactName: { fontSize: 15, fontWeight: '700', color: theme.colors.text },
-  contactMeta: { fontSize: 12, color: theme.colors.textSecondary, marginTop: 3 },
-
-  /* Hero */
-  heroWrap: {
-    borderRadius: 28, overflow: 'hidden', marginBottom: 24,
-    backgroundColor: '#FFFFFF',
-    shadowColor: theme.colors.primary, shadowOffset: { width: 0, height: 12 },
-    shadowOpacity: 0.15, shadowRadius: 24, elevation: 8,
-  },
-  hero: { padding: 22, overflow: 'hidden' },
-  heroDecor: { position: 'absolute', borderRadius: 999, backgroundColor: 'rgba(255,255,255,0.07)' },
-  heroRow: { flexDirection: 'row', justifyContent: 'space-around', alignItems: 'center' },
-  heroStatBox: { alignItems: 'center', flex: 1 },
-  heroStatNum: { fontSize: 28, fontWeight: '900', color: '#FFF' },
-  heroStatLabel: { fontSize: 11, fontWeight: '600', color: 'rgba(255,255,255,0.7)', marginTop: 2, letterSpacing: 0.3 },
-  heroStatDivider: { width: 1, height: 36, backgroundColor: 'rgba(255,255,255,0.15)' },
-  heroDivider: { height: 1, backgroundColor: 'rgba(255,255,255,0.12)', marginVertical: 14 },
-  heroBottom: { flexDirection: 'row', justifyContent: 'center' },
-  heroRoutePill: {
-    flexDirection: 'row', alignItems: 'center', gap: 6,
-    backgroundColor: 'rgba(255,255,255,0.15)', paddingHorizontal: 14,
-    paddingVertical: 6, borderRadius: 12,
-  },
-  heroRouteText: { color: '#FFF', fontSize: 13, fontWeight: '700', textTransform: 'capitalize' },
-
-  /* Empty */
-  emptyIcon: {
-    width: 80, height: 80, borderRadius: 40, backgroundColor: '#F8FAFC',
-    justifyContent: 'center', alignItems: 'center', marginBottom: 16,
-  },
-  emptyTitle: { fontSize: 17, fontWeight: '700', color: '#64748B', marginTop: 8 },
-  emptySub: { fontSize: 13, color: '#94A3B8', textAlign: 'center', maxWidth: 260, marginTop: 4 },
-
-  /* Sections */
-  secHeader: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 16 },
-  secIconBox: {
-    width: 32, height: 32, borderRadius: 12, backgroundColor: '#FDF2F8',
-    justifyContent: 'center', alignItems: 'center',
-    shadowColor: theme.colors.primary, shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.1, shadowRadius: 4, elevation: 1
-  },
-  secTitle: { fontSize: 18, fontWeight: '800', color: '#1E293B', letterSpacing: -0.3 },
-
-  /* Route selector */
-  routeChip: {
-    flexDirection: 'row', alignItems: 'center', gap: 8,
-    backgroundColor: '#FFFFFF', paddingHorizontal: 16, paddingVertical: 14,
-    borderRadius: 16, marginRight: 12, borderWidth: 1, borderColor: '#E2E8F0',
-    shadowColor: '#94A3B8', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.05, shadowRadius: 4, elevation: 1
-  },
-  routeChipActive: { backgroundColor: theme.colors.primary, borderColor: theme.colors.primaryDark, shadowColor: theme.colors.primary, shadowOpacity: 0.15 },
-  routeChipText: { fontSize: 15, fontWeight: '700', color: '#1E293B' },
-  routeChipDir: { fontSize: 12, color: '#64748B', fontWeight: '600', textTransform: 'capitalize' },
-
-  /* Stop Section */
-  stopSection: {
-    backgroundColor: '#FFFFFF', borderRadius: 24, padding: 20, marginBottom: 20,
-    shadowColor: '#94A3B8', shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.08, shadowRadius: 20, elevation: 3,
-    borderWidth: 1, borderColor: 'rgba(226, 232, 240, 0.6)'
-  },
-  stopHeader: {
-    flexDirection: 'row', alignItems: 'center', gap: 10,
-    marginBottom: 14, paddingBottom: 12,
-    borderBottomWidth: 1, borderBottomColor: '#F1F5F9',
-  },
-  stopOrderBadge: {
-    width: 32, height: 32, borderRadius: 12, backgroundColor: '#FDF2F8',
-    justifyContent: 'center', alignItems: 'center',
-    shadowColor: theme.colors.primary, shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.1, shadowRadius: 4, elevation: 1
-  },
-  stopOrderText: { fontSize: 14, fontWeight: '800', color: theme.colors.primary },
-  stopName: { fontSize: 16, fontWeight: '700', color: '#1E293B' },
-  stopMeta: { fontSize: 12, color: '#64748B', fontWeight: '500', marginTop: 2 },
-  stopCountPill: {
-    flexDirection: 'row', alignItems: 'center', gap: 6,
-    backgroundColor: '#FDF2F8', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 12,
-  },
-  stopCountText: { fontSize: 13, fontWeight: '800', color: theme.colors.primary },
-
-  /* Student Card */
-  studentCard: {
-    flexDirection: 'row', alignItems: 'center', gap: 12,
-    paddingVertical: 10, marginBottom: 2,
-    borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#F8FAFC',
-  },
-  avatar: {
-    width: 40, height: 40, borderRadius: 14,
-    backgroundColor: '#EDE9FE', justifyContent: 'center', alignItems: 'center',
-  },
-  avatarText: { fontSize: 16, fontWeight: '800', color: '#7C3AED' },
-  studentInfo: { flex: 1 },
-  studentName: { fontSize: 14, fontWeight: '700', color: '#1F2937' },
-  studentMetaRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 3 },
-  metaChip: {
-    flexDirection: 'row', alignItems: 'center', gap: 3,
-    backgroundColor: '#F8FAFC', paddingHorizontal: 6, paddingVertical: 2, borderRadius: 6,
-  },
-  metaText: { fontSize: 10, fontWeight: '600', color: '#64748B' },
-
-  /* Call Button */
-  callBtn: {
-    width: 44, height: 44, borderRadius: 16,
-    backgroundColor: '#ECFDF5', justifyContent: 'center', alignItems: 'center',
-    shadowColor: theme.colors.success, shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.15, shadowRadius: 8, elevation: 2
-  },
-});

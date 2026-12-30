@@ -17,8 +17,8 @@ const mockFingerprint = { showRow: true, enabled: false, busy: false, setEnabled
 let mockDark = false;
 let mockLanguage = 'en';
 
-jest.mock('expo-router', () => ({ useRouter: () => ({ push: mockPush, replace: mockReplace }) }));
-jest.mock('../hooks/useAuth', () => ({ useAuth: () => ({ user: { displayName: 'Regression Test Administrator', userId: 'test-id-123', photoUrl: 'https://test.invalid/avatar' }, signOut: mockSignOut }) }));
+jest.mock('expo-router', () => ({ useFocusEffect: (fn: () => void) => require('react').useEffect(fn, [fn]), useRouter: () => ({ push: mockPush, replace: mockReplace }) }));
+jest.mock('../hooks/useAuth', () => ({ useAuth: () => ({ schoolId: 17, role: 'admin', user: { displayName: 'Regression Test Administrator', userId: 'test-id-123', photoUrl: 'https://test.invalid/avatar' }, signOut: mockSignOut }) }));
 jest.mock('../hooks/useTheme', () => ({ useTheme: () => ({ theme: require('../theme/themes')[mockDark ? 'darkTheme' : 'lightTheme'], isDark: mockDark, toggleTheme: mockToggleTheme }) }));
 jest.mock('../hooks/useFingerprintAuth', () => ({ useFingerprintAuth: () => mockFingerprint }));
 jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key, i18n: { language: mockLanguage, changeLanguage: mockChangeLanguage } }) }));
@@ -196,4 +196,20 @@ it('requires confirmation before deletion or sign-out', async () => {
   expect(signOutConfirmation[1].text).toBe('Log Out');
   expect(typeof signOutConfirmation[1].onPress).toBe('function');
   expect(mockReplace).not.toHaveBeenCalled();
+});
+
+it('previews campus changes privately and only confirms a server-accepted design', async () => {
+  const button = (label: string) => tree.root.findAll((n:any) =>
+    n.props.accessibilityLabel === label && typeof n.props.onPress === 'function')[0];
+  getSettings.mockResolvedValue({school_name:'Example',campus_design:'modern'});
+  await mount();
+  await act(async()=>button('heritage').props.onPress());
+  expect(updateSettings).not.toHaveBeenCalled();
+  updateSettings.mockRejectedValueOnce(new Error('Offline'));
+  await act(async()=>button('Apply for all admins').props.onPress());
+  expect(JSON.stringify(tree.toJSON())).toContain('Could not confirm');
+  updateSettings.mockResolvedValueOnce({school_name:'Example',campus_design:'heritage'});
+  await act(async()=>button('Apply for all admins').props.onPress());
+  expect(updateSettings).toHaveBeenLastCalledWith({campus_design:'heritage'});
+  expect(JSON.stringify(tree.toJSON())).toContain('Saved for all administrators');
 });

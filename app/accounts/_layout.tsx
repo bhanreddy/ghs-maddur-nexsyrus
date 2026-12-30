@@ -70,8 +70,9 @@ export default function AccountsLayout() {
       sidebarCollapsed,
       setSidebarCollapsed,
       openMobileNav,
+      pendingEnrollmentsBadge: pendingEnrollmentBadge,
     }),
-    [isWideWeb, sidebarCollapsed, openMobileNav],
+    [isWideWeb, sidebarCollapsed, openMobileNav, pendingEnrollmentBadge],
   );
 
   const mobileNavItems = useMemo(
@@ -114,17 +115,17 @@ export default function AccountsLayout() {
       <AccountsHoverStyles />
       {isWideWeb ? (
         <View style={[styles.root, { backgroundColor: theme.colors.background }]}>
-          <AdminHeader
+          {showBack && <AdminHeader
             title={shellTitle}
             showBackButton={showBack}
             showMenuButton
             onMenuPress={() => setSidebarCollapsed((c) => !c)}
-          />
+          />}
           <View style={styles.bodyRow}>
-            <AccountsWebSidebar
+            {showBack && <AccountsWebSidebar
               collapsed={sidebarCollapsed}
               pendingEnrollmentsBadge={pendingEnrollmentBadge}
-            />
+            />}
             <View style={styles.stackCell}>{stack}</View>
           </View>
         </View>

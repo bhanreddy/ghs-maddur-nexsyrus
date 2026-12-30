@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const { spawnSync } = require('node:child_process');
-const { parseEnv, profileFor, childEnv, parseBuilds, loadConfig, inspectSchool } = require('./release-schools.cjs');
+const { parseEnv, profileFor, childEnv, parseBuilds, loadConfig, inspectSchool, snapshotDigest } = require('./release-schools.cjs');
 const runner = path.join(__dirname, 'release-schools.cjs');
 const githubRunner = path.join(__dirname, 'github-push.cjs');
 const fullRunner = path.join(__dirname, 'github-eas-release.cjs');
@@ -42,8 +42,11 @@ function fixture(t) {
   write(path.join(source, '.gitignore'), 'node_modules/\n.env\n/android/\n.expo/\nexpo-env.d.ts\n');
   write(path.join(source, 'scripts/check-release-types.cjs'), fs.readFileSync(path.join(__dirname, 'check-release-types.cjs'), 'utf8'));
   write(path.join(source, 'google-services.json'), { client: [{ client_info: { android_client_info: { package_name: 'com.test.school' } } }] });
+  write(path.join(source, 'GoogleService-Info.plist'), 'dedicated iOS configuration');
   write(path.join(source, 'common.txt'), 'original');
   write(path.join(source, 'obsolete.txt'), 'remove in next release');
+  write(path.join(source, 'query.js'), 'local database diagnostic');
+  write(path.join(source, 'scratch', 'check-login.js'), 'local login diagnostic');
   write(path.join(source, 'modules', 'custom', 'android', 'NativeModule.kt'), 'native module code');
   run('git', ['init', '-b', 'main', source]);
   run('git', ['-C', source, 'config', 'user.name', 'Fixture']);
@@ -55,6 +58,9 @@ function fixture(t) {
   write(path.join(source, 'common.txt'), 'dirty latest code');
   fs.unlinkSync(path.join(source, 'obsolete.txt'));
   write(path.join(source, 'new-module.txt'), 'untracked feature');
+  write(path.join(source, '.cursor', 'skills', 'SKILL.md'), 'local editor instructions');
+  write(path.join(source, '.school-package-backup', 'r1', 'settings.json'), {});
+  write(path.join(source, 'Screenshot_123.png'), 'local screen capture');
   write(path.join(source, '.env'), 'EXPO_PUBLIC_SCHOOL_ID=WRONG\nPRIVATE_SECRET=do-not-copy');
   write(path.join(ssd, 'school', 'app.json'), app);
   write(path.join(ssd, 'school', 'eas.json'), eas);
@@ -84,11 +90,23 @@ fs.writeFileSync(tsc,'#!/usr/bin/env node\\nconst fs=require("node:fs");fs.appen
 const fs=require('node:fs');
 const cmd=process.argv[2];
 if(cmd==='whoami'){console.log(process.env.EXPO_TOKEN==='good-token'?'tester':'wrong-user');}
-else if(cmd==='project:info'){console.log('existing project');}
+else if(cmd==='project:info'){
+ console.log(process.env.MOCK_SHARED_PROJECT?'fullName     @owner/school\\nID     '+process.env.MOCK_SHARED_PROJECT:'existing project');
+}
+else if(cmd==='env:list'){
+ const args=process.argv.slice(3);
+ if(!['--format long','--scope project','--environment production'].every(pair=>args.join(' ').includes(pair)))process.exit(1);
+ if(process.env.MOCK_SHARED_FIREBASE){
+   console.log('Environment: production\\nID     123\\nName    NAMMA_ANDROID_GOOGLE_SERVICES_FILE\\nValue     *****');
+   console.log('type   '+process.env.MOCK_SHARED_FIREBASE);
+   console.log('\\n———\\n\\nID    456\\nName    OTHER_FILE\\nValue    *****\\ntype   file');
+ }
+}
 else if(cmd==='build'){
- fs.appendFileSync(process.env.MOCK_BUILD_CALLS,JSON.stringify({args:process.argv.slice(2),envSchool:process.env.EXPO_PUBLIC_SCHOOL_ID})+'\\n');
+ fs.appendFileSync(process.env.MOCK_BUILD_CALLS,JSON.stringify({args:process.argv.slice(2),envSchool:process.env.EXPO_PUBLIC_SCHOOL_ID,
+   firebase:process.env.NAMMA_ANDROID_GOOGLE_SERVICES_FILE,otherFirebase:process.env.MANA_ANDROID_GOOGLE_SERVICES_FILE})+'\\n');
  if(process.env.MOCK_FAIL_BUILD==='1'){console.log('partial response');process.exit(1);}
- console.log(JSON.stringify([{id:'build-id',platform:'ANDROID',project:{id:'project-id'},status:'IN_QUEUE'}]));
+ console.log(JSON.stringify([{id:'build-id',platform:'ANDROID',project:{id:process.env.MOCK_SHARED_PROJECT||'project-id'},status:'IN_QUEUE'}]));
 }else{console.error('Unexpected EAS command');process.exit(1);}
 `, true);
   const env = { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}`, MOCK_REMOTE: remote,
@@ -118,6 +136,25 @@ test('dry run performs no external commands or creates release workspaces', t =>
   assert.match(result.stdout, /Dry run complete/);
   assert.equal(fs.existsSync(path.join(f.root, 'runs')), false);
   assert.equal(fs.existsSync(f.env.MOCK_BUILD_CALLS), false);
+});
+test('renamed diagnostics with a Postgres password fail safely before snapshot or push', t => {
+  const f = fixture(t);
+  const url = 'postgresql://' + 'user:private-test-value@db.invalid/db';
+  const diagnostic = path.join(f.source, 'other-diagnostic.js');
+  write(diagnostic, `const url = "${url}";`);
+  for (const flags of [['--dry-run'], ['--execute']]) {
+    const result = spawnSync(process.execPath, [githubRunner, '--config', f.configFile, ...flags], { env: f.env, encoding: 'utf8' });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Database credentials found in other-diagnostic.js/);
+    assert.doesNotMatch(result.stderr + result.stdout, /private-test-value/);
+    assert.equal(fs.existsSync(f.config.outputRoot), false);
+  }
+});
+test('previously frozen diagnostic scripts block unsafe resumes', t => {
+  const f = fixture(t);
+  const runDir = path.join(f.root, 'legacy');
+  write(path.join(runDir, 'source', 'query.js'), 'old database utility');
+  assert.throws(() => snapshotDigest(runDir), /Unsafe file in release snapshot: query.js/);
 });
 test('PNG validation follows overlay precedence and blocks mislabeled assets before release', t => {
   const f = fixture(t);
@@ -169,7 +206,12 @@ test('full release preserves source, pushes overlay, submits once, resumes witho
   assert.equal(eas.build.production.env.EXPO_PUBLIC_EXTRA, 'logo value');
   const releasedFiles = run('git', ['--git-dir', f.remote, 'ls-tree', '-r', '--name-only', 'main']).split('\n');
   assert.equal(releasedFiles.includes('.env'), false);
+  assert.ok(releasedFiles.includes('GoogleService-Info.plist'));
   assert.equal(releasedFiles.includes('obsolete.txt'), false);
+  for (const file of ['query.js', 'scratch/check-login.js', '.cursor/skills/SKILL.md', '.school-package-backup/r1/settings.json', 'Screenshot_123.png']) {
+    assert.ok(!releasedFiles.includes(file), file);
+    assert.ok(!fs.existsSync(path.join(dir, 'source', file)), file);
+  }
   assert.equal(run('git', ['-C', f.source, 'status', '--porcelain']), before);
   const calls = fs.readFileSync(f.env.MOCK_BUILD_CALLS, 'utf8').trim().split('\n').map(JSON.parse);
   assert.ok(calls[0].args.includes('--no-wait'));
@@ -294,7 +336,7 @@ test('pinned identities reject wrong owners, project IDs, Android packages and s
 test('checked-in account configs cover each school once with unique pinned identities', () => {
   const shared = loadConfig(path.join(__dirname, 'school-release.config.json'));
   const groups = { nexsyrus: ['ghs', 'global', 'samskruthe', 'slate', 'vms'],
-    nexsyrus1: ['bhashayam', 'chaitanya', 'nmms', 'chanakya'], bhan_reddy: ['default'] };
+    nexsyrus1: ['bhashayam', 'chaitanya', 'nmms', 'chanakya'], bhan_reddy: ['default', 'mana', 'namma'] };
   const all = [];
   for (const [account, keys] of Object.entries(groups)) {
     const config = loadConfig(path.join(__dirname, `school-release.${account}.json`));
@@ -306,15 +348,166 @@ test('checked-in account configs cover each school once with unique pinned ident
     assert.deepEqual(schools.map(s => s.key), keys);
     for (const s of schools) {
       assert.equal(s.expected.owner, account);
-      assert.match(s.expected.projectId, /^[0-9a-f-]{36}$/);
-      assert.equal(s.profile, `school-${s.expected.schoolId}-production`);
+      if (s.brandMode) {
+        assert.equal(s.brandMode, s.key);
+        assert.equal(s.expected.slug, `${s.key}-school`);
+        assert.equal(s.profile, 'production');
+        assert.equal(s.expected.schoolId, undefined);
+      } else {
+        assert.match(s.expected.projectId, /^[0-9a-f-]{36}$/);
+        assert.equal(s.profile, `school-${s.expected.schoolId}-production`);
+      }
       assert.ok(s.expected.androidPackage);
     }
     all.push(...schools);
   }
   assert.equal(all.length, shared.schools.length);
   for (const field of ['key', 'folder', 'repo']) assert.equal(new Set(all.map(s => s[field])).size, all.length);
-  for (const field of ['projectId', 'androidPackage', 'schoolId']) assert.equal(new Set(all.map(s => s.expected[field])).size, all.length);
+  for (const field of ['projectId', 'androidPackage', 'schoolId']) {
+    const values = all.map(s => s.expected[field]).filter(Boolean);
+    assert.equal(new Set(values).size, values.length);
+  }
+});
+
+function sharedAppFixture(t, projectId) {
+  const f = fixture(t);
+  const folder = path.join(f.config.ssdRoot, 'school');
+  const school = f.config.schools[0];
+  Object.assign(school, {
+    brandMode: 'namma', firebaseProject: 'shared-firebase',
+    expected: { owner: 'owner', slug: 'school', androidPackage: 'com.test.school', ...(projectId && { projectId }) },
+  });
+  f.config.overlays.push({ from: 'assets', to: 'assets' }, { from: 'google-services.json', to: 'google-services.json' });
+  write(f.configFile, f.config);
+  const app = JSON.parse(fs.readFileSync(path.join(folder, 'app.json')));
+  app.expo.extra = projectId ? { eas: { projectId } } : {};
+  app.expo.icon = './assets/icon.svg';
+  write(path.join(folder, 'app.json'), app);
+  write(path.join(folder, 'assets/icon.svg'), '<svg/>');
+  write(path.join(folder, 'constants/brand.json'), { mode: 'namma', schoolSource: 'account', name: 'School', defaultLanguage: 'kn' });
+  write(path.join(folder, 'constants/brandAssets.ts'), 'export const translations = {};');
+  write(path.join(folder, 'Locale/kn.json'), { title: 'Kannada' });
+  write(path.join(folder, 'Locale/en-overrides.json'), {});
+  write(path.join(folder, 'app.config.js'), 'module.exports = ({ config }) => config;');
+  write(path.join(folder, 'google-services.json'), {
+    project_info: { project_id: 'shared-firebase' },
+    client: [{ client_info: { android_client_info: { package_name: 'com.test.school' } } }],
+  });
+  const eas = JSON.parse(fs.readFileSync(path.join(folder, 'eas.json')));
+  delete eas.build.tenant.env;
+  write(path.join(folder, 'eas.json'), eas);
+  const publicEnv = 'EXPO_PUBLIC_API_URL=https://api.invalid\nEXPO_PUBLIC_SUPABASE_URL=https://auth.invalid\nEXPO_PUBLIC_SUPABASE_ANON_KEY=fixture\n';
+  write(path.join(folder, 'env'), publicEnv);
+  return { ...f, folder, school, publicEnv };
+}
+
+test('shared app preview rejects stale fixed-school variables and requires its branded SSD inputs', t => {
+  const f = sharedAppFixture(t);
+  const school = inspectSchool(f.config, f.school);
+  assert.match(school.buildBlocker, /pin its EAS project ID/);
+  assert.equal(school.mapped.some(file => file.to === 'google-services.json'), false);
+  write(path.join(f.folder, 'env'), f.publicEnv + 'EXPO_PUBLIC_SCHOOL_ID=7\n');
+  assert.throws(() => inspectSchool(f.config, f.school), /remove fixed-school variable EXPO_PUBLIC_SCHOOL_ID/);
+  write(path.join(f.folder, 'env'), f.publicEnv);
+  fs.unlinkSync(path.join(f.folder, 'Locale/kn.json'));
+  assert.throws(() => inspectSchool(f.config, f.school), /Kannada locale/);
+});
+
+test('Android-specific settings are applied after profile inheritance for school and build validation', t => {
+  const f = sharedAppFixture(t);
+  const file = path.join(f.folder, 'eas.json');
+  const eas = JSON.parse(fs.readFileSync(file));
+  eas.build.tenant.android = { env: { EXPO_PUBLIC_SCHOOL_ID: '7' } };
+  eas.build.production.android.env = { EXPO_PUBLIC_API_URL: 'https://android.invalid' };
+  write(file, eas);
+  assert.throws(() => inspectSchool(f.config, f.school), /remove fixed-school variable EXPO_PUBLIC_SCHOOL_ID/);
+  delete eas.build.tenant.android.env.EXPO_PUBLIC_SCHOOL_ID;
+  eas.build.production.android.autoIncrement = false;
+  write(file, eas);
+  assert.throws(() => inspectSchool(f.config, f.school), /autoIncrement=true/);
+  delete eas.build.production.android.autoIncrement;
+  eas.build.production.android.env.NAMMA_ANDROID_GOOGLE_SERVICES_FILE = '/local/file';
+  write(file, eas);
+  assert.throws(() => inspectSchool(f.config, f.school), /configure Firebase file variables in EAS/);
+  delete eas.build.production.android.env.NAMMA_ANDROID_GOOGLE_SERVICES_FILE;
+  write(file, eas);
+  assert.equal(inspectSchool(f.config, f.school).env.EXPO_PUBLIC_API_URL, 'https://android.invalid');
+});
+
+test('unlinked shared app can push branding and locales but a selected EAS release stops before a push', t => {
+  const f = sharedAppFixture(t);
+  const before = run('git', ['--git-dir', f.remote, 'rev-parse', 'main']);
+  const args = ['--config', f.configFile, '--schools', f.school.key, '--execute'];
+  const blocked = spawnSync(process.execPath, [fullRunner, ...args], { env: f.env, encoding: 'utf8' });
+  assert.equal(blocked.status, 1);
+  assert.match(blocked.stderr, /EAS setup is pending/);
+  assert.equal(fs.existsSync(f.config.outputRoot), false);
+  assert.equal(run('git', ['--git-dir', f.remote, 'rev-parse', 'main']), before);
+  run(process.execPath, [githubRunner, ...args], { env: f.env });
+  const files = run('git', ['--git-dir', f.remote, 'ls-tree', '-r', '--name-only', 'main']).split('\n');
+  for (const file of ['app.config.js', 'src/constants/brandAssets.ts', 'src/Locale/kn.json', 'src/Locale/en-overrides.json']) {
+    assert.ok(files.includes(file), file);
+  }
+  assert.ok(!files.some(file => file.endsWith('google-services.json')));
+  assert.ok(!files.includes('GoogleService-Info.plist'));
+  assert.equal(fs.existsSync(f.env.MOCK_BUILD_CALLS), false);
+});
+
+test('mixed account builds only linked schools and preserves that selection on resume', t => {
+  const f = sharedAppFixture(t);
+  const linked = { key: 'linked', folder: 'dedicated', repo: f.school.repo, account: 'group', profile: 'production' };
+  const folder = path.join(f.config.ssdRoot, linked.folder);
+  for (const file of ['app.json', 'eas.json', 'google-services.json']) {
+    write(path.join(folder, file), run('git', ['--git-dir', f.remote, 'show', `main:${file}`]));
+  }
+  write(path.join(folder, 'env'), f.publicEnv);
+  write(path.join(folder, 'constants/schoolConfig.ts'), 'export const school = 7;');
+  write(path.join(folder, 'assets/logo.svg'), '<svg/>');
+  f.config.schools.push(linked);
+  write(f.configFile, f.config);
+  const args = [fullRunner, '--config', f.configFile, '--account', 'group', '--execute'];
+  const explicit = spawnSync(process.execPath, [...args, '--schools', 'linked,test'], { env: f.env, encoding: 'utf8' });
+  assert.equal(explicit.status, 1);
+  assert.match(explicit.stderr, /EAS setup is pending for test/);
+  assert.ok(!fs.existsSync(f.config.outputRoot));
+  const output = run(process.execPath, args, { env: f.env });
+  assert.match(output, /Skipping unlinked EAS projects: test/);
+  const dir = path.join(f.config.outputRoot, fs.readdirSync(f.config.outputRoot)[0]);
+  const state = JSON.parse(fs.readFileSync(path.join(dir, 'state.json')));
+  assert.deepEqual(state.schools.map(s => s.key), ['linked']);
+  assert.equal(state.progress.linked.phase, 'submitted');
+  assert.ok(!fs.existsSync(path.join(dir, 'work', 'test')));
+  run(process.execPath, [fullRunner, '--resume', dir, '--execute'], { env: f.env });
+  assert.equal(fs.readFileSync(f.env.MOCK_BUILD_CALLS, 'utf8').trim().split('\n').length, 1);
+});
+
+test('linked shared app requires the remote Firebase file variable and passes a private local file to EAS', t => {
+  const projectId = '12345678-1234-1234-1234-123456789abc';
+  const f = sharedAppFixture(t, projectId);
+  const env = { ...f.env, MOCK_SHARED_PROJECT: projectId, MANA_ANDROID_GOOGLE_SERVICES_FILE: 'stale-school-firebase' };
+  const args = ['--config', f.configFile, '--schools', f.school.key, '--execute'];
+  const before = run('git', ['--git-dir', f.remote, 'rev-parse', 'main']);
+  const blocked = spawnSync(process.execPath, [fullRunner, ...args], { env, encoding: 'utf8' });
+  assert.equal(blocked.status, 1);
+  assert.match(blocked.stderr, /NAMMA_ANDROID_GOOGLE_SERVICES_FILE file variable/);
+  assert.equal(run('git', ['--git-dir', f.remote, 'rev-parse', 'main']), before);
+  const resume = path.join(f.config.outputRoot, fs.readdirSync(f.config.outputRoot)[0]);
+  const retry = [fullRunner, '--resume', resume, '--execute'];
+  const wrongType = spawnSync(process.execPath, retry, { encoding: 'utf8', env: { ...env, MOCK_SHARED_FIREBASE: 'string' } });
+  assert.equal(wrongType.status, 1);
+  assert.match(wrongType.stderr, /NAMMA_ANDROID_GOOGLE_SERVICES_FILE file variable/);
+  const wrongProject = spawnSync(process.execPath, retry, { encoding: 'utf8',
+    env: { ...env, MOCK_SHARED_FIREBASE: 'file', MOCK_SHARED_PROJECT: 'different-id' } });
+  assert.equal(wrongProject.status, 1);
+  assert.match(wrongProject.stderr, /EAS project must match/);
+  assert.equal(run('git', ['--git-dir', f.remote, 'rev-parse', 'main']), before);
+  assert.equal(fs.existsSync(f.env.MOCK_BUILD_CALLS), false);
+  run(process.execPath, retry, { env: { ...env, MOCK_SHARED_FIREBASE: 'file' } });
+  const call = JSON.parse(fs.readFileSync(f.env.MOCK_BUILD_CALLS, 'utf8').trim());
+  assert.equal(call.envSchool, undefined);
+  assert.equal(call.otherFirebase, undefined);
+  assert.equal(call.firebase, path.join(resume, 'work', f.school.key, 'secrets', 'google-services.json'));
+  assert.ok(fs.existsSync(call.firebase));
 });
 test('Git-only pushes school files without EAS, npm or prebuild and resume remains Git-only', t => {
   const f = fixture(t);

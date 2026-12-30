@@ -13,6 +13,8 @@ jest.mock('./staffBiometricService', () => ({ staffBiometricService: {
 } }));
 jest.mock('expo-crypto', () => ({ randomUUID: jest.fn(() => 'nonce-1') }));
 import { api } from './apiClient';
+import { classroomApi } from '../features/textbook/classroom';
+import { createTextbookClient } from '../features/textbook/client';
 import { staffBiometricService } from './staffBiometricService';
 import { supabase } from './supabaseConfig';
 const pem = '-----BEGIN PUBLIC KEY-----\nABCDEF\n-----END PUBLIC KEY-----';
@@ -87,4 +89,101 @@ it('media queue rejects a switched account before making a request', async () =>
   (supabase.auth.getSession as jest.Mock).mockResolvedValueOnce({data:{session:{user:{id:'learner-b'},access_token:'test-token',expires_at:Date.now()/1000+3600}}});
   await expect(api.patch('/media/playback/session/test', {}, {silent:true,transportIdentity:{authUserId:'learner-a',contextId:null}})).rejects.toThrow('Tracking identity changed');
   expect(fetchMock).not.toHaveBeenCalled();
+});
+
+it('uses session scope for page links and keeps simultaneous account reads separate', async () => {
+  const client = createTextbookClient(api.get);
+  const context = { class_section_id: 'section', subject_id: 'subject', class_name: '3', section_name: 'A', subject_name: 'Maths' };
+  fetchMock.mockResolvedValueOnce(response(200, { success: true, data: { contexts: [context] } }))
+    .mockResolvedValueOnce(response(200, { success: true, data: { contexts: [] } }));
+  const [first, second] = await Promise.all([client.contexts(), client.contexts()]);
+  expect(first.contexts).toEqual([context]);
+  expect(second.contexts).toEqual([]);
+  await client.resolve(' nx3m42 ', context);
+  const base = 'https://pilot.invalid/api/v1/curriculum/published/page-links';
+  expect(fetchMock.mock.calls.map(call => call[0])).toEqual([
+    base + '/contexts', base + '/contexts', base + '/resolve?code=NX3M42&class_section_id=section&subject_id=subject',
+  ]);
+});
+
+it('binds lesson confirmations to the current login and sends only the strict event payload', async () => {
+  const session={user:{id:'teacher-a'},access_token:'test-token',expires_at:Date.now()/1000+3600};
+  const mockSession=supabase.auth.getSession as jest.Mock;
+  const original=mockSession.getMockImplementation();
+  mockSession.mockResolvedValue({data:{session}});
+  try {
+    const owner={authUserId:session.user.id,schoolId:1,role:'teacher',contextId:null};
+    const event={grantId:'grant',eventId:'event',confirmedAt:new Date().toISOString(),digest:'verified',
+      activities:[{activityId:'one',code:'NX3M42'}]};
+    await classroomApi(api,owner).confirm(event);
+    const [url,options]=fetchMock.mock.calls[0];
+    expect(url).toBe('https://pilot.invalid/api/v1/curriculum/textbook-deliveries');
+    expect(JSON.parse(options.body)).toEqual(event);
+    await expect(classroomApi(api,{...owner,authUserId:'teacher-b'}).confirm(event))
+      .rejects.toThrow('Tracking identity changed');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  } finally { mockSession.mockImplementation(original!); }
+});
+
+it('sends class votes and named replay only for the original account and portal, without injecting school_id',async()=>{
+  const session={user:{id:'teacher'},access_token:'test-token',expires_at:Date.now()/1000+3600};
+  const auth=supabase.auth.getSession as jest.Mock;
+  const original=auth.getMockImplementation();
+  auth.mockResolvedValue({data:{session}});
+  try {
+    const owner={schoolId:1,authUserId:'teacher',contextId:null,role:'teacher'};
+    const body={eventId:'vote',deliveryEventId:'lesson',baseRevision:0,itemDigest:'pin',reviewed:true as const,
+      reviewedAt:new Date().toISOString(),discussion:'compare' as const,responses:[]};
+    const client=classroomApi(api,owner);
+    await client.vote(body);
+    await client.replay('lesson-id',true);
+    const url='https://pilot.invalid/api/v1/curriculum/class-votes';
+    expect(fetchMock.mock.calls[0][0]).toBe(url);
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual(body);
+    expect(fetchMock.mock.calls[1][0]).toBe(url+'?deliveryId=lesson-id&detail=1');
+    await expect(classroomApi(api,{...owner,contextId:'other'}).vote(body)).rejects.toThrow('Tracking identity changed');
+    await expect(classroomApi(api,{...owner,authUserId:'other'}).replay('lesson-id',true)).rejects.toThrow('Tracking identity changed');
+    const context={class_section_id:'sec',subject_id:'math',class_name:'3',section_name:'A',subject_name:'Maths'};
+    await client.pilot(context);
+    expect(fetchMock.mock.calls[2][0]).toBe(url+'/pilot?class_section_id=sec&subject_id=math');
+    await expect(classroomApi(api,{...owner,authUserId:'other'}).pilot(context)).rejects.toThrow('Tracking identity changed');
+    const input={class_section_id:'sec',subject_id:'math',deliveryId:'delivery'};
+    await client.openWeek(input);
+    const review={...input,checkId:'check',eventId:'id',baseRevision:0,reviewed:true as const,unseen:true,
+      reviewedAt:new Date().toISOString(),responses:[]};
+    await client.reviewWeek(review);
+    const decision={class_section_id:'sec',subject_id:'math',eventId:'decision',baseRevision:0,group:'g',evidence:'e',
+      checks:{field:false,records:true,access:true,privacy:true,phone:false},outcome:'repeat' as const};
+    await client.decidePilot(decision);
+    for(const [i,path] of ['open','review','decision'].entries()) {
+      const [endpoint,options]=fetchMock.mock.calls[i+3];
+      expect(endpoint).toBe(url+'/pilot/'+path);
+      expect(JSON.parse(options.body)).toEqual([input,review,decision][i]);
+    }
+    await expect(classroomApi(api,{...owner,contextId:'other'}).reviewWeek(review)).rejects.toThrow('Tracking identity changed');
+    expect(fetchMock).toHaveBeenCalledTimes(6);
+  } finally { auth.mockImplementation(original!); }
+});
+
+it('sends private rescue commands and list requests with original login and no school injection',async()=>{
+  const session={user:{id:'teacher'},access_token:'test-token',expires_at:Date.now()/1000+3600};
+  const auth=supabase.auth.getSession as jest.Mock;
+  const original=auth.getMockImplementation();
+  auth.mockResolvedValue({data:{session}});
+  try {
+    const owner={schoolId:1,authUserId:'teacher',contextId:null,role:'teacher'};
+    const context={class_section_id:'section',subject_id:'math',subject_name:'Maths',class_name:'Class 3',section_name:'A'};
+    const request={eventId:'event',caseId:'case',token:'evidence',revision:2,action:'approve' as const,
+      class_section_id:'section',subject_id:'math',enrollmentId:'pupil',practice:'Trade a ten.'};
+    const client=classroomApi(api,owner);
+    await client.rescues(context);
+    await client.rescueAction(request);
+    const path='https://pilot.invalid/api/v1/curriculum/lesson-rescues';
+    expect(fetchMock.mock.calls[0][0]).toBe(path+'?class_section_id=section&subject_id=math');
+    expect(fetchMock.mock.calls[1][0]).toBe(path+'/actions');
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual(request);
+    await expect(classroomApi(api,{...owner,contextId:'other'}).rescues(context)).rejects.toThrow('Tracking identity changed');
+    await expect(classroomApi(api,{...owner,authUserId:'other'}).rescueAction(request)).rejects.toThrow('Tracking identity changed');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  } finally {auth.mockImplementation(original!);}
 });

@@ -9,6 +9,7 @@ import AppTextInput from '@/src/components/AppTextInput';
 import { alertCompat } from '../../../src/utils/crossPlatformAlert';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import AdminHeader from '../../../src/components/AdminHeader';
+import { FeeCollectionWarning, useFeeCollectionWarning } from '../../../src/components/accounts/FeeCollectionWarning';
 import { useAccountsWebChrome } from '../../../src/contexts/AccountsWebChromeContext';
 import { FeeService } from '../../../src/services/feeService';
 import { TransportFeeService } from '../../../src/services/transportFeeService';
@@ -433,6 +434,8 @@ export default function StudentFeeLedger() {
   const [transportMode, setTransportMode] = useState<'cash' | 'upi' | 'cheque'>('cash');
   const [transportRemarks, setTransportRemarks] = useState('');
   const [transportSubmitting, setTransportSubmitting] = useState(false);
+  const transportCheck = useFeeCollectionWarning(transportCollectDue != null ? studentId : undefined, Number(transportAmount));
+  const transportBusy = transportSubmitting || transportCheck.checking;
 
   const [selectMode, setSelectMode] = useState(false);
   const [selectedFees, setSelectedFees] = useState<LedgerFeeItem[]>([]);
@@ -552,6 +555,7 @@ export default function StudentFeeLedger() {
       );
       await loadLedger();
     } catch {
+      transportCheck.refresh();
       alertCompat('Error', 'Failed to collect transport fee');
     } finally {
       setTransportSubmitting(false);
@@ -799,6 +803,7 @@ export default function StudentFeeLedger() {
                     keyboardType="numeric"
                     placeholder="Enter amount"
                   />
+                  <FeeCollectionWarning warning={transportCheck.warning} />
                   <View style={styles.modeRow}>
                     {([
                       { id: 'cash' as const, label: 'Cash', icon: 'cash-outline' },
@@ -837,11 +842,11 @@ export default function StudentFeeLedger() {
                     placeholder="Optional note for the receipt"
                   />
                   <Pressable
-                    style={[styles.collectBtn, webCursor, transportSubmitting && { opacity: 0.7 }]}
+                    style={[styles.collectBtn, webCursor, transportBusy && { opacity: 0.7 }]}
                     onPress={handleTransportCollect}
-                    disabled={transportSubmitting}
+                    disabled={transportBusy}
                   >
-                    {transportSubmitting
+                    {transportBusy
                       ? <ActivityIndicator color="#fff" />
                       : <Text style={styles.collectBtnText}>Collect & generate receipt</Text>}
                   </Pressable>

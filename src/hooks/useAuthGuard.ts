@@ -122,17 +122,17 @@ export function useAuthGuard() {
       // Only redirect to home if they are explicitly sitting on an auth/public screen
       // We ignore `currentRoute === ''` to allow AnimatedSplash to finish animating.
       if (inAuthGroup) {
+        if(currentSegment==='qr-login') return; // QR login also owns account-add navigation.
         if(currentSegment==='login'){
+          if ((isStudentRole(roleCode) && user.has_student_profile===false) ||
+              (isStaffPortalRole(roleCode) && user.has_staff_profile===false)) {
+            router.replace('/no-profile'); return;
+          }
           if(pendingRedirect.current)return;
           pendingRedirect.current=true;
           void consumePendingMedia().then(token=>{if(token)router.replace({pathname:'/q/[token]',params:{token}} as never);else router.replace(homeRoute);}).catch(()=>{pendingRedirect.current=false;router.replace(homeRoute);});
           return;
         }
-        const qrMode = searchParams.mode;
-        const addingViaQr = currentSegment === 'qr-login' && (
-          qrMode === 'add' || (Array.isArray(qrMode) && qrMode.includes('add'))
-        );
-        if (addingViaQr) return;
         if (__DEV__) {}
         router.replace(homeRoute);
       }
@@ -173,5 +173,5 @@ export function useAuthGuard() {
       }
     }
 
-  }, [user, loading, segments, rootNavigationState?.key, searchParams.mode]);
+  }, [user, loading, segments, rootNavigationState?.key, searchParams.mode, router]);
 }

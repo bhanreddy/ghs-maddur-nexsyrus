@@ -1,8 +1,11 @@
+import { resetScanners } from '../features/media/scannerLifecycle';
 import type { Session } from '@supabase/supabase-js';
 import { SecureTokenStore } from './secureTokenStore';
 import { supabase } from './supabaseConfig';
 import { AuthSession, ValidatedUser } from '../types/auth';
 import { api, APIError, registerSessionRecoveryCallback } from './apiClient';
+import { sharedApp, acceptsSchool } from '../config/schoolScope';
+import { parseSchoolIMSLoginQr } from '../features/student-login-qr/qrPayload';
 import { SCHOOL_NAME, SCHOOL_ID } from '../constants/school';
 import { normalizeLoginEmail } from '../utils/roleHelpers';
 import * as accountVault from './accountVault';
@@ -10,7 +13,6 @@ import type { VaultAccount } from './accountVault';
 import type { AccessContext, PortalContextsPayload } from '../types/context';
 import { refreshAccessTokenStandalone } from './pushFanout';
 import { fetchPortalContexts } from './contextService';
-import { staffBiometricService } from './staffBiometricService';
 import { clearStaffPortalSession, getStaffPortalSession } from './staffPortalSession';
 
 const TOKEN_SKEW_SECONDS = 60;
@@ -43,7 +45,7 @@ let authStateRevision = 0;
 // NOT enqueued so addAccount can call it directly without self-deadlocking.
 // ─────────────────────────────────────────────────────────────────────────
 let internalSwapDepth = 0;
-function beginInternalSwap(): void { internalSwapDepth += 1; }
+function beginInternalSwap(): void { resetScanners(); internalSwapDepth += 1; }
 function endInternalSwap(): void { internalSwapDepth = Math.max(0, internalSwapDepth - 1); }
 
 /** True while we are performing an internal session swap; checked by useAuth. */
@@ -61,7 +63,7 @@ function shouldForceSignOutOnValidateError(err: unknown): boolean {
   if (!(err instanceof APIError) || err.statusCode !== 403) return false;
   const denied = new Set([
     'ACCOUNT_LOCKED', 'ACCOUNT_NOT_ACTIVE', 'ACCOUNT_NOT_IN_SCHOOL',
-    'SCHOOL_MISMATCH', 'DEVICE_OWNED_BY_ANOTHER_STAFF',
+    'SCHOOL_MISMATCH',
   ]);
   return denied.has((err.code || '').toUpperCase()) || [
     'account_locked', 'account_not_active', 'account_not_in_school',
@@ -140,7 +142,7 @@ async function refreshCachedProfile(prior: AuthSession, revision: number): Promi
     || latest.validatedUser.schoolId !== prior.validatedUser.schoolId
     || latest.validatedUser.portalContexts?.activeContextId !== prior.validatedUser.portalContexts?.activeContextId) return null;
   if (!validated || !validatedUserMatchesLiveSession(latest.supabaseSession, validated)
-    || Number(validated.schoolId) !== Number(SCHOOL_ID)) return latest;
+    || !acceptsSchool(validated.schoolId, SCHOOL_ID) || Number(validated.schoolId) !== Number(prior.validatedUser.schoolId)) return latest;
   // A completed local upload/removal can be newer than this response. Preserve
   // that change, and never write an earlier access/refresh token back to disk.
   if (latest.validatedUser.photoUrl !== prior.validatedUser.photoUrl) validated = { ...validated, photoUrl: latest.validatedUser.photoUrl };
@@ -212,7 +214,7 @@ async function recoverSessionWithSavedQr(
       type?: 'magiclink' | 'email';
     }>(
       '/auth/qr/resolve',
-      { qrPayload: credential.qrPayload },
+      qrRequest(credential.qrPayload),
       {
         silent: true,
         timeoutMs: 20000,
@@ -386,6 +388,29 @@ async function establishQrSupabaseSession(exchange: {
   return null;
 }
 
+// A QR identifies the school to contact. Only the subsequent authenticated
+// membership check can activate a school.
+function qrRequest(qrPayload: string) {
+  return sharedApp ? { qrPayload, school_id: parseSchoolIMSLoginQr(qrPayload).schoolId } : { qrPayload };
+}
+function matchesQrSchool(user: ValidatedUser, credential?: RecoveryCredential) {
+  return !sharedApp || !credential || !('qrPayload' in credential)
+    || parseSchoolIMSLoginQr(credential.qrPayload).schoolId === Number(user.schoolId);
+}
+
+// Pass only the new session's token. The previous account's active portal
+// would make the server reject an otherwise valid staff login.
+function validateNewLogin(session: Session, requestId?: string): Promise<ValidatedUser> {
+  return api.post<ValidatedUser>('/auth/validate-school-user', {}, {
+    headers: {
+      Authorization: `Bearer ${session.access_token}`,
+      ...(requestId ? { 'X-Request-Id': requestId } : {}),
+    },
+    omitAuth: true,
+    silent: true,
+  });
+}
+
 /**
  * Validate + vault a newly authenticated Supabase session without making it
  * the live account when another account is already active.
@@ -396,17 +421,13 @@ async function completeAdditiveVaultLogin(
   recovery?: { email: string; password: string } | { qrPayload: string }
 ): Promise<{ session?: AuthSession; error?: string }> {
   try {
-    const validatedUser = await api.post<ValidatedUser>('/auth/validate-school-user', {}, {
-      headers: { Authorization: `Bearer ${supabaseSession.access_token}` },
-      silent: true,
-    });
-
-    if (!validatedUser) {
+    const validatedUser = await validateNewLogin(supabaseSession);
+    if (!validatedUserMatchesLiveSession(supabaseSession, validatedUser)) {
       if (previousActiveUserId) await doSwitchAccount(previousActiveUserId);
       return { error: 'Verification failed. Your session could not be validated.' };
     }
 
-    if (Number(validatedUser.schoolId) !== Number(SCHOOL_ID)) {
+    if (!acceptsSchool(validatedUser.schoolId, SCHOOL_ID) || !matchesQrSchool(validatedUser, recovery)) {
       if (previousActiveUserId) await doSwitchAccount(previousActiveUserId);
       return { error: `This account does not belong to ${SCHOOL_NAME}.\nContact your school administrator.` };
     }
@@ -605,7 +626,10 @@ async function readPersistedAuthSession(): Promise<AuthSession | null> {
   if (!raw) return null;
   try {
     const parsed = JSON.parse(raw) as AuthSession;
-    return parsed?.validatedUser && parsed?.supabaseSession ? parsed : null;
+    if (!parsed?.validatedUser || !parsed.supabaseSession) return null;
+    if (!acceptsSchool(parsed.validatedUser.schoolId, SCHOOL_ID)) return null;
+    if (sharedApp && !validatedUserMatchesLiveSession(parsed.supabaseSession, parsed.validatedUser)) return null;
+    return parsed;
   } catch {
     return null;
   }
@@ -725,27 +749,13 @@ async function doSwitchAccount(
   userId: string
 ): Promise<{ session?: AuthSession; error?: string }> {
   clearStaffPortalSession();
-  const [accounts, reg, previousActiveId, live] = await Promise.all([
+  const [accounts, previousActiveId, live] = await Promise.all([
     accountVault.listAccounts(),
-    staffBiometricService.getStoredRegistration(),
     accountVault.getActiveAccountId(),
     supabase.auth.getSession(),
   ]);
   const target = accounts.find((a) => a.userId === userId);
   if (!target) return { error: 'Account not found in vault' };
-
-  // Guard: If device is registered to another staff person, block switching into this staff account
-  if (
-    (reg.status === 'pending' || reg.status === 'approved') &&
-    reg.personId &&
-    target.validatedUser.personId &&
-    reg.personId !== target.validatedUser.personId &&
-    target.validatedUser.has_staff_profile
-  ) {
-    return {
-      error: 'This device is registered to another staff member. Multi-staff account switching is not permitted on registered devices.'
-    };
-  }
 
   const previousActive =
     previousActiveId && previousActiveId !== userId
@@ -861,7 +871,8 @@ async function finalizeSwitchedSession(
     !validatedUser ||
     liveSession.user?.id !== target.userId ||
     validatedUser.userId !== target.userId ||
-    validatedUser.schoolId !== SCHOOL_ID
+    !acceptsSchool(validatedUser.schoolId, SCHOOL_ID) ||
+    (sharedApp && Number(validatedUser.schoolId) !== Number(target.validatedUser.schoolId))
   ) {
     await restorePreviousLiveSession(previousActive, previousLiveSession);
     return { error: 'This saved account is no longer authorized. Sign in again.' };
@@ -891,41 +902,24 @@ type RecoveryCredential =
   | { email: string; password: string }
   | { qrPayload: string };
 
-/** Shared post-auth pipeline. Supabase issues the session; SchoolIMS validates
- * its tenant, account status, role, profile, and device ownership. */
+/** SchoolIMS validates the Supabase session and school membership.
+ * Phone registration applies only to self-attendance. */
 async function finalizeSupabaseSignIn(
   supabaseSession: Session,
   userId: string,
   recoveryCredential?: RecoveryCredential,
-  options?: { requestId?: string; omitAuth?: boolean },
+  requestId?: string,
 ): Promise<{ session?: AuthSession; error?: string; code?: string }> {
   try {
-    const validatedUser = await api.post<ValidatedUser>('/auth/validate-school-user', {}, {
-      headers: {
-        Authorization: `Bearer ${supabaseSession.access_token}`,
-        ...(options?.requestId ? { 'X-Request-Id': options.requestId } : {}),
-      },
-      silent: true,
-      omitAuth: options?.omitAuth === true,
-    });
+    const validatedUser = await validateNewLogin(supabaseSession, requestId);
     if (!validatedUser) throw new Error('Verification failed. Your session could not be validated.');
     if (validatedUser.userId !== userId) throw new Error('Session identity verification failed.');
-    if (Number(validatedUser.schoolId) !== Number(SCHOOL_ID)) {
+    if (!acceptsSchool(validatedUser.schoolId, SCHOOL_ID) || !matchesQrSchool(validatedUser, recoveryCredential)) {
       await AuthService.signOut();
       return {
         error: `This account does not belong to ${SCHOOL_NAME}.\nContact your school administrator.`,
         code: 'QR_SCHOOL_MISMATCH',
       };
-    }
-
-    const reg = await staffBiometricService.getStoredRegistration();
-    if (
-      (reg.status === 'pending' || reg.status === 'approved') &&
-      reg.personId && validatedUser.personId && reg.personId !== validatedUser.personId &&
-      validatedUser.has_staff_profile
-    ) {
-      await AuthService.signOut();
-      return { error: 'This device is registered to another staff member. Multi-staff sharing on a registered mobile installation is not permitted.' };
     }
 
     const authSession: AuthSession = {
@@ -1138,7 +1132,7 @@ export const AuthService = {
         type?: 'magiclink' | 'email';
       }>(
         '/auth/qr/resolve',
-        { qrPayload },
+        qrRequest(qrPayload),
         {
           silent: true,
           timeoutMs: 20000,
@@ -1153,10 +1147,7 @@ export const AuthService = {
           code: 'QR_SESSION_CREATE_FAILED',
         };
       }
-      const result = await finalizeSupabaseSignIn(established.session, established.userId, { qrPayload }, {
-        requestId,
-        omitAuth: true,
-      });
+      const result = await finalizeSupabaseSignIn(established.session, established.userId, { qrPayload }, requestId);
       return result.session
         ? result
         : {
@@ -1234,7 +1225,7 @@ export const AuthService = {
           type?: 'magiclink' | 'email';
         }>(
           '/auth/qr/resolve',
-          { qrPayload },
+          qrRequest(qrPayload),
           { silent: true, timeoutMs: 20000, omitAuth: true, headers: { 'X-Request-Id': createQrLoginRequestId() } },
         );
         const established = await establishQrSupabaseSession(exchange);
@@ -1269,6 +1260,7 @@ export const AuthService = {
     enqueueSwap(() => doSwitchAccount(userId)),
 
   signOut: async (): Promise<void> => {
+    resetScanners();
     authStateRevision += 1;
     clearStaffPortalSession();
     // 1. Remove from SecureStore
@@ -1431,7 +1423,7 @@ export const AuthService = {
         return null;
       }
 
-      if (Number(validatedUser.schoolId) !== Number(SCHOOL_ID)) {
+      if (!acceptsSchool(validatedUser.schoolId, SCHOOL_ID) || (prior && Number(validatedUser.schoolId) !== Number(prior.validatedUser.schoolId))) {
         console.log('[AUTH_OUT]', 'school_mismatch', new Date().toISOString());
         await AuthService.signOut();
         return null;

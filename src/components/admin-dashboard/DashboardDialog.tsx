@@ -61,6 +61,7 @@ export default function DashboardDialog({
   children,
   style,
   maxWidth = 520,
+  sheet = false,
 }: {
   open: boolean;
   onClose: () => void;
@@ -69,6 +70,7 @@ export default function DashboardDialog({
   children: React.ReactNode;
   style?: ViewStyle;
   maxWidth?: number;
+  sheet?: boolean;
 }) {
   const p = useDashboardPalette();
   const reduced = useReducedMotion();
@@ -96,7 +98,7 @@ export default function DashboardDialog({
       statusBarTranslucent
     >
       <View
-        style={styles.backdrop}
+        style={[styles.backdrop, sheet && {padding:0,justifyContent:"flex-end"}]}
         {...dashboardData({ dashboardSurface: "overlay" })}
       >
         <Pressable
@@ -129,6 +131,7 @@ export default function DashboardDialog({
           })}
           style={[
             styles.panel,
+            sheet && {borderBottomLeftRadius:0,borderBottomRightRadius:0},
             {
               maxWidth,
               backgroundColor: p.card,

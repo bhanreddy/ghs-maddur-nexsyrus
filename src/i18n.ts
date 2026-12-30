@@ -1,5 +1,7 @@
 import i18n from 'i18next';
 import { initReactI18next } from 'react-i18next';
+import { appLocales, englishOverrides } from './constants/brandAssets';
+import { brand } from './config/schoolScope';
 import en from './Locale/en.json';
 import te from './Locale/te.json';
 
@@ -16,17 +18,17 @@ const languageDetector = {
       if (savedLanguage) {
         return callback(savedLanguage);
       }
-      return callback('en');
-    } catch (error) {
+      return callback(brand.defaultLanguage ?? 'en');
+    } catch {
 
-      callback('en');
+      callback(brand.defaultLanguage ?? 'en');
     }
   },
   init: () => {},
   cacheUserLanguage: async (language: string) => {
     try {
       await AsyncStorage.setItem(MODULE_ID, language);
-    } catch (error) {
+    } catch {
 
     }
   }
@@ -37,7 +39,8 @@ use(languageDetector as any).
 use(initReactI18next).
 init({
   resources: {
-    en: { translation: en },
+    ...appLocales,
+    en: { translation: { ...en, ...englishOverrides } },
     te: { translation: te }
   },
   fallbackLng: 'en',

@@ -105,14 +105,14 @@ export interface AcademicToday {
 export interface ParentAcademicSummary {
   class_name?: string;
   section_name?: string;
-  subjects: Array<{
+  subjects: {
     subject_id: string;
     subject_name: string;
     term_progress: number;
     currently_learning: string;
     recently_completed: string;
     coming_next: string;
-  }>;
+  }[];
 }
 
 export const AcademicPlannerService = {
@@ -173,8 +173,8 @@ export const AcademicPlannerService = {
   getToday(params?: Record<string, string>) {
     return api.get<AcademicToday>('/academics/today', params, { silent: true });
   },
-  recordProgress(planId: string, data: Record<string, unknown>) {
-    return api.post(`/academics/plans/${planId}/progress`, data, { silent: true });
+  recordProgress(planId: string, data: Record<string, unknown>, transportIdentity?: { authUserId: string; contextId: string | null }) {
+    return api.post(`/academics/plans/${planId}/progress`, data, { silent: true, transportIdentity });
   },
   getDiaryTopic(planItemId: string) {
     return api.get(`/academics/today/diary-topic/${planItemId}`, undefined, { silent: true });
@@ -207,10 +207,15 @@ export const AcademicPlannerService = {
     return api.get<any>('/academics/context', undefined, { silent: true });
   },
   getStaffOverview(params: { staffId?: string; classId?: string; sectionId?: string; subjectId?: string; date?: string } = {}) {
-    return api.get<any>('/academics/staff/overview', params, { silent: true });
+    return api.get<any>('/academics/staff/overview', {
+      class_id: params.classId, section_id: params.sectionId, subject_id: params.subjectId, date: params.date,
+    }, { silent: true });
   },
   getEffectiveCurriculum(params: { curriculumId?: string; curriculumVersionId?: string; classId?: string; sectionId?: string; subjectId?: string } = {}) {
-    return api.get<any>('/academics/curriculum/effective', params, { silent: true });
+    return api.get<any>('/academics/curriculum/effective', {
+      curriculum_id: params.curriculumId, curriculum_version_id: params.curriculumVersionId,
+      class_id: params.classId, section_id: params.sectionId, subject_id: params.subjectId,
+    }, { silent: true });
   },
   getPlanRecovery(planId: string) {
     return api.get<any>(`/academics/plans/${planId}/recovery`, undefined, { silent: true });

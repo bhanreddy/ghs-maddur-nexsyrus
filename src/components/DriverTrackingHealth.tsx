@@ -1,28 +1,62 @@
 import React, { useEffect, useState, useSyncExternalStore } from 'react';
-import { Text, View, Linking, TouchableOpacity } from 'react-native';
+import { Linking, Platform, Text, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { useTranslation } from 'react-i18next';
 import { getTrackingHealth, subscribeTrackingHealth } from '../services/driverLocationTask';
+import { Tap, useDriverTheme } from '../features/driver/ui';
+
 export default function DriverTrackingHealth() {
-  const health = useSyncExternalStore(subscribeTrackingHealth, getTrackingHealth);
-  const [now, setNow] = useState(Date.now());
+  const health = useSyncExternalStore(subscribeTrackingHealth, getTrackingHealth, getTrackingHealth);
+  const { t } = useTranslation();
+  const { c, s } = useDriverTheme();
+  const [now, setNow] = useState(Date.now);
   useEffect(() => {
-    const id = setInterval(() => setNow(Date.now()), 1000);
+    const id = setInterval(() => setNow(Date.now()), 5000);
     return () => clearInterval(id);
   }, []);
-  if (health.mode === 'stopped') return null;
-  const age = health.lastUploadAt ? Math.floor((now - health.lastUploadAt) / 1000) : null;
-  const fixAge = health.lastReliableFixAt ? Math.max(0, Math.floor((now - health.lastReliableFixAt) / 1000)) : null;
-  const stale = age == null || age > 30 || fixAge == null || fixAge > 30 || !health.precisePermission || ['limited', 'reacquiring', 'jump_rejected'].includes(health.gpsQuality);
-  return <View accessibilityLiveRegion="polite" style={{
-    padding: 12,
-    backgroundColor: stale ? '#FEF3C7' : '#DCFCE7'
-  }}>
-    <Text style={{
-      color: '#172033'
-    }}>{health.message}{age != null ? ` · Last upload ${age}s ago` : ''}{health.queued ? ` · ${health.queued} queued` : ''}</Text>
-    <Text style={{ color: '#334155', paddingTop: 5, fontSize: 12 }}>{!health.precisePermission ? 'Approximate location enabled — turn on Precise location in Settings.' : health.gpsQuality === 'reacquiring' ? 'Confirming the GPS position after a signal gap…' : health.gpsQuality === 'jump_rejected' ? 'GPS jump ignored — waiting for a consistent position.' : health.accuracyMeters == null ? 'Waiting for a GPS accuracy reading…' : `Device accuracy radius: ${Math.ceil(health.accuracyMeters)} m${health.accuracyMeters > 50 ? ' · Weak GPS — position withheld from live tracking' : ''}`}{fixAge != null ? ` · Last reliable update ${fixAge}s ago` : ''}</Text>
-    {(!health.precisePermission || ['permission_denied', 'foreground_only'].includes(health.mode)) && <TouchableOpacity onPress={() => void Linking.openSettings()}><Text style={{
-        color: '#1D4ED8',
-        paddingTop: 8
-      }}>Open location settings</Text></TouchableOpacity>}
-  </View>;
+  if (Platform.OS === 'web') return null;
+  const age = health.lastUploadAt ? Math.max(0, Math.floor((now - health.lastUploadAt) / 1000)) : null;
+  const paused = ['permission_denied', 'stopped', 'error'].includes(health.mode);
+  const weak = ['limited', 'reacquiring', 'jump_rejected'].includes(health.gpsQuality);
+  const stale = age == null || age > 30 || !health.lastReliableFixAt || now - health.lastReliableFixAt > 30000;
+  const settings = !health.precisePermission || paused || health.mode === 'foreground_only';
+  const message = paused
+    ? 'location_paused_short'
+    : !health.precisePermission
+      ? 'gps_precise'
+      : health.mode === 'offline'
+        ? 'gps_offline'
+        : weak
+          ? 'gps_weak'
+          : health.mode === 'foreground_only'
+            ? 'gps_limited'
+            : stale
+              ? 'gps_wait'
+              : 'gps_live';
+  const good = message === 'gps_live';
+  const color = good ? c.good : c.warning;
+  return (
+    <View style={[s.inset, s.wrap, { backgroundColor: good ? c.goodSoft : c.warnSoft }]}>
+      <Ionicons name={good ? 'location' : 'warning'} size={22} color={color} />
+      <View style={{ flexGrow: 1, flexShrink: 1 }}>
+        <Text style={[s.label, { color }]}>{t('driver_ui.' + message, { count: health.queued })}</Text>
+        {(age != null || health.accuracyMeters != null) && (
+          <Text style={[s.sub, { color }]}>
+            {[
+              age != null && t('driver_ui.gps_last', { count: age }),
+              health.accuracyMeters != null &&
+                t('driver_ui.gps_accuracy', { metres: Math.ceil(health.accuracyMeters) }),
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+          </Text>
+        )}
+      </View>
+      {settings && (
+        <Tap onPress={() => void Linking.openSettings()}>
+          <Text style={[s.label, { color, textDecorationLine: 'underline' }]}>{t('driver_ui.gps_settings')}</Text>
+        </Tap>
+      )}
+    </View>
+  );
 }

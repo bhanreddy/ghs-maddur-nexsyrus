@@ -239,6 +239,22 @@ function NavRow({
   );
 }
 
+export function useAccountsLogout() {
+  const { signOut } = useAuth();
+  const router = useRouter();
+  return useCallback(async () => {
+    try {
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+      const AsyncStorage = (await import('@react-native-async-storage/async-storage')).default;
+      await AsyncStorage.removeItem('accounts_auto_login');
+      await signOut();
+      router.replace('/welcome');
+    } catch (e) {
+      console.error('Button action failed:', e);
+    }
+  }, [router, signOut]);
+}
+
 export default function AccountsWebSidebar({
   collapsed,
   pendingEnrollmentsBadge = 0,
@@ -246,7 +262,7 @@ export default function AccountsWebSidebar({
   const { isDark } = useTheme();
   const pathname = usePathname();
   const router = useRouter();
-  const { signOut } = useAuth();
+  const onLogout = useAccountsLogout();
   const { hasPermission } = usePermissions();
   const [logoutHovered, setLogoutHovered] = useState(false);
 
@@ -315,18 +331,6 @@ export default function AccountsWebSidebar({
     },
     [router],
   );
-
-  const onLogout = useCallback(async () => {
-    try {
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-      const AsyncStorage = (await import('@react-native-async-storage/async-storage')).default;
-      await AsyncStorage.removeItem('accounts_auto_login');
-      await signOut();
-      router.replace('/welcome');
-    } catch (e) {
-      console.error('Button action failed:', e);
-    }
-  }, [router, signOut]);
 
   return (
     <Animated.View style={[styles.shellOuter, shellAnimStyle]}>

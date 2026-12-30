@@ -1,11 +1,12 @@
 import FeeCollectionAccessGate from '../../../src/components/accounts/FeeCollectionAccessGate';
+import { FeeCollectionWarning, confirmFeeCollection, useFeeCollectionWarning } from '../../../src/components/accounts/FeeCollectionWarning';
 import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
 import AppTextInput from '@/src/components/AppTextInput';
 import { styles as ds } from '@/src/theme/styles';
 
 import {
     View, Text, StyleSheet, TouchableOpacity,
-    Animated, Pressable, Platform, Share, ActivityIndicator, Modal, useWindowDimensions,
+    Animated, Pressable, Platform, Share, ActivityIndicator, Modal, ScrollView, useWindowDimensions,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
@@ -289,6 +290,7 @@ function CollectFeesScreenContent() {
                 `Receipt ${result.receipt.receipt_no} created for ₹${amt.toLocaleString('en-IN')}.`
             );
         } catch (e) {
+            arrearsCheck.refresh();
             setArrearsModalError(e instanceof APIError ? e.message : 'Collection failed. Please try again.');
         } finally {
             setArrearsSubmitting(false);
@@ -298,9 +300,13 @@ function CollectFeesScreenContent() {
     const arrearsAmountNum = parseFloat(arrearsAmount) || 0;
     const arrearsBalance = Number(selectedArrear?.balance || 0);
     const arrearsOverpay = arrearsAmountNum > arrearsBalance;
+    const arrearsCheck = useFeeCollectionWarning(arrearsModalVisible ? studentId : undefined, arrearsAmountNum);
+    const arrearsBusy = arrearsSubmitting || arrearsCheck.checking;
 
     const dueNum = parseFloat(dueAmount) || 0;
     const amountNum = parseFloat(amount) || 0;
+    const paymentCheck = useFeeCollectionWarning(arrearsModalVisible ? undefined : studentId, amountNum);
+    const paymentBusy = loading || paymentCheck.checking;
     const remaining = Math.max(0, dueNum - amountNum);
     const isOverpay = amountNum > dueNum && dueNum > 0;
     const isReady = amountNum > 0 && !isOverpay;
@@ -464,18 +470,13 @@ function CollectFeesScreenContent() {
                 ? `Record ₹${amountNum.toLocaleString('en-IN')} UPI payment to the ledger?\n\nOnly confirm after the payer has completed payment in their UPI app (you should have shown them the QR above).`
                 : `Record ₹${amountNum.toLocaleString('en-IN')} via ${mode}?\n\nThis action is permanent and will be logged.`;
 
-        const confirmed = await showConfirm({
-            title: 'Confirm Payment',
-            message: confirmMsg,
-            confirmText: 'Confirm & Record',
-            cancelText: 'Cancel',
-            type: 'confirm',
-        });
+        const confirmed = await confirmFeeCollection('Confirm Payment', confirmMsg, paymentCheck.warning);
         if (!confirmed) return;
         setLoading(true);
         try {
             await recordPayment();
         } catch (error: any) {
+            paymentCheck.refresh();
             const msg =
                 error?.message ||
                 (Platform.OS === 'web'
@@ -693,6 +694,7 @@ function CollectFeesScreenContent() {
                                 </View>
                             )}
                         </View>
+                        <FeeCollectionWarning warning={paymentCheck.warning} />
                         {isOverpay && (
                             <Text style={styles.errorHint}>
                                 Exceeds due by {formatInr(amountNum - dueNum)}
@@ -884,14 +886,14 @@ function CollectFeesScreenContent() {
                             style={[
                                 styles.payBtn,
                                 isPartialPayment && isReady && styles.payBtnPartial,
-                                (!isReady || loading || (mode === 'UPI' && !upiQrReady)) && styles.payBtnDisabled,
+                                (!isReady || paymentBusy || (mode === 'UPI' && !upiQrReady)) && styles.payBtnDisabled,
                                 webCursor,
                             ]}
                             onPress={handleCollect}
-                            disabled={!isReady || loading || (mode === 'UPI' && !upiQrReady)}
+                            disabled={!isReady || paymentBusy || (mode === 'UPI' && !upiQrReady)}
                             activeOpacity={0.85}
                         >
-                            {loading ? (
+                            {paymentBusy ? (
                                 <LogoLoader color="#fff" />
                             ) : (
                                 <View style={styles.payBtnInner}>
@@ -1009,14 +1011,14 @@ function CollectFeesScreenContent() {
                             styles.payBtn,
                             styles.stickyPayBtn,
                             isPartialPayment && isReady && styles.payBtnPartial,
-                            (!isReady || loading || (mode === 'UPI' && !upiQrReady)) && styles.payBtnDisabled,
+                            (!isReady || paymentBusy || (mode === 'UPI' && !upiQrReady)) && styles.payBtnDisabled,
                             webCursor,
                         ]}
                         onPress={handleCollect}
-                        disabled={!isReady || loading || (mode === 'UPI' && !upiQrReady)}
+                        disabled={!isReady || paymentBusy || (mode === 'UPI' && !upiQrReady)}
                         activeOpacity={0.85}
                     >
-                        {loading ? (
+                        {paymentBusy ? (
                             <LogoLoader color="#fff" />
                         ) : (
                             <View style={styles.payBtnInner}>
@@ -1045,11 +1047,13 @@ function CollectFeesScreenContent() {
                 statusBarTranslucent
                 onRequestClose={() => setArrearsModalVisible(false)}
             >
-                <Pressable
-                    style={arrearsStyles.modalBackdrop}
-                    onPress={() => !arrearsSubmitting && setArrearsModalVisible(false)}
-                >
-                    <Pressable style={arrearsStyles.modalSheet} onPress={(e) => e.stopPropagation()}>
+                <View style={arrearsStyles.modalBackdrop}>
+                    <Pressable style={StyleSheet.absoluteFill} onPress={() => !arrearsSubmitting && setArrearsModalVisible(false)} />
+                    <ScrollView
+                        style={arrearsStyles.modalSheet}
+                        contentContainerStyle={arrearsStyles.modalContent}
+                        keyboardShouldPersistTaps="handled"
+                    >
                         <View style={arrearsStyles.modalHandle} />
                         <View style={arrearsStyles.modalTitleRow}>
                             <Ionicons name="time" size={18} color="#B45309" />
@@ -1088,6 +1092,7 @@ function CollectFeesScreenContent() {
                                 placeholder="0"
                             />
                         </View>
+                        <FeeCollectionWarning warning={arrearsCheck.warning} />
                         {arrearsOverpay ? (
                             <View style={arrearsStyles.modalErrorHintRow}>
                                 <Ionicons name="alert-circle" size={13} color="#DC2626" />
@@ -1135,13 +1140,13 @@ function CollectFeesScreenContent() {
                         <TouchableOpacity
                             style={[
                                 arrearsStyles.modalSubmit,
-                                (arrearsSubmitting || arrearsOverpay || arrearsAmountNum <= 0) && arrearsStyles.modalSubmitDisabled,
+                                (arrearsBusy || arrearsOverpay || arrearsAmountNum <= 0) && arrearsStyles.modalSubmitDisabled,
                             ]}
                             onPress={handleCollectArrears}
-                            disabled={arrearsSubmitting || arrearsOverpay || arrearsAmountNum <= 0}
+                            disabled={arrearsBusy || arrearsOverpay || arrearsAmountNum <= 0}
                             activeOpacity={0.85}
                         >
-                            {arrearsSubmitting ? (
+                            {arrearsBusy ? (
                                 <ActivityIndicator color="#fff" />
                             ) : (
                                 <View style={arrearsStyles.modalSubmitInner}>
@@ -1154,8 +1159,8 @@ function CollectFeesScreenContent() {
                                 </View>
                             )}
                         </TouchableOpacity>
-                    </Pressable>
-                </Pressable>
+                    </ScrollView>
+                </View>
             </Modal>
         </View>
     );
@@ -1261,9 +1266,13 @@ const createArrearsStyles = (isDark: boolean) => {
         // Modal
         modalBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' },
         modalSheet: {
+            flexGrow: 0,
+            maxHeight: '95%',
             backgroundColor: isDark ? '#1E293B' : '#FFFFFF',
             borderTopLeftRadius: 24,
             borderTopRightRadius: 24,
+        },
+        modalContent: {
             padding: 20,
             paddingBottom: 32,
         },
@@ -1588,7 +1597,6 @@ const createStyles = (theme: any, isDark: boolean, wide = false) => StyleSheet.c
         borderColor: isDark ? 'rgba(255,255,255,0.1)' : '#E5E7EB',
         borderRadius: 14,
         paddingHorizontal: 16,
-        marginBottom: 10,
     },
     amountBoxFocused: {
         borderColor: '#059669',
@@ -1633,14 +1641,14 @@ const createStyles = (theme: any, isDark: boolean, wide = false) => StyleSheet.c
         fontSize: 12,
         color: '#EF4444',
         fontWeight: '600',
-        marginTop: -6,
-        marginBottom: 10,
+        marginTop: 4,
     },
 
     // ── Chips ──
     chipRow: {
         flexDirection: 'row',
         gap: 8,
+        marginTop: 10,
         marginBottom: 20,
     },
     chip: {

@@ -10,6 +10,14 @@ jest.mock('../services/staffAttendanceV2Client', () => ({ staffAttendanceV2Clien
 let tree: any;
 beforeEach(() => { jest.clearAllMocks(); });
 afterEach(() => { act(() => tree?.unmount()); });
+it('offers attendance records instead of registration on another staff member’s phone', async () => {
+  jest.mocked(staffAttendanceV2Client.getTodayStatus).mockResolvedValue({
+    device_registration_status: 'none', blocking_reasons: ['DEVICE_OWNED_BY_ANOTHER_STAFF'],
+  } as any);
+  await act(async () => { tree = create(<StaffAttendanceQuickCard isDark={false} />); });
+  expect(tree.root.findAllByProps({ accessibilityLabel: 'Open attendance · My Attendance' }).length).toBeGreaterThan(0);
+  expect(tree.root.findAllByProps({ accessibilityLabel: 'Register · My Attendance' })).toHaveLength(0);
+});
 it.each([
   { status: { device_registration_status: 'approved', can_check_in: true }, action: 'check_in' },
   { status: { device_registration_status: 'approved', can_check_out: true }, action: 'check_out' },

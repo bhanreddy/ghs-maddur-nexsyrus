@@ -103,7 +103,7 @@ function OmrPrintSheetsContent() {
       }
 
       const filename = `${(payload.school_name || schoolName).replace(/\s+/g, '-')}-OMR-Sheet.pdf`;
-      await printOrSaveSlips(payload.html, filename);
+      await printOrSaveSlips(payload.html, filename, 'A4');
     } catch (err: any) {
       alertCompat('Print Failed', err.message || 'Could not generate the OMR sheet for printing.');
     } finally {
@@ -197,8 +197,8 @@ function OmrPrintSheetsContent() {
               </View>
               <Text style={styles.helpText}>
                 {mode === 'students'
-                  ? 'Each enrolled student gets a named sheet with admission-number bubbles already marked.'
-                  : 'Students fill their name and admission number on the sheet before the exam.'}
+                  ? 'One sheet per enrollment. Keep the printed QR visible. Print at actual size on A4.'
+                  : 'Use a unique numeric admission number of up to six digits. Use named sheets for missing or longer IDs and offline grading.'}
               </Text>
             </View>
           ) : (

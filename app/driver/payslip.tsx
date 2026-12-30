@@ -1,330 +1,128 @@
-import { TourTarget, TourScrollView } from '@/src/features/app-tour';
-import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, StatusBar } from 'react-native';
-import { alertCompat } from '../../src/utils/crossPlatformAlert';
-import { Ionicons, FontAwesome5 } from '@expo/vector-icons';
-import Animated, { FadeInDown } from 'react-native-reanimated';
-import { LinearGradient } from 'expo-linear-gradient';
-import StudentHeader from '../../src/components/StudentHeader';
-import { StaffService } from '../../src/services/staffService';
-import { useAuth } from '../../src/hooks/useAuth';
-import { useStaffPortalConfig } from '../../src/hooks/useStaffPortalConfig';
-import { useTheme } from '../../src/hooks/useTheme';
-import LogoLoader from '../../src/components/LogoLoader';
+import React, { memo, useEffect, useState } from 'react';
+import { FlatList, Text, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { useTranslation } from 'react-i18next';
+import { TourTarget } from '@/src/features/app-tour';
+import { StaffService } from '../../src/services/staffService';
+import { useStaffPortalConfig } from '../../src/hooks/useStaffPortalConfig';
 import { driverDateLocale, translatePayslipMonth, translatePayslipStatus } from '../../src/utils/driverI18n';
+import { Empty, Header, Skeleton, useDriverTheme } from '../../src/features/driver/ui';
 
-interface Payslip {
-  id: string;
-  month: string;
-  status: string;
-  earnings: string;
-  deductions: string;
-  net: string;
-}
+type Slip = { id: string; month: string; status: string; earnings: string; deductions: string; net: string };
+
+const Payslip = memo(function Payslip({ item }: { item: Slip }) {
+  const { c, s } = useDriverTheme();
+  const { t } = useTranslation();
+  const paid = item.status?.toLowerCase() === 'paid';
+  return (
+    <View style={s.card}>
+      <View style={s.wrap}>
+        <Text style={[s.heading, { flexGrow: 1 }]}>{translatePayslipMonth(item.month, t)}</Text>
+        <View style={[s.row, { gap: 6 }]}>
+          <Ionicons name={paid ? 'checkmark-circle' : 'time'} size={20} color={paid ? c.good : c.warning} />
+          <Text style={[s.label, { color: paid ? c.good : c.warning }]}>
+            {translatePayslipStatus(item.status || '', t)}
+          </Text>
+        </View>
+      </View>
+      <View style={s.divider} />
+      <View style={s.row}>
+        <View style={s.flex}>
+          <Text style={s.sub}>{t('driver_ui.earnings')}</Text>
+          <Text style={s.name}>{item.earnings}</Text>
+        </View>
+        <View style={s.flex}>
+          <Text style={s.sub}>{t('driver_ui.deductions')}</Text>
+          <Text style={s.name}>{item.deductions}</Text>
+        </View>
+      </View>
+      <View style={[s.inset, s.wrap, { backgroundColor: c.goodSoft, justifyContent: 'space-between' }]}>
+        <Text style={[s.label, { color: c.good }]}>{t('driver_ui.net_pay')}</Text>
+        <Text style={[s.heading, { color: c.good }]}>{item.net}</Text>
+      </View>
+    </View>
+  );
+});
 
 export default function DriverPayslip() {
-  const { user } = useAuth();
-  const { theme } = useTheme();
+  const { s } = useDriverTheme();
   const { t, i18n } = useTranslation();
-  const numberLocale = driverDateLocale(i18n.language);
-  const PRIMARY_GRADIENT: [string, string] = [theme.colors.primary, theme.colors.primaryDark];
-  const { payslipsEnabled, loading: configLoading } = useStaffPortalConfig();
-  const [payslips, setPayslips] = useState<Payslip[]>([]);
-  const [loading, setLoading] = useState(true);
-
-  const styles = React.useMemo(() => getStyles(theme), [theme]);
-
+  const { payslipsEnabled, loading } = useStaffPortalConfig();
+  const [items, setItems] = useState<Slip[] | null>();
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
-    if (!user || configLoading || !payslipsEnabled) {
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
-    StaffService.getMyPayslips()
-      .then((data) => setPayslips(Array.isArray(data) ? data : []))
-      .catch(() => {})
-      .finally(() => setLoading(false));
-  }, [user?.userId, payslipsEnabled, configLoading]);
+    if (loading || !payslipsEnabled) return;
+    let cancelled = false;
+    setItems(undefined);
+    void StaffService.getMyPayslips()
+      .then((result) => {
+        if (!cancelled) setItems(result);
+      })
+      .catch(() => {
+        if (!cancelled) setItems(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [payslipsEnabled, loading, attempt]);
 
-  const totalEarnings = React.useMemo(() => {
-    if (!payslips.length) return '₹0';
-    const total = payslips.reduce((sum, item) => {
-      const amount = parseFloat(item.earnings.replace(/[₹,]/g, '')) || 0;
-      return sum + amount;
-    }, 0);
-    return `₹${total.toLocaleString(numberLocale)}`;
-  }, [numberLocale, payslips]);
-
-  const totalDeductions = React.useMemo(() => {
-    if (!payslips.length) return '₹0';
-    const total = payslips.reduce((sum, item) => {
-      const amount = parseFloat(item.deductions.replace(/[₹,]/g, '')) || 0;
-      return sum + amount;
-    }, 0);
-    return `₹${total.toLocaleString(numberLocale)}`;
-  }, [numberLocale, payslips]);
-
-  const handleDownload = () => {
-    alertCompat(t('driver_ui.coming_soon'), t('driver_ui.pdf_download_soon'));
-  };
-
+  const total = (field: 'earnings' | 'deductions') =>
+    '₹' +
+    (items ?? [])
+      .reduce((sum, slip) => sum + (Number(String(slip[field]).replace(/[₹,]/g, '')) || 0), 0)
+      .toLocaleString(driverDateLocale(i18n.language));
   return (
-    <View style={styles.screen}>
-      <StatusBar barStyle="light-content" />
-      <TourTarget id="screen.driver-payslip.overview"><StudentHeader title={t('driver_ui.my_payslips')} menuUserType="driver" showBackButton={false} /></TourTarget>
-      <TourTarget id="screen.driver-payslip.workspace" native><TourScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-        {!configLoading && !payslipsEnabled ? (
-          <View style={styles.emptyBox}>
-            <Ionicons name="eye-off-outline" size={36} color="#CBD5E1" />
-            <Text style={styles.emptyTitle}>{t('driver_ui.payslips_unavailable')}</Text>
-            <Text style={styles.emptySubtitle}>{t('driver_ui.payslips_disabled_by_admin')}</Text>
-          </View>
-        ) : (
-        <>
-        {/* ═══════ YTD Earnings Card ═══════ */}
-        <Animated.View entering={FadeInDown.delay(100).duration(600)} style={styles.summaryCardWrap}>
-          <LinearGradient
-            colors={PRIMARY_GRADIENT}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 1 }}
-            style={styles.summaryCard}>
-
-            {/* Decorative circles */}
-            <View style={[styles.decor, { top: -20, right: -20, width: 80, height: 80 }]} />
-            <View style={[styles.decor, { bottom: -10, left: -10, width: 50, height: 50 }]} />
-            <View style={styles.summaryTop}>
-              <View>
-                <Text style={styles.summaryLabel}>{t('driver_ui.total_earnings_ytd')}</Text>
-                <Text style={styles.summaryValue}>{totalEarnings}</Text>
-              </View>
-              <View style={styles.summaryIconBox}>
-                <FontAwesome5 name="coins" size={24} color="#FFF" />
-              </View>
-            </View>
-            <View style={styles.summaryDivider} />
-            <View style={styles.summaryBottom}>
-              <View style={styles.miniStat}>
-                <Text style={styles.miniStatLabel}>{t('driver_ui.months')}</Text>
-                <Text style={styles.miniStatValue}>{payslips.length}</Text>
-              </View>
-              <View style={styles.miniStat}>
-                <Text style={styles.miniStatLabel}>{t('driver_ui.deductions')}</Text>
-                <Text style={styles.miniStatValue}>{totalDeductions}</Text>
-              </View>
-            </View>
-          </LinearGradient>
-        </Animated.View>
-        {/* ═══════ Payslip List ═══════ */}
-        <View style={styles.listHeader}>
-          <View style={styles.listHeaderLeft}>
-            <View style={styles.listIconBox}>
-              <Ionicons name="receipt" size={16} color={theme.colors.primary} />
-            </View>
-            <Text style={styles.listTitle}>{t('driver_ui.recent_payslips')}</Text>
-          </View>
-          <Text style={styles.listCount}>{t('driver_ui.total_count', { count: payslips.length })}</Text>
-        </View>
-        {loading ?
-          <View style={styles.centerBox}>
-            <LogoLoader size={30} color={theme.colors.primary} />
-            <Text style={styles.centerText}>{t('driver_ui.loading_payslips')}</Text>
-          </View> :
-          payslips.length === 0 ?
-            <Animated.View entering={FadeInDown.delay(200).duration(500)} style={styles.emptyCard}>
-              <View style={styles.emptyIconCircle}>
-                <Ionicons name="receipt-outline" size={36} color="#CBD5E1" />
-              </View>
-              <Text style={styles.emptyTitle}>{t('driver_ui.no_payslips_yet')}</Text>
-              <Text style={styles.emptySubtitle}>{t('driver_ui.payslips_appear_after_processing')}</Text>
-            </Animated.View> :
-
-            <View style={styles.listContainer}>
-              {payslips.map((item, index) =>
-                <Animated.View
-                  key={item.id}
-                  entering={FadeInDown.delay(250 + index * 80).duration(500)}
-                  style={styles.payslipCard}>
-
-                  {/* Header */}
-                  <View style={styles.cardHeader}>
-                    <View style={styles.monthRow}>
-                      <View style={styles.calIcon}>
-                        <Ionicons name="calendar" size={16} color={theme.colors.primary} />
-                      </View>
-                      <Text style={styles.monthText}>{translatePayslipMonth(item.month, t)}</Text>
-                    </View>
-                    <View style={[
-                      styles.statusBadge,
-                      item.status.toLowerCase() === 'paid' ? styles.paidBadge : styles.pendingBadge]
-                    }>
-                      <View style={[
-                        styles.statusDot,
-                        { backgroundColor: item.status.toLowerCase() === 'paid' ? theme.colors.success : theme.colors.warning }]
-                      } />
-                      <Text style={[
-                        styles.statusText,
-                        item.status.toLowerCase() === 'paid' ? styles.paidText : styles.pendingText]
-                      }>{translatePayslipStatus(item.status, t)}</Text>
-                    </View>
-                  </View>
-                  <View style={styles.cardDivider} />
-                  {/* Breakdown */}
-                  <View style={styles.breakdownRow}>
-                    <View style={styles.breakdownItem}>
-                      <View style={[styles.breakdownDot, { backgroundColor: theme.colors.success }]} />
-                      <View>
-                        <Text style={styles.breakdownLabel}>{t('driver_ui.earnings')}</Text>
-                        <Text style={[styles.breakdownValue, { color: theme.colors.success }]}>{item.earnings}</Text>
-                      </View>
-                    </View>
-                    <View style={styles.breakdownItem}>
-                      <View style={[styles.breakdownDot, { backgroundColor: theme.colors.danger }]} />
-                      <View>
-                        <Text style={styles.breakdownLabel}>{t('driver_ui.deductions')}</Text>
-                        <Text style={[styles.breakdownValue, { color: theme.colors.danger }]}>{item.deductions}</Text>
-                      </View>
-                    </View>
-                    <View style={[styles.breakdownItem, { alignItems: 'flex-end' }]}>
-                      <View>
-                        <Text style={[styles.breakdownLabel, { textAlign: 'right' }]}>{t('driver_ui.net_pay')}</Text>
-                        <Text style={[styles.breakdownValue, { color: '#0F172A', fontWeight: '800', fontSize: 16 }]}>{item.net}</Text>
-                      </View>
-                    </View>
-                  </View>
-                  {/* Download */}
-                  <TouchableOpacity
-                    style={styles.downloadBtn}
-                    onPress={() => handleDownload()}
-                    activeOpacity={0.7}>
-
-                    <Ionicons name="download-outline" size={16} color={theme.colors.primary} />
-                    <Text style={[styles.downloadText, { color: theme.colors.primary }]}>{t('driver_ui.download_pdf')}</Text>
-                  </TouchableOpacity>
-                </Animated.View>
-              )}
-            </View>
-        }
-        <View style={{ height: 100 }} />
-        </>
-        )}
-      </TourScrollView></TourTarget>
-    </View>);
-
+    <View style={s.page}>
+      <View style={s.column}>
+        <TourTarget id="screen.driver-payslip.overview">
+          <Header title={t('driver_ui.payslip')} back />
+        </TourTarget>
+        <TourTarget id="screen.driver-payslip.workspace" style={s.flex}>
+          <FlatList
+            data={payslipsEnabled ? items : []}
+            keyExtractor={(item) => item.id}
+            renderItem={({ item }) => <Payslip item={item} />}
+            contentContainerStyle={s.body}
+            windowSize={7}
+            ListHeaderComponent={
+              payslipsEnabled && items?.length ? (
+                <View style={s.inset}>
+                  <Text style={s.label}>
+                    {t('driver_ui.pay_total')} · {items.length} {t('driver_ui.months')}
+                  </Text>
+                  <Text style={s.title}>{total('earnings')}</Text>
+                  <Text style={s.sub}>
+                    {t('driver_ui.deductions')} · {total('deductions')}
+                  </Text>
+                </View>
+              ) : null
+            }
+            ListEmptyComponent={
+              !payslipsEnabled ? (
+                <Empty
+                  icon="lock-closed"
+                  title={t('driver_ui.payslips_unavailable')}
+                  hint={t('driver_ui.payslips_disabled_by_admin')}
+                />
+              ) : loading || items === undefined ? (
+                <Skeleton />
+              ) : items === null ? (
+                <Empty
+                  icon="cloud-offline-outline"
+                  title={t('driver_ui.load_failed')}
+                  onPress={() => setAttempt((a) => a + 1)}
+                />
+              ) : (
+                <Empty
+                  icon="receipt-outline"
+                  title={t('driver_ui.no_payslips_yet')}
+                  hint={t('driver_ui.payslips_appear_after_processing')}
+                />
+              )
+            }
+          />
+        </TourTarget>
+      </View>
+    </View>
+  );
 }
-
-/* ════════════════════════════ STYLES ════════════════════════════ */
-const getStyles = (theme: any) => StyleSheet.create({
-  screen: { flex: 1, backgroundColor: 'transparent'},
-  scrollContent: { padding: 20 },
-
-  /* ── Summary Card ── */
-  summaryCardWrap: {
-    borderRadius: 28, overflow: 'hidden', marginBottom: 32,
-    backgroundColor: '#FFFFFF',
-    shadowColor: theme.colors.primary, shadowOffset: { width: 0, height: 12 },
-    shadowOpacity: 0.15, shadowRadius: 24, elevation: 8,
-    borderWidth: 1, borderColor: 'rgba(255,255,255,0.4)'
-  },
-  summaryCard: { padding: 26, overflow: 'hidden' },
-  decor: {
-    position: 'absolute', borderRadius: 999,
-    backgroundColor: 'rgba(255,255,255,0.08)'
-  },
-  summaryTop: {
-    flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center'
-  },
-  summaryLabel: { color: 'rgba(255,255,255,0.75)', fontSize: 13, fontWeight: '500', marginBottom: 6 },
-  summaryValue: { color: '#FFF', fontSize: 34, fontWeight: '800', letterSpacing: 0.5 },
-  summaryIconBox: {
-    width: 52, height: 52, borderRadius: 26,
-    backgroundColor: 'rgba(255,255,255,0.18)',
-    justifyContent: 'center', alignItems: 'center'
-  },
-  summaryDivider: {
-    height: 1, backgroundColor: 'rgba(255,255,255,0.15)',
-    marginVertical: 18
-  },
-  summaryBottom: {
-    flexDirection: 'row', justifyContent: 'space-around'
-  },
-  miniStat: { alignItems: 'center' },
-  miniStatLabel: { color: 'rgba(255,255,255,0.6)', fontSize: 11, fontWeight: '600', letterSpacing: 0.5, textTransform: 'uppercase', marginBottom: 4 },
-  miniStatValue: { color: '#FFF', fontSize: 16, fontWeight: '700' },
-
-  /* ── List Header ── */
-  listHeader: {
-    flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
-    marginBottom: 20
-  },
-  listHeaderLeft: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  listIconBox: {
-    width: 32, height: 32, borderRadius: 12,
-    backgroundColor: '#FDF2F8',
-    justifyContent: 'center', alignItems: 'center',
-    shadowColor: theme.colors.primary, shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1, shadowRadius: 4, elevation: 1
-  },
-  listTitle: { fontSize: 18, fontWeight: '800', color: '#1E293B', letterSpacing: -0.3 },
-  listCount: { fontSize: 12, color: '#94A3B8', fontWeight: '600' },
-
-  /* ── Empty / Loading ── */
-  centerBox: { alignItems: 'center', paddingVertical: 40, gap: 10 },
-  centerText: { color: '#94A3B8', fontSize: 13 },
-  emptyBox: { alignItems: 'center', paddingVertical: 40, paddingHorizontal: 20 },
-  emptyCard: {
-    alignItems: 'center', paddingVertical: 40, paddingHorizontal: 24,
-    backgroundColor: '#FFF', borderRadius: 20,
-    shadowColor: '#64748B', shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05, shadowRadius: 8, elevation: 1
-  },
-  emptyIconCircle: {
-    width: 72, height: 72, borderRadius: 36,
-    backgroundColor: '#F8FAFC',
-    justifyContent: 'center', alignItems: 'center', marginBottom: 16
-  },
-  emptyTitle: { fontSize: 17, fontWeight: '700', color: '#64748B', marginBottom: 6 },
-  emptySubtitle: { fontSize: 13, color: '#94A3B8', textAlign: 'center', lineHeight: 20 },
-
-  /* ── Payslip Card ── */
-  listContainer: { gap: 16 },
-  payslipCard: {
-    backgroundColor: '#FFFFFF', borderRadius: 24, padding: 24,
-    shadowColor: '#94A3B8', shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.08, shadowRadius: 20, elevation: 3,
-    borderWidth: 1, borderColor: 'rgba(226, 232, 240, 0.6)'
-  },
-  cardHeader: {
-    flexDirection: 'row', justifyContent: 'space-between',
-    alignItems: 'center', marginBottom: 16
-  },
-  monthRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  calIcon: {
-    width: 32, height: 32, borderRadius: 10,
-    backgroundColor: '#FDF2F8',
-    justifyContent: 'center', alignItems: 'center'
-  },
-  monthText: { fontSize: 17, fontWeight: '700', color: '#1F2937' },
-  statusBadge: {
-    flexDirection: 'row', alignItems: 'center',
-    paddingHorizontal: 10, paddingVertical: 5, borderRadius: 10, gap: 5
-  },
-  paidBadge: { backgroundColor: '#DCFCE7' },
-  pendingBadge: { backgroundColor: '#FEF3C7' },
-  statusDot: { width: 6, height: 6, borderRadius: 3 },
-  statusText: { fontSize: 11, fontWeight: '700', letterSpacing: 0.3 },
-  paidText: { color: '#059669' },
-  pendingText: { color: '#D97706' },
-  cardDivider: { height: 1, backgroundColor: '#F1F5F9', marginBottom: 16 },
-  breakdownRow: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 18 },
-  breakdownItem: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  breakdownDot: { width: 4, height: 20, borderRadius: 2 },
-  breakdownLabel: { fontSize: 11, color: '#94A3B8', fontWeight: '500', marginBottom: 2 },
-  breakdownValue: { fontSize: 15, fontWeight: '700' },
-  downloadBtn: {
-    flexDirection: 'row', justifyContent: 'center', alignItems: 'center',
-    paddingVertical: 14, backgroundColor: '#FDF2F8',
-    borderRadius: 16, gap: 8, marginTop: 4
-  },
-  downloadText: { fontWeight: '700', fontSize: 14 }
-});

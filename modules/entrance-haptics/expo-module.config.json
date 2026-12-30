@@ -1,0 +1,5 @@
+{
+  "platforms": ["android", "apple"],
+  "android": { "modules": ["com.schoolims.entrance.EntranceHapticsModule"] },
+  "apple": { "modules": ["EntranceHapticsModule"], "podspecPath": "EntranceHaptics.podspec" }
+}

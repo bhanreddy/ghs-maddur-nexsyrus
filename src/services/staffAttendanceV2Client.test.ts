@@ -272,6 +272,26 @@ describe('production failure recovery', () => {
 
 
 describe('durable confirmation and serialization', () => {
+  it('preserves the owner’s signed request when another staff member tries to punch', async () => {
+    await approve();
+    post.mockImplementation(async (path: string) => {
+      if (path.endsWith('/challenge')) return challenge;
+      throw new APIError('Lost response', 0);
+    });
+    await expect(client.performCheckIn()).rejects.toThrow('Lost response');
+    const saved = await client.getPendingRequest('person-1');
+    expect(saved?.payload.action).toBe('check_in');
+    expect(await client.getPendingRequest('person-2')).toBeNull();
+    jest.clearAllMocks();
+    get.mockResolvedValueOnce({ device_registration_id: null, device_registration_status: 'none',
+      blocking_reasons: ['DEVICE_OWNED_BY_ANOTHER_STAFF'] });
+    await expect(client.performCheckIn()).rejects.toMatchObject({ code: 'DEVICE_OWNED_BY_ANOTHER_STAFF' });
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(post).not.toHaveBeenCalled();
+    expect(native.signWithBiometric).not.toHaveBeenCalled();
+    expect(await client.getPendingRequest('person-1')).toEqual(saved);
+    expect(await biometrics.getStoredRegistration()).toMatchObject({ personId: 'person-1', status: 'approved' });
+  });
   it('recovers a lost response after a second call without signing another punch', async () => {
     await approve();
     post.mockImplementation(async (path: string) => {

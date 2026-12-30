@@ -7,7 +7,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import BrokenErrorDoodle from './doodles/BrokenErrorDoodle';
 
 // ─── Types ──────────────────────────────────────────────────────────────────────
-export type AlertType = 'success' | 'error' | 'warning' | 'confirm' | 'info';
+export type AlertType = 'success' | 'error' | 'warning' | 'danger' | 'confirm' | 'info';
 
 export interface AlertButton {
   text: string;
@@ -29,6 +29,7 @@ const iconConfig: Record<AlertType, { emoji: string; bg: string; ring: string; t
   success: { emoji: '✓', bg: '#D1FAE5', ring: '#34D399', text: '#059669' },
   error:   { emoji: '✕', bg: '#FEE2E2', ring: '#F5C542', text: '#DC2626' },
   warning: { emoji: '!', bg: '#FEF3C7', ring: '#FBBF24', text: '#D97706' },
+  danger:  { emoji: '!', bg: '#FEE2E2', ring: '#DC2626', text: '#B91C1C' },
   confirm: { emoji: '?', bg: '#DBEAFE', ring: '#60A5FA', text: '#2563EB' },
   info:    { emoji: 'i', bg: '#E0E7FF', ring: '#818CF8', text: '#4F46E5' },
 };
@@ -263,13 +264,13 @@ function StandardAlertContent({
           <Text style={[styles.iconText, { color: icon.text }]}>{icon.emoji}</Text>
         </Animated.View>
 
-        <View style={styles.body}>
+        <ScrollView style={styles.messageScroll} contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
           {title ? <Text style={styles.title}>{title}</Text> : null}
           {message ? <Text style={styles.message}>{message}</Text> : null}
-        </View>
+        </ScrollView>
 
         <ScrollView
-          style={resolvedButtons.length > 2 ? styles.buttonScroll : undefined}
+          style={resolvedButtons.length > 2 ? styles.buttonScroll : styles.fixedButtons}
           contentContainerStyle={resolvedButtons.length > 2 ? styles.buttonScrollContent : undefined}
           nestedScrollEnabled
           keyboardShouldPersistTaps="handled"
@@ -544,6 +545,8 @@ const styles = StyleSheet.create({
     paddingBottom: 8,
     alignItems: 'center',
   },
+  messageScroll: { flexGrow: 0, flexShrink: 1 },
+  fixedButtons: { flexGrow: 0, flexShrink: 0 },
   errorBody: {
     paddingHorizontal: 28,
     paddingTop: 28,
@@ -697,6 +700,7 @@ const styles = StyleSheet.create({
   btnText: {
     fontSize: 15,
     fontWeight: '700',
+    textAlign: 'center',
     letterSpacing: 0.2,
     color: '#2A3142',
   },

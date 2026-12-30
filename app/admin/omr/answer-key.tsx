@@ -5,7 +5,6 @@ import {
   Text,
   StyleSheet,
   TouchableOpacity,
-  ScrollView,
   TextInput,
   ActivityIndicator,
   Modal,
@@ -14,7 +13,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as ImagePicker from 'expo-image-picker';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useLocalSearchParams } from 'expo-router';
 import { useTheme } from '../../../src/hooks/useTheme';
 import type { SchoolTheme } from '../../../src/theme/types';
 import AdminHeader from '../../../src/components/AdminHeader';
@@ -27,7 +26,6 @@ type MappingMode = 'GRID' | 'BULK' | 'SCAN';
 function OmrAnswerKeyContent() {
   const { theme, isDark } = useTheme();
   const styles = useMemo(() => getStyles(theme, isDark), [theme, isDark]);
-  const router = useRouter();
   const params = useLocalSearchParams<{ examId?: string }>();
 
   const [loading, setLoading] = useState(true);
@@ -55,59 +53,45 @@ function OmrAnswerKeyContent() {
       const res = await OmrService.getExams({ limit: 50 });
       if (res.success && res.data) {
         setExams(res.data);
-        if (!selectedExamId && res.data.length > 0) {
-          setSelectedExamId(res.data[0].id);
-        }
+        setSelectedExamId(prev => prev || res.data[0]?.id || '');
       }
     } catch (err: any) {
       alertCompat('Error', err.message || 'Failed to load exams');
     } finally {
       setLoading(false);
     }
-  }, [selectedExamId]);
+  }, []);
 
   useEffect(() => {
     fetchExams();
   }, [fetchExams]);
 
-  // Load answer key for selected exam
-  const loadExamAnswerKey = useCallback(async (examId: string) => {
-    if (!examId) return;
-    try {
-      setLoading(true);
-      const exam = exams.find((e: OmrExam) => e.id === examId) || null;
-      setActiveExam(exam);
-
-      const res = await OmrService.getAnswerKey(examId);
-      if (res.success && res.data) {
-        setAnswerKey(res.data);
-        const map: Record<number, string> = {};
-        res.data.questions?.forEach((q: OmrAnswerKeyQuestion) => {
-          map[q.question_number] = q.correct_option;
-        });
-        setQuestions(map);
-      } else {
-        setAnswerKey(null);
-        // Initialize empty questions based on exam question count
-        const count = exam?.question_count || exam?.total_questions || 50;
-        const initialMap: Record<number, string> = {};
-        for (let i = 1; i <= count; i++) {
-          initialMap[i] = '';
-        }
-        setQuestions(initialMap);
-      }
-    } catch (err: any) {
-      alertCompat('Error', err.message || 'Failed to load answer key');
-    } finally {
-      setLoading(false);
-    }
-  }, [exams]);
-
+  const generation = React.useRef(0);
   useEffect(() => {
-    if (selectedExamId) {
-      loadExamAnswerKey(selectedExamId);
-    }
-  }, [selectedExamId, loadExamAnswerKey]);
+    const current = ++generation.current;
+    const exam = exams.find(e => e.id === selectedExamId);
+    setActiveExam(exam || null);
+    setQuestions({});
+    setAnswerKey(null);
+    setBulkText('');
+    setChangeReason('');
+    if (!exam) return;
+    setLoading(true);
+    OmrService.getAnswerKey(exam.id).then(({ data }) => {
+      if (current !== generation.current) return;
+      setAnswerKey(data);
+      setQuestions(Object.fromEntries((data?.questions || []).map(q => [q.question_number, q.correct_option])));
+    }).catch(err => {
+      if (current !== generation.current) return;
+      setActiveExam(null);
+      alertCompat('Key unavailable', err.message);
+    }).finally(() => {
+      if (current === generation.current) setLoading(false);
+    });
+  }, [exams, selectedExamId]);
+
+  const options = activeExam?.options_per_question === 2 ? ['T', 'F'] :
+    'ABCDE'.slice(0, activeExam?.options_per_question || 4).split('');
 
   // Handle single question toggle in Grid mode
   const handleSelectOption = (questionNum: number, option: string) => {
@@ -122,32 +106,18 @@ function OmrAnswerKeyContent() {
     const text = bulkText.trim();
     if (!text) return;
 
-    const newMap = { ...questions };
-    const maxQ = activeExam?.question_count || activeExam?.total_questions || 50;
-
-    // Pattern 1: "1-B", "1:B", "1B"
-    const pairRegex = /(\d+)\s*[-:=]?\s*([A-Da-d])/g;
-    let match;
-    let matchedAny = false;
-
-    while ((match = pairRegex.exec(text)) !== null) {
-      const qNum = parseInt(match[1], 10);
-      const opt = match[2].toUpperCase();
-      if (qNum >= 1 && qNum <= maxQ) {
-        newMap[qNum] = opt;
-        matchedAny = true;
+    const newMap: Record<number, string> = {};
+    const tokens = text.toUpperCase().replace(/(\d+)\s*[-:=]?\s*([A-Z])/g, '$1$2').split(/[\s,;]+/);
+    const numbered = /^\d/.test(tokens[0]);
+    for (const [i, token] of tokens.entries()) {
+      const pair = token.match(/^(\d+)?([A-Z])$/);
+      const q = numbered ? Number(pair?.[1]) : i + 1;
+      if (!pair || !!pair[1] !== numbered || !options.includes(pair[2]) || !Number.isInteger(q) ||
+        q < 1 || q > totalQuestions || newMap[q]) {
+        alertCompat('Invalid key', `Check “${token}”. Use unique questions 1–${totalQuestions} and ${options.join('/')}.`);
+        return;
       }
-    }
-
-    // Pattern 2: space or comma separated letters: "A B C D A B C"
-    if (!matchedAny) {
-      const letters = text.replace(/[^A-Da-d\s,]/g, '').split(/[\s,]+/).filter(Boolean);
-      letters.forEach((letter, idx) => {
-        const qNum = idx + 1;
-        if (qNum <= maxQ) {
-          newMap[qNum] = letter.toUpperCase();
-        }
-      });
+      newMap[q] = pair[2];
     }
 
     setQuestions(newMap);
@@ -160,6 +130,7 @@ function OmrAnswerKeyContent() {
     if (!selectedExamId) return;
 
     try {
+      const current = generation.current;
       const permission = await ImagePicker.requestCameraPermissionsAsync();
       if (!permission.granted) {
         alertCompat('Camera Permission', 'Camera access is required to scan master answer sheet.');
@@ -180,10 +151,8 @@ function OmrAnswerKeyContent() {
         });
 
         if (res.success && res.data?.detected_key) {
-          setQuestions((prev) => ({
-            ...prev,
-            ...res.data!.detected_key,
-          }));
+          if (generation.current !== current) return;
+          setQuestions(res.data.detected_key);
           setMappingMode('GRID');
           alertCompat('Master Sheet Scanned', `Auto-detected ${Object.keys(res.data.detected_key).length} answers. Check the grid to verify.`);
         }
@@ -204,15 +173,22 @@ function OmrAnswerKeyContent() {
       .map(([qNum, opt]) => ({
         question_number: parseInt(qNum, 10),
         correct_option: opt,
-        weight: 1.0,
+        weightage: answerKey?.questions.find(q => q.question_number === Number(qNum))?.weightage,
+        negative_weightage: answerKey?.questions.find(q => q.question_number === Number(qNum))?.negative_weightage,
       }));
 
+    if (loading || !activeExam || selectedExamId !== activeExam.id || scanningMaster) return;
+    if (publish && questionList.length !== totalQuestions) {
+      alertCompat('Incomplete key', `Complete all ${totalQuestions} questions before publishing.`);
+      return;
+    }
     if (questionList.length === 0) {
       alertCompat('Incomplete Key', 'Please specify answers for at least one question.');
       return;
     }
 
     try {
+      const current = generation.current;
       setSaving(true);
       const payload = {
         exam_id: selectedExamId,
@@ -223,6 +199,8 @@ function OmrAnswerKeyContent() {
 
       const res = await OmrService.saveAnswerKey(payload);
       if (res.success && res.data) {
+        if (current !== generation.current) return;
+        if (publish && res.data.status.toLowerCase() !== 'published') throw new Error('Publication was not confirmed.');
         setAnswerKey(res.data);
         setPublishModalVisible(false);
         setChangeReason('');
@@ -239,7 +217,7 @@ function OmrAnswerKeyContent() {
   };
 
   const totalConfigured = Object.values(questions).filter(Boolean).length;
-  const totalQuestions = activeExam?.question_count || activeExam?.total_questions || 50;
+  const totalQuestions = activeExam?.question_count || activeExam?.total_questions || 0;
 
   return (
     <View style={styles.root}>
@@ -339,10 +317,7 @@ function OmrAnswerKeyContent() {
         <View style={styles.bulkContainer}>
           <Text style={styles.bulkTitle}>Fast Text Input</Text>
           <Text style={styles.bulkHelp}>
-            Enter answers separated by commas, spaces, or dashes. Format examples:{'\n'}
-            • "1-B, 2-C, 3-A, 4-D"{'\n'}
-            • "1B 2C 3A 4D"{'\n'}
-            • "B C A D B A C D"
+            Replace the grid with numbered pairs or a sequence of {options.join(', ')}. For example, 1-{options[0]}, 2-{options[1]} or {options[0]} {options[1]}.
           </Text>
           <TextInput
             style={styles.bulkInput}
@@ -370,7 +345,7 @@ function OmrAnswerKeyContent() {
                   </View>
 
                   <View style={styles.optionsRow}>
-                    {['A', 'B', 'C', 'D'].map((opt) => {
+                    {options.map((opt) => {
                       const isSelected = currentOpt === opt;
                       return (
                         <TouchableOpacity
@@ -397,7 +372,7 @@ function OmrAnswerKeyContent() {
         <TouchableOpacity
           style={styles.draftBtn}
           onPress={() => handleSaveAnswerKey(false)}
-          disabled={saving}
+          disabled={saving || loading || scanningMaster || !activeExam}
         >
           {saving ? (
             <ActivityIndicator size="small" color={theme.colors.text} />
@@ -412,7 +387,7 @@ function OmrAnswerKeyContent() {
         <TouchableOpacity
           style={styles.publishBtn}
           onPress={() => setPublishModalVisible(true)}
-          disabled={saving}
+          disabled={saving || loading || scanningMaster || !activeExam}
         >
           <LinearGradient
             colors={['#4F46E5', '#6366F1']}
@@ -440,7 +415,7 @@ function OmrAnswerKeyContent() {
             </View>
             <Text style={styles.modalTitle}>Publish Answer Key Version</Text>
             <Text style={styles.modalSub}>
-              Publishing will update the official answer key. Any existing scans will automatically be marked for re-evaluation.
+              Publishing recalculates unfinalized scans. Finalized sheets block key changes.
             </Text>
 
             <TextInput
@@ -462,7 +437,7 @@ function OmrAnswerKeyContent() {
               <TouchableOpacity
                 style={styles.modalConfirmBtn}
                 onPress={() => handleSaveAnswerKey(true)}
-                disabled={saving}
+                disabled={saving || loading || scanningMaster || !activeExam}
               >
                 {saving ? (
                   <ActivityIndicator size="small" color="#FFF" />
@@ -612,7 +587,7 @@ function getStyles(theme: SchoolTheme, isDark: boolean) {
       justifyContent: 'space-between',
     },
     gridRow: {
-      width: '48%',
+      width: '100%',
       flexDirection: 'row',
       alignItems: 'center',
       backgroundColor: theme.colors.surface,

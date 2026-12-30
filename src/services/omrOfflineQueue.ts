@@ -1,191 +1,202 @@
-/**
- * SchoolIMS — OMR Offline Queue
- * Persists captured sheets locally and syncs idempotently when connectivity returns.
- */
-
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import NetInfo from '@react-native-community/netinfo';
-import { omrService } from './omrService';
+import * as Files from 'expo-file-system/legacy';
+import { omrService, type QueueIdentity } from './omrService';
 
-const OMR_QUEUE_STORAGE_KEY = '@schoolims_omr_offline_queue_v1';
-const MAX_QUEUE_ITEMS = 25;
+const LEGACY = '@schoolims_omr_offline_queue_v1';
+export const ownerKey = (who: QueueIdentity) =>
+  encodeURIComponent(JSON.stringify([who.schoolId, who.authUserId, who.contextId]));
+const prefix = (who: QueueIdentity) => '@omr:v2:' + ownerKey(who) + ':';
+const photoFile = (key: string) =>
+  Files.documentDirectory ? Files.documentDirectory + 'omr-' + encodeURIComponent(key) + '.jpg' : null;
 
-export interface QueuedOmrScan {
+export interface PendingSheet {
   clientScanId: string;
   omrExamId: string;
-  sheetId: string;
+  sheetId?: string;
   batchId?: string;
-  imageBase64: string;
-  qrPayload?: string;
-  detectedRollNumber?: number | null;
-  detectedAnswers?: any[];
-  overallConfidence?: number;
-  qualityScore?: string;
+  keyId?: string;
+  keyVersion?: number;
+  roll?: number;
+  section?: string;
+  score?: number;
+  maximum?: number;
+  flags?: number[];
+  readings?: {
+    questionNumber: number;
+    detectedOption: string;
+    allOptions: Record<string, { fillRatio: number }>;
+  }[];
+  note?: string;
   timestamp: string;
   retryCount: number;
+  error?: string;
+}
+export type QueuedOmrScan = PendingSheet & { imageBase64: string };
+type Capture = Omit<QueuedOmrScan, 'clientScanId' | 'timestamp' | 'retryCount'> & { clientScanId?: string };
+
+export function newClientScanId() {
+  return `omr_${Date.now()}_${Math.random().toString(36).slice(2)}_${Math.random().toString(36).slice(2)}`;
 }
 
-function newClientScanId(): string {
-  return `omr_scan_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
-}
-
+// Each photo is durable before its index becomes visible. Sync removes only acknowledged IDs.
+// Use separate files on native platforms so photos do not consume the Android preferences database.
 class OmrOfflineQueueManager {
-  private listeners: Array<(count: number) => void> = [];
-  private isSyncing = false;
-
+  private listeners = new Set<(count: number) => void>();
+  private flights = new Map<string, Promise<{ synced: number; failed: number }>>();
   constructor() {
     NetInfo.addEventListener((state) => {
-      if (state.isConnected && state.isInternetReachable !== false) {
-        this.syncQueue().catch((err) => {
-          console.warn('[OmrOfflineQueue] Auto-sync on reconnect failed:', err?.message || err);
+      if (state.isConnected && state.isInternetReachable !== false)
+        void this.syncQueue().catch(() => {
+          /* Retry from the authenticated scanner. */
         });
-      }
     });
   }
 
-  public addListener(cb: (count: number) => void): () => void {
-    this.listeners.push(cb);
+  addListener(cb: (count: number) => void) {
+    this.listeners.add(cb);
     return () => {
-      this.listeners = this.listeners.filter((l) => l !== cb);
+      this.listeners.delete(cb);
     };
   }
 
-  private async notifyListeners(): Promise<void> {
+  private async notify() {
     const count = await this.getQueueCount();
-    this.listeners.forEach((l) => {
-      try {
-        l(count);
-      } catch {}
-    });
+    this.listeners.forEach((cb) => cb(count));
   }
 
-  public async getQueue(): Promise<QueuedOmrScan[]> {
-    try {
-      const raw = await AsyncStorage.getItem(OMR_QUEUE_STORAGE_KEY);
-      return raw ? JSON.parse(raw) : [];
-    } catch {
-      return [];
-    }
+  async legacyCount() {
+    const raw = await AsyncStorage.getItem(LEGACY);
+    return raw ? JSON.parse(raw).length : 0;
   }
 
-  public async getQueueCount(): Promise<number> {
-    const queue = await this.getQueue();
-    return queue.length;
+  async pending(who?: QueueIdentity): Promise<PendingSheet[]> {
+    const start = prefix(who || (await omrService.queueIdentity()));
+    const keys = (await AsyncStorage.getAllKeys()).filter((key) => key.startsWith(start));
+    if (!keys.length) return [];
+    return (await AsyncStorage.multiGet(keys))
+      .flatMap(([, value]) => (value ? [JSON.parse(value) as PendingSheet] : []))
+      .sort((a, b) => a.timestamp.localeCompare(b.timestamp));
   }
 
-  public async enqueueScan(scanData: {
-    omrExamId: string;
-    sheetId: string;
-    imageBase64: string;
-    batchId?: string;
-    qrPayload?: string;
-    detectedRollNumber?: number | null;
-    detectedAnswers?: any[];
-    overallConfidence?: number;
-    qualityScore?: string;
-    clientScanId?: string;
-  }): Promise<QueuedOmrScan> {
-    const item: QueuedOmrScan = {
-      clientScanId: scanData.clientScanId || newClientScanId(),
-      omrExamId: scanData.omrExamId,
-      sheetId: scanData.sheetId,
-      batchId: scanData.batchId,
-      imageBase64: scanData.imageBase64 || '',
-      qrPayload: scanData.qrPayload,
-      detectedRollNumber: scanData.detectedRollNumber,
-      detectedAnswers: scanData.detectedAnswers,
-      overallConfidence: scanData.overallConfidence,
-      qualityScore: scanData.qualityScore || 'GOOD',
+  async photo(id: string, who?: QueueIdentity) {
+    const key = prefix(who || (await omrService.queueIdentity())) + id;
+    const path = photoFile(key);
+    const data = path
+      ? await Files.readAsStringAsync(path, { encoding: Files.EncodingType.Base64 })
+      : await AsyncStorage.getItem('photo:' + key);
+    if (!data) throw new Error('Saved photo missing. Review this entry and recapture the original.');
+    return data;
+  }
+
+  async getQueue() {
+    const who = await omrService.queueIdentity();
+    return Promise.all(
+      (await this.pending(who)).map(async (row) => ({
+        ...row,
+        imageBase64: await this.photo(row.clientScanId, who),
+      })),
+    );
+  }
+
+  async getQueueCount() {
+    return (await this.pending()).length;
+  }
+
+  async enqueueScan(capture: Capture, owner?: QueueIdentity): Promise<QueuedOmrScan> {
+    const who = owner || (await omrService.queueIdentity());
+    const { imageBase64, ...fields } = capture;
+    if (!imageBase64) throw new Error('Missing capture. Retake this sheet.');
+    const row: PendingSheet = {
+      ...fields,
+      clientScanId: fields.clientScanId || newClientScanId(),
       timestamp: new Date().toISOString(),
       retryCount: 0,
     };
-
-    const queue = await this.getQueue();
-    const next = [...queue.filter((row) => row.clientScanId !== item.clientScanId), item].slice(-MAX_QUEUE_ITEMS);
-    await AsyncStorage.setItem(OMR_QUEUE_STORAGE_KEY, JSON.stringify(next));
-    await this.notifyListeners();
-
-    const net = await NetInfo.fetch();
-    if (net.isConnected) {
-      this.syncQueue().catch(() => {});
-    }
-
-    return item;
+    const key = prefix(who) + row.clientScanId;
+    if (await AsyncStorage.getItem(key)) throw new Error('This capture is already saved.');
+    const path = photoFile(key);
+    if (path) await Files.writeAsStringAsync(path, imageBase64, { encoding: Files.EncodingType.Base64 });
+    else await AsyncStorage.setItem('photo:' + key, imageBase64);
+    await AsyncStorage.setItem(key, JSON.stringify(row));
+    void this.notify().catch(() => {});
+    if (!row.error)
+      void NetInfo.fetch()
+        .then((state) =>
+          state.isConnected && state.isInternetReachable !== false ? this.syncQueue() : undefined,
+        )
+        .catch(() => {});
+    return { ...row, imageBase64 };
   }
 
-  public async syncQueue(): Promise<{ synced: number; failed: number }> {
-    if (this.isSyncing) {
-      return { synced: 0, failed: 0 };
-    }
+  private async remove(who: QueueIdentity, id: string) {
+    const key = prefix(who) + id;
+    const path = photoFile(key);
+    await AsyncStorage.removeItem(key);
+    if (path) await Files.deleteAsync(path, { idempotent: true });
+    else await AsyncStorage.removeItem('photo:' + key);
+  }
 
-    const queue = await this.getQueue();
-    if (queue.length === 0) {
-      return { synced: 0, failed: 0 };
-    }
+  async discard(id: string) {
+    const who = await omrService.queueIdentity();
+    if (this.flights.has(prefix(who))) throw new Error('Wait for synchronization to finish.');
+    await this.remove(who, id);
+    await this.notify();
+  }
 
-    this.isSyncing = true;
-    let syncedCount = 0;
-    const remaining: QueuedOmrScan[] = [];
+  async syncQueue() {
+    const who = await omrService.queueIdentity();
+    const scope = prefix(who);
+    const active = this.flights.get(scope);
+    if (active) return active;
+    const task = this.upload(who).finally(() => this.flights.delete(scope));
+    this.flights.set(scope, task);
+    return task;
+  }
 
-    const examGroups = new Map<string, QueuedOmrScan[]>();
-    queue.forEach((item) => {
-      if (!examGroups.has(item.omrExamId)) examGroups.set(item.omrExamId, []);
-      examGroups.get(item.omrExamId)!.push(item);
-    });
-
-    for (const [examId, items] of examGroups.entries()) {
-      try {
-        const payload = {
-          omr_exam_id: examId,
-          batch_id: items[0].batchId,
-          scans: items.map((i) => ({
-            sheet_id: i.sheetId,
-            client_scan_id: i.clientScanId,
-            detected_roll_number: i.detectedRollNumber,
-            detected_answers: i.detectedAnswers,
-            overall_confidence: i.overallConfidence,
-            quality_score: i.qualityScore,
-            imageBase64: i.imageBase64 || undefined,
-          })),
-        };
-
-        const res = await omrService.batchSyncScans(payload);
-        if (res.success) {
-          const failedIds = new Set(
-            (res.data || []).filter((row: any) => !row.scanId).map((row: any) => row.clientScanId)
+  private async upload(who: QueueIdentity) {
+    let synced = 0,
+      failed = 0;
+    const attempted = new Set<string>();
+    for (;;) {
+      const rows = (await this.pending(who)).filter((row) => !attempted.has(row.clientScanId));
+      if (!rows.length) break;
+      for (const row of rows) {
+        const id = row.clientScanId;
+        attempted.add(id);
+        try {
+          const response = await omrService.batchSyncScans(
+            {
+              omr_exam_id: row.omrExamId,
+              batch_id: row.batchId,
+              scans: [
+                {
+                  client_scan_id: id,
+                  sheet_id: row.sheetId,
+                  answer_key_id: row.keyId,
+                  imageBase64: await this.photo(id, who),
+                },
+              ],
+            },
+            who,
           );
-          items.forEach((item) => {
-            if (failedIds.has(item.clientScanId) && item.retryCount < 8) {
-              remaining.push({ ...item, retryCount: item.retryCount + 1 });
-            } else if (!failedIds.has(item.clientScanId)) {
-              syncedCount += 1;
-            } else {
-              remaining.push({ ...item, retryCount: item.retryCount + 1 });
-            }
-          });
-        } else {
-          remaining.push(...items.map((i) => ({ ...i, retryCount: i.retryCount + 1 })));
+          const receipt = response.data?.find((item) => item.clientScanId === id);
+          if (!response.success || !receipt?.scanId || receipt.error)
+            throw new Error(receipt?.error || 'No matching server receipt. Retry sync.');
+        } catch (error: any) {
+          await AsyncStorage.setItem(
+            prefix(who) + id,
+            JSON.stringify({ ...row, retryCount: row.retryCount + 1, error: error.message }),
+          );
+          failed++;
+          continue;
         }
-      } catch (err) {
-        console.warn(`[OmrOfflineQueue] Batch upload failed for exam ${examId}:`, err);
-        remaining.push(...items.map((i) => ({ ...i, retryCount: i.retryCount + 1 })));
+        await this.remove(who, id);
+        synced++;
       }
     }
-
-    try {
-      await AsyncStorage.setItem(OMR_QUEUE_STORAGE_KEY, JSON.stringify(remaining));
-      await this.notifyListeners();
-    } catch {}
-
-    this.isSyncing = false;
-    return { synced: syncedCount, failed: remaining.length };
-  }
-
-  public async clearQueue(): Promise<void> {
-    await AsyncStorage.removeItem(OMR_QUEUE_STORAGE_KEY);
-    await this.notifyListeners();
+    await this.notify();
+    return { synced, failed };
   }
 }
-
 export const omrOfflineQueue = new OmrOfflineQueueManager();
-export { newClientScanId };

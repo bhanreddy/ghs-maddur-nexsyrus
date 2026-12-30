@@ -35,8 +35,11 @@ const AGEING_KEYS = [
 ] as const;
 
 export default function FeeRecoveryView({
-  onSelectStudent,
+  onSelectStudent, classId, className, clearClass,
 }: {
+  classId?: string;
+  className?: string;
+  clearClass?: () => void;
   onSelectStudent?: (studentId: string) => void;
 }) {
   const { hasPermission } = usePermissions();
@@ -77,6 +80,7 @@ export default function FeeRecoveryView({
       const [ov, defs, rules] = await Promise.all([
         FeeRecoveryService.getOverview(),
         FeeRecoveryService.getDefaulters({
+          class_id: classId,
           ageing_stage: selectedAgeing === 'all' ? undefined : selectedAgeing,
           search: searchQuery.trim() || undefined,
           limit: 50,
@@ -85,6 +89,9 @@ export default function FeeRecoveryView({
         canManage ? FeeRecoveryService.getRules() : Promise.resolve(null),
       ]);
       if (currentRequest !== requestId.current) return;
+      if (classId && defs.data.some(student => student.class_id !== classId)) {
+        throw new Error('The class filter is unavailable. Try again.');
+      }
       setTotalPages(defs.pagination.total_pages);
       setOverview(ov);
       setDefaulters(defs.data || []);
@@ -94,7 +101,7 @@ export default function FeeRecoveryView({
     } finally {
       if (currentRequest === requestId.current) setLoading(false);
     }
-  }, [selectedAgeing, searchQuery, page, canView, canManage, featuresLoading]);
+  }, [classId, selectedAgeing, searchQuery, page, canView, canManage, featuresLoading]);
 
   useEffect(() => {
     setSelectedIds(new Set());
@@ -282,6 +289,12 @@ export default function FeeRecoveryView({
         })}
       </ScrollView>
 
+      {classId && <View style={s.filterRow}>
+        <Text style={s.sectionTitle}>Students · {className || 'Selected class'}</Text>
+        <TouchableOpacity accessibilityRole="button" onPress={() => {
+          setSelectedIds(new Set()); setDefaulters([]); setPage(1); clearClass?.();
+        }}><Text style={s.singleRemindText}>All classes</Text></TouchableOpacity>
+      </View>}
       {/* 4. Search and Select All Row */}
       <View style={s.filterRow}>
         <View style={s.searchWrap}>

@@ -1,10 +1,19 @@
-import { api, API_BASE_URL, getAccessToken } from './apiClient';
+import { api, API_BASE_URL, getAccessToken, normalizeApiEndpoint } from './apiClient';
 import type {
   DocumentTemplate,
   FeeDueStudentsResponse,
   DocumentGenerationJob,
 } from '../types/documentTemplate';
 import { SCHOOL_ID } from '../constants/school';
+
+function exportUrl(format: string, filters: Record<string, unknown> = {}) {
+  const query = new URLSearchParams({ school_id: String(SCHOOL_ID) });
+  for (const [key, value] of Object.entries(filters)) {
+    if (value != null && value !== '' && key !== 'school_id') query.set(key, String(value));
+  }
+  const endpoint = normalizeApiEndpoint(`/api/v1/fee-due-slips/export/${format}`);
+  return `${API_BASE_URL}${endpoint}?${query}`;
+}
 
 export const FeeDueSlipService = {
   /**
@@ -96,10 +105,12 @@ export const FeeDueSlipService = {
     template_definition?: any;
     page_settings?: any;
     student_id?: string;
+    student_ids?: string[];
+    class_id?: string;
     academic_year_id?: string;
     use_sample_data?: boolean;
-  }): Promise<{ html: string; resolved_data: any }> {
-    return await api.post<{ html: string; resolved_data: any }>(
+  }): Promise<{ html: string; resolved_data: any; student_count?: number }> {
+    return await api.post<{ html: string; resolved_data: any; student_count?: number }>(
       '/api/v1/fee-due-slips/preview',
       payload
     );
@@ -164,12 +175,7 @@ export const FeeDueSlipService = {
    */
   async downloadExcel(filters: Record<string, any> = {}): Promise<Blob> {
     const token = await getAccessToken();
-    const query = new URLSearchParams({
-      ...filters,
-      school_id: String(SCHOOL_ID),
-    }).toString();
-
-    const response = await fetch(`${API_BASE_URL}/api/v1/fee-due-slips/export/xlsx?${query}`, {
+    const response = await fetch(exportUrl('xlsx', filters), {
       headers: {
         Authorization: `Bearer ${token}`,
         'X-School-Id': String(SCHOOL_ID),
@@ -186,12 +192,7 @@ export const FeeDueSlipService = {
    */
   async downloadCsv(filters: Record<string, any> = {}): Promise<string> {
     const token = await getAccessToken();
-    const query = new URLSearchParams({
-      ...filters,
-      school_id: String(SCHOOL_ID),
-    }).toString();
-
-    const response = await fetch(`${API_BASE_URL}/api/v1/fee-due-slips/export/csv?${query}`, {
+    const response = await fetch(exportUrl('csv', filters), {
       headers: {
         Authorization: `Bearer ${token}`,
         'X-School-Id': String(SCHOOL_ID),
@@ -212,7 +213,7 @@ export const FeeDueSlipService = {
     academic_year_id?: string;
   }): Promise<Blob> {
     const token = await getAccessToken();
-    const response = await fetch(`${API_BASE_URL}/api/v1/fee-due-slips/export/docx`, {
+    const response = await fetch(exportUrl('docx'), {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -236,7 +237,7 @@ export const FeeDueSlipService = {
     academic_year_id?: string;
   }): Promise<Blob> {
     const token = await getAccessToken();
-    const response = await fetch(`${API_BASE_URL}/api/v1/fee-due-slips/export/zip`, {
+    const response = await fetch(exportUrl('zip'), {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -264,12 +265,23 @@ export const FeeDueSlipService = {
     return this.getHistory(limit);
   },
 
-  async previewHtml(templateId?: string, options: { student_id?: string; student_ids?: string[] } = {}): Promise<string> {
+  async previewHtml(templateId?: string, options: {
+    student_id?: string;
+    student_ids?: string[];
+    class_id?: string;
+    academic_year_id?: string;
+  } = {}): Promise<string> {
+    const ids = options.student_ids || (options.student_id ? [options.student_id] : []);
+    if (ids.length > 50) throw new Error('Preview up to 50 slips at once or use Generate.');
     const res = await this.previewSlip({
+      ...options,
       template_id: templateId,
-      student_id: options.student_id || (options.student_ids?.[0]),
-      use_sample_data: !options.student_id && (!options.student_ids || options.student_ids.length === 0),
+      student_id: ids[0],
+      use_sample_data: !ids.length,
     });
+    if (ids.length > 1 && res.student_count !== ids.length) {
+      throw new Error('The server returned an incomplete preview. Refresh the list or use Generate.');
+    }
     return res.html;
   },
 

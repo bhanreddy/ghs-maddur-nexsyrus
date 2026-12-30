@@ -8,7 +8,7 @@ import {
   View, Text, StyleSheet, FlatList, TouchableOpacity, StatusBar, Pressable, Platform, ActivityIndicator, RefreshControl, Image, Linking, useWindowDimensions, TextInput, type ScrollViewProps,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
 import AdminHeader from '../../../src/components/AdminHeader';
 import { useAccountsWebChrome } from '../../../src/contexts/AccountsWebChromeContext';
@@ -1144,7 +1144,7 @@ export default function AccountsFees() {
 
 function AccountsFeesContent() {
   const { user } = useAuth();
-  const { isEnabled: isFeatureEnabled } = useFeatures();
+  const { isEnabled: isFeatureEnabled, loading: featuresLoading } = useFeatures();
   const recoveryEnabled = isFeatureEnabled('nav.fees');
   const visibleViewModes = useMemo(() => VIEW_MODES.filter(mode => mode !== 'Fee Recovery' || recoveryEnabled), [recoveryEnabled]);
   const { isDark } = useTheme();
@@ -1152,6 +1152,8 @@ function AccountsFeesContent() {
   const styles = useMemo(() => getStyles(isDark), [isDark]);
   const router = useRouter();
 
+  const params = useLocalSearchParams<{ classId?: string; view?: string }>();
+  const initialClass = typeof params.classId === 'string' && params.classId ? params.classId : null;
   const [searchQuery, setSearchQuery] = useState('');
   const [submittedSearch, setSubmittedSearch] = useState('');
   const [filtersExpanded, setFiltersExpanded] = useState(false);
@@ -1162,7 +1164,7 @@ function AccountsFeesContent() {
   const wideResults = contentWidth >= 720;
   const searchRef = useRef<TextInput>(null);
   const [classes, setClasses] = useState<ClassInfo[]>([]);
-  const [selectedClassId, setSelectedClassId] = useState<string | null>(null);
+  const [selectedClassId, setSelectedClassId] = useState<string | null>(initialClass);
   const [admissionNoInput, setAdmissionNoInput] = useState('');
   const [submittedAdmissionNo, setSubmittedAdmissionNo] = useState('');
   const [fatherNameInput, setFatherNameInput] = useState('');
@@ -1171,7 +1173,8 @@ function AccountsFeesContent() {
   const [submittedMobile, setSubmittedMobile] = useState('');
   const [villageInput, setVillageInput] = useState('');
   const [submittedVillage, setSubmittedVillage] = useState('');
-  const [activeView, setActiveView] = useState<ViewMode>('Students');
+  const [requestedView, setActiveView] = useState<ViewMode>(params.view === 'recovery' ? 'Fee Recovery' : 'Students');
+  const activeView = requestedView === 'Fee Recovery' && !featuresLoading && !recoveryEnabled ? 'Students' : requestedView;
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -1811,6 +1814,9 @@ function AccountsFeesContent() {
         <>
           <View style={styles.recoveryControls}>{workspaceControls}</View>
           <FeeRecoveryView
+            classId={params.view === 'recovery' ? selectedClassId || undefined : undefined}
+            className={classes.find(c => c.id === selectedClassId)?.name}
+            clearClass={() => setSelectedClassId(null)}
             onSelectStudent={(studentId) => {
               router.push({
                 pathname: '/accounts/fees/details',

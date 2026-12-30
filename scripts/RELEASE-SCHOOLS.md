@@ -25,9 +25,10 @@ Edit `scripts/school-release.config.json`:
 - `preserveSourceVersion: true` keeps the master `app.json`'s `expo.version` while
   applying each school's app configuration. Android version codes use the school's
   existing EAS remote version and `autoIncrement: true`.
-- Each school has an `expected` identity: owner, Expo project ID, Android package,
-  and school ID. These are checked against the SSD app/profile files before any
-  release work. Update these deliberately when moving or reconfiguring a school.
+- Dedicated builds pin the owner, Expo project ID, Android package and school ID.
+  Mana and Namma pin the owner, slug and Android package. Their school identity
+  comes from the signed-in account. The runner checks these values against the
+  SSD inputs before release work.
 
 Account-specific files extend this shared configuration and restrict the batch to
 one account. They contain only `extends` and `account`; school settings and login
@@ -36,7 +37,7 @@ shared file. An account file cannot be overridden to release another account.
 
 - `scripts/school-release.nexsyrus.json`: GHS, Global, Samskruthe, Slate, VMS.
 - `scripts/school-release.nexsyrus1.json`: Bhashayam, Chaitanya, NMMS, Chanakya.
-- `scripts/school-release.bhan_reddy.json`: Default/demo.
+- `scripts/school-release.bhan_reddy.json`: Default/demo, Mana School, Namma School.
 
 Signing credentials must already be configured for each school's EAS project;
 noninteractive builds stop if credentials or access are missing. To configure them
@@ -58,6 +59,13 @@ node scripts/release-schools.cjs --dry-run
 This validates local inputs for the selected schools without changing login,
 creating release folders, accessing GitHub, running prebuild, or submitting builds.
 It cannot verify network access or remote signing credentials.
+
+To preview all 12 GitHub targets and see which EAS projects are pending:
+
+```bash
+node scripts/github-push.cjs --dry-run
+node scripts/github-eas-release.cjs --dry-run
+```
 
 Preview checks the PNG signatures of the effective source and SSD assets. A JPEG
 renamed to `.png` fails Android resource compilation; convert the file to PNG
@@ -161,11 +169,10 @@ npm run release:bhan-reddy
 npm run release:bhan-reddy -- --execute
 ```
 
-This selects enabled schools whose `account` is `bhan_reddy` in the shared config.
-Currently that is only `default` (`Default File` → `bhanreddy/IMS-frontend`, profile
-`school-1-production`). It uses manual login as `bhan_reddy`. If a different username
-is logged in, the script pauses for logout/login or a recheck. No password or token
-needs to be added to the config.
+The `bhan_reddy` GitHub batch includes Default, Mana and Namma. The EAS batch
+uses manual login as `bhan_reddy` and submits linked projects. Its preview marks
+unlinked apps as pending. An explicit selection with `--schools` stops before
+release work if any selected app is pending.
 
 To add another school to this batch, change its `account` in the shared config to
 `bhan_reddy` after ensuring that login has access to the existing Expo project.
@@ -203,7 +210,28 @@ the configured branches and submits production builds, which may consume EAS quo
 It does not submit AABs to Google Play.
 
 The default config covers `ghs`, `global`, `samskruthe`, `slate`, `vms`, `bhashayam`,
-`chaitanya`, `nmms`, `chanakya`, and `default`.
+`chaitanya`, `nmms`, `chanakya`, `default`, `mana` and `namma`.
+
+## Mana and Namma EAS setup
+
+Both shared apps can use the GitHub-only workflow. For an EAS release, link
+`@bhan_reddy/mana-school` and `@bhan_reddy/namma-school` to their respective SSD
+`app.json` files and record the matching `expected.projectId` for each app in the
+shared release config. Configure Android signing for each project and create
+`MANA_ANDROID_GOOGLE_SERVICES_FILE` or `NAMMA_ANDROID_GOOGLE_SERVICES_FILE` as a
+project file variable in its EAS production environment. Use the matching
+Firebase Android registration from that app's SSD folder.
+
+The runner checks the linked project name and ID. It verifies that the project's
+Android Firebase variable has type **file** in the selected EAS environment.
+Keep file paths out of `eas.json`. The SSD Android registration stays in the
+private local workspace for prebuild. The cloud build receives its file from EAS.
+Both shared apps omit the master Android JSON and iOS plist from Git.
+
+```bash
+node scripts/github-push.cjs --schools mana,namma --dry-run
+node scripts/github-eas-release.cjs --schools mana,namma --dry-run
+```
 
 ## Manual account switching
 
@@ -263,10 +291,15 @@ interactive terminal; manual groups require a terminal whenever login must chang
    Shared runtime exports belong outside `src/constants/` (for example,
    `src/config/adminCoreQuickActions.ts`), so an older school catalogue cannot
    erase a new export needed during startup.
+   For Mana and Namma, also apply `app.config.js` and map any SSD `Locale/` files
+   to `src/Locale/`. Namma requires the Kannada locale and English overrides.
 3. Read `.env` or, for VMS, `env`. SSD environment files must contain public Expo
-   values only. The production profile wins on conflicting values. The resolved
+   values only. The production profile wins on conflicting values, with Android
+   overrides applied last, including inherited Android settings. The resolved
    public values go into both a private workspace `.env` and the selected EAS
    profile, so local prebuild and remote compilation receive the same values.
+   Mana and Namma read their school from the active account, so keep fixed
+   school ID, code, name and logo variables out of their build environments.
 4. Check the selected login. Clone the school's repo and preserve its history.
    Replace the clone's source with the frozen frontend plus school overlays.
    Files only present in the destination repo are removed from the new commit.
@@ -289,6 +322,11 @@ Root generated native folders are excluded from Git and the EAS upload; EAS
 regenerates native projects from the app configuration. Tracked native code inside
 custom `modules/` is retained. `.env` files, `secrets/`, signing files, `credentials.json`,
 `node_modules`, generated build output, `.DS_Store`, and AppleDouble files are excluded.
+The runner also omits root-level `query.js`, `scratch/`, `.cursor/`,
+`.school-package-backup/` and `Screenshot_*.png` captures. It checks release
+inputs for PostgreSQL URLs containing embedded passwords and stops before a push
+if one is found. These checks cover the release runner. A direct Git push bypasses
+them. Removing files from new commits leaves previous Git history intact.
 Other Git-tracked files and nonignored new files are included; inspect the frontend's
 Git status before releases. A tracked `.npmrc` is excluded as well; private package
 registry authentication needs to be provided separately.
@@ -307,7 +345,10 @@ node scripts/release-schools.cjs --resume "/absolute/path/to/run-directory" --ex
 
 Resume uses frozen inputs and selection, even if the SSD or master source changes.
 It checks a snapshot digest, skips submitted schools, and continues incomplete
-steps. Do not combine `--resume` with `--config`, `--schools` or `--account`. For an
+steps. If a legacy snapshot contains excluded diagnostics or database credentials,
+the runner stops. Check its recorded builds and any in-flight submissions in
+Expo before starting a fresh run for the outstanding schools.
+Do not combine `--resume` with `--config`, `--schools` or `--account`. For an
 account-scoped run, resume using the generic command above rather than the npm
 account shortcut. To fix the login
 mapping of an existing run, edit `config.accounts` in its `state.json`.
@@ -348,5 +389,6 @@ node --test scripts/release-schools.test.cjs
 Tests use disposable local Git repositories and simulated EAS/npm commands. They
 cover dirty-source capture, private file exclusion, custom native module preservation,
 version preservation, environment precedence, safe dry runs, wrong-account blocking,
-successful submission, resume skipping, and uncertain-upload recovery. They perform
+shared app overlays and Firebase handling, successful submission, resume skipping,
+and uncertain-upload recovery. They perform
 no real GitHub pushes or Expo builds.

@@ -1,28 +1,23 @@
-import { TourTarget } from '@/src/features/app-tour';
 import React from 'react';
-import { View, Pressable, Text } from 'react-native';
-import { useRouter } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
-import { useTheme } from '../../src/hooks/useTheme';
+import { View } from 'react-native';
+import { useTranslation } from 'react-i18next';
+import { TourTarget } from '@/src/features/app-tour';
 import PopupHistoryScreen from '../../src/features/popups/screens/PopupHistoryScreen';
+import { Header, useDriverTheme } from '../../src/features/driver/ui';
 
 export default function DriverUpdatesRoute() {
-  const { theme, isDark } = useTheme();
-  const router = useRouter();
+  const { s } = useDriverTheme();
+  const { t } = useTranslation();
   return (
-    <TourTarget id="screen.driver-updates.overview" native><TourTarget id="screen.driver-updates.workspace" native><View style={{ flex: 1, backgroundColor: theme.colors.background }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingTop: 12, paddingBottom: 8, gap: 12 }}>
-        <Pressable
-          onPress={() => router.back()}
-          accessibilityRole="button"
-          accessibilityLabel="Go back"
-          style={{ width: 40, height: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: isDark ? '#1E293B' : '#FFFFFF' }}
-        >
-          <Ionicons name="arrow-back" size={20} color={theme.colors.textStrong} />
-        </Pressable>
-        <Text style={{ fontSize: 20, fontWeight: '700', color: theme.colors.textStrong }}>Updates</Text>
+    <View style={s.page}>
+      <View style={s.column}>
+        <TourTarget id="screen.driver-updates.overview">
+          <Header title={t('driver_ui.updates')} back />
+        </TourTarget>
+        <TourTarget id="screen.driver-updates.workspace" style={s.flex}>
+          <PopupHistoryScreen embedded />
+        </TourTarget>
       </View>
-      <PopupHistoryScreen embedded />
-    </View></TourTarget></TourTarget>
+    </View>
   );
 }

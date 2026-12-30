@@ -1,3 +1,4 @@
+import { OpenTextbook } from '../../src/features/textbook/OpenTextbook';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   View,
@@ -9,10 +10,8 @@ import {
   ActivityIndicator,
   Modal,
   TextInput,
-  Platform,
   Alert,
 } from 'react-native';
-import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import AdminHeader from '../../src/components/AdminHeader';
 import { useTheme } from '../../src/hooks/useTheme';
@@ -48,7 +47,6 @@ const STATUS_COLORS: Record<string, { bg: string; text: string; border: string }
 };
 
 export default function ManagementCurriculumCommandCenter() {
-  const router = useRouter();
   const { isDark } = useTheme();
 
   // State
@@ -78,7 +76,6 @@ export default function ManagementCurriculumCommandCenter() {
   // Resolution Modal State
   const [resolvingExceptionId, setResolvingExceptionId] = useState<string | null>(null);
   const [resolutionNote, setResolutionNote] = useState('');
-  const [resolving, setResolving] = useState(false);
 
   // Recommendation Review Modal
   const [reviewingRec, setReviewingRec] = useState<PilotRecommendationItem | null>(null);
@@ -218,6 +215,8 @@ export default function ManagementCurriculumCommandCenter() {
             Single operational source of truth: weighted coverage, capacity-aware pacing, teacher execution, student mastery, and deterministic intervention.
           </Text>
         </View>
+
+        <OpenTextbook />
 
         {/* CASCADING FILTER BAR */}
         <View style={styles.filterCard}>

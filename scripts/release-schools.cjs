@@ -17,7 +17,6 @@ function save(file, value) {
   fs.writeFileSync(`${file}.tmp`, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
   fs.renameSync(`${file}.tmp`, file);
 }
-function hash(value) { return crypto.createHash('sha256').update(value).digest('hex'); }
 function inside(root, relative) {
   assert(typeof relative === 'string' && relative.length && !path.isAbsolute(relative), `Expected relative path: ${relative}`);
   const result = path.resolve(root, relative);
@@ -27,7 +26,8 @@ function inside(root, relative) {
 function skip(file) {
   return file.split(/[\\/]/).some(p => p === '.DS_Store' || p.startsWith('._') ||
     ['.git', 'node_modules', '.expo', 'secrets', '.school-releases'].includes(p)) ||
-    /^(android|ios|dist|web-build)\//.test(file) ||
+    /^(android|ios|dist|web-build|scratch|\.cursor|\.school-package-backup)\//.test(file) ||
+    /^(query\.js|Screenshot[_ -].*\.(png|jpe?g))$/i.test(file) ||
     /(^|\/)(\.env(?:\..*)?|env|credentials\.json|\.npmrc)$/.test(file) ||
     /\.(?:jks|keystore|p8|p12|key|pem|mobileprovision)$/i.test(file);
 }
@@ -48,9 +48,11 @@ function copyFile(from, to) {
   fs.copyFileSync(from, to);
   fs.chmodSync(to, fs.statSync(from).mode & 0o777);
 }
-function copyTree(from, to) {
+function copyTree(from, to, omit = []) {
   if (fs.statSync(from).isFile()) return copyFile(from, to);
-  for (const file of listFiles(from)) copyFile(inside(from, file), inside(to, file));
+  for (const file of listFiles(from)) {
+    if (!omit.includes(file)) copyFile(inside(from, file), inside(to, file));
+  }
 }
 function command(bin, args, { cwd, env = process.env, capture = false, allowFailure = false } = {}) {
   const result = spawnSync(bin, args, { cwd, env, encoding: 'utf8',
@@ -63,6 +65,20 @@ function git(cwd, args, options = {}) { return command('git', ['-C', cwd, ...arg
 function sourceFiles(source) {
   const files = git(source, ['ls-files', '-z', '--cached', '--others', '--exclude-standard']).stdout.split('\0');
   return [...new Set(files)].filter(f => f && !skip(f) && fs.existsSync(inside(source, f))).sort();
+}
+function checkDatabaseUrl(file, contents) {
+  // Never print the matched URL, including on a failed dry run.
+  assert(!/\bpostgres(?:ql)?:\/\/[^\s/:]+:[^\s/]+@/i.test(contents),
+    `Database credentials found in ${file}. Remove them from release inputs.`);
+}
+function checkReleaseInputs(config, schools) {
+  for (const file of sourceFiles(config.sourceDir)) {
+    checkDatabaseUrl(file, fs.readFileSync(inside(config.sourceDir, file)));
+  }
+  for (const school of schools) {
+    for (const file of school.mapped) checkDatabaseUrl(`${school.key}/${file.to}`, fs.readFileSync(file.from));
+    checkDatabaseUrl(`${school.key}/.env`, JSON.stringify(school.env));
+  }
 }
 function parseEnv(text) {
   const out = {};
@@ -90,7 +106,9 @@ function profileFor(eas, name, visited = new Set()) {
   assert(own, `Missing EAS profile: ${name}`);
   visited.add(name);
   const parent = own.extends ? profileFor(eas, own.extends, visited) : {};
-  return { ...parent, ...own, env: { ...parent.env, ...own.env }, android: { ...parent.android, ...own.android } };
+  const android = { ...parent.android, ...own.android,
+    env: { ...parent.android?.env, ...own.android?.env } };
+  return { ...parent, ...own, env: { ...parent.env, ...own.env }, android };
 }
 function validatePngAssets(config, mapped, schoolKey) {
   // Validate the effective files: SSD overlays replace matching source assets.
@@ -108,14 +126,51 @@ function validatePngAssets(config, mapped, schoolKey) {
       `${schoolKey}: ${to} is named .png but does not contain PNG data (${from}). Convert it to PNG; renaming a JPEG is insufficient.`);
   }
 }
+const SCHOOL_ENV_KEYS = ['EXPO_PUBLIC_SCHOOL_ID', 'EXPO_PUBLIC_SCHOOL_CODE', 'EXPO_PUBLIC_SCHOOL_NAME', 'EXPO_PUBLIC_SCHOOL_LOGO'];
+const SHARED_FIREBASE_FILE = 'secrets/google-services.json';
+const FIREBASE_CONFIG_FILES = ['google-services.json', 'GoogleService-Info.plist'];
+const SHARED_FIREBASE_VARIABLE = /^(MANA|NAMMA)_(ANDROID|IOS)_GOOGLE_SERVICES_FILE$/;
+
+function validateSharedApp(school, mapped, app, env) {
+  const findOverlay = destination => mapped.find(file => file.to === destination)?.from;
+  assert(['mana', 'namma'].includes(school.brandMode), `${school.key}: invalid shared app mode`);
+  const brandFile = findOverlay('src/constants/brand.json');
+  assert(brandFile && findOverlay('src/constants/brandAssets.ts') && findOverlay('app.config.js'),
+    `${school.key}: shared app requires SSD brand.json, brandAssets.ts and app.config.js`);
+  const brand = json(brandFile);
+  assert(brand.mode === school.brandMode && brand.schoolSource === 'account' && brand.name === app.name,
+    `${school.key}: SSD brand identity must match the app and use account-based school selection`);
+  assert(typeof app.icon === 'string' && findOverlay(app.icon.replace(/^\.\//, '')), `${school.key}: branded app icon missing on SSD`);
+  if (brand.defaultLanguage === 'kn' || school.brandMode === 'namma') {
+    assert(brand.defaultLanguage === 'kn' && findOverlay('src/Locale/kn.json') && findOverlay('src/Locale/en-overrides.json'),
+      `${school.key}: Kannada locale and English overrides are required on SSD`);
+  }
+  for (const key of SCHOOL_ENV_KEYS) {
+    assert(!Object.hasOwn(env, key), `${school.key}: remove fixed-school variable ${key} from SSD env and EAS profile`);
+  }
+  assert(!Object.keys(env).some(key => SHARED_FIREBASE_VARIABLE.test(key)),
+    `${school.key}: configure Firebase file variables in EAS, not in eas.json`);
+  for (const key of ['EXPO_PUBLIC_API_URL', 'EXPO_PUBLIC_SUPABASE_URL', 'EXPO_PUBLIC_SUPABASE_ANON_KEY']) {
+    assert(env[key], `${school.key}: ${key} is required`);
+  }
+}
+
 function inspectSchool(config, school) {
   assert(/^[a-z0-9][a-z0-9_-]*$/i.test(school.key), `Invalid school key: ${school.key}`);
   assert(config.accounts[school.account], `Unknown account group: ${school.account}`);
   assert(/^(https:\/\/github\.com\/[\w.-]+\/[\w.-]+(?:\.git)?|git@github\.com:[\w.-]+\/[\w.-]+(?:\.git)?)$/.test(school.repo), `Invalid GitHub repo: ${school.key}`);
   const folder = inside(config.ssdRoot, school.folder);
-  const overlays = school.overlays || config.overlays;
+  const shared = Boolean(school.brandMode);
+  const overlays = [...(school.overlays || config.overlays)];
+  if (shared) {
+    overlays.push({ from: 'app.config.js', to: 'app.config.js' });
+    overlays.push({ from: 'Locale', to: 'src/Locale', optional: school.brandMode !== 'namma' });
+  }
   const mapped = [];
   for (const overlay of overlays) {
+    // The shared apps' dynamic config uses an EAS file variable at build time.
+    // Keep the SSD Firebase file available for local prebuild only.
+    if (shared && FIREBASE_CONFIG_FILES.includes(overlay.to)) continue;
     const from = inside(folder, overlay.from);
     inside(config.sourceDir, overlay.to);
     if (!fs.existsSync(from)) { assert(overlay.optional, `Missing overlay: ${from}`); continue; }
@@ -131,8 +186,14 @@ function inspectSchool(config, school) {
   validatePngAssets(config, mapped, school.key);
   const app = json(mapped.find(f => f.to === 'app.json').from).expo;
   const eas = json(mapped.find(f => f.to === 'eas.json').from);
-  const profile = profileFor(eas, school.profile);
-  assert(app?.android?.package && app?.extra?.eas?.projectId && app?.owner && app?.slug, `${school.key}: missing Android package, owner, slug or EAS project ID`);
+  // EAS applies Android overrides after resolving the entire profile hierarchy.
+  const base = profileFor(eas, school.profile);
+  const profile = { ...base, ...base.android, env: { ...base.env, ...base.android.env } };
+  assert(app?.android?.package && app?.owner && app?.slug, `${school.key}: missing Android package, owner or slug`);
+  const projectId = app.extra?.eas?.projectId;
+  if (!shared) assert(projectId, `${school.key}: missing EAS project ID`);
+  if (shared && projectId) assert(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(projectId),
+    `${school.key}: invalid EAS project ID in SSD app.json`);
   assert(profile.distribution === 'store' && profile.android.buildType === 'app-bundle' &&
     (!profile.android.gradleCommand || /bundle.*Release/.test(profile.android.gradleCommand)), `${school.key}: profile must produce a store AAB`);
   assert(eas.cli?.appVersionSource === 'remote' && profile.autoIncrement === true, `${school.key}: require remote versions and autoIncrement=true`);
@@ -141,22 +202,31 @@ function inspectSchool(config, school) {
   const diskEnv = parseEnv(fs.readFileSync(envPath, 'utf8'));
   assert(Object.keys(diskEnv).every(k => k.startsWith('EXPO_PUBLIC_')), `${school.key}: SSD env contains private variables; configure those in EAS instead`);
   const env = { ...diskEnv, ...profile.env };
-  assert(/^\d+$/.test(env.EXPO_PUBLIC_SCHOOL_ID || '') && Number(env.EXPO_PUBLIC_SCHOOL_ID) > 0 &&
+  if (shared) validateSharedApp(school, mapped, app, env);
+  else assert(/^\d+$/.test(env.EXPO_PUBLIC_SCHOOL_ID || '') && Number(env.EXPO_PUBLIC_SCHOOL_ID) > 0 &&
     env.EXPO_PUBLIC_SCHOOL_CODE && env.EXPO_PUBLIC_SCHOOL_NAME, `${school.key}: invalid school identity in profile/env`);
-  const identity = { owner: app.owner, projectId: app.extra.eas.projectId,
-    androidPackage: app.android.package, schoolId: String(env.EXPO_PUBLIC_SCHOOL_ID) };
+  const identity = { owner: app.owner, slug: app.slug, projectId,
+    androidPackage: app.android.package, schoolId: shared ? undefined : String(env.EXPO_PUBLIC_SCHOOL_ID) };
   for (const [field, expected] of Object.entries(school.expected || {})) {
     assert(Object.hasOwn(identity, field), `${school.key}: unknown expected identity field ${field}`);
     assert(identity[field] === String(expected), `${school.key}: ${field} differs from the configured identity; check the SSD files and school mapping`);
   }
   const mismatches = Object.keys(profile.env).filter(k => k in diskEnv && String(profile.env[k]) !== diskEnv[k]);
   // EAS profile values win for both local prebuild and cloud build.
-  const gsPath = mapped.find(f => f.to === (app.android.googleServicesFile || './google-services.json').replace(/^\.\//, ''))?.from ||
-    path.resolve(config.sourceDir, app.android.googleServicesFile || 'google-services.json');
+  const gsPath = shared ? inside(folder, 'google-services.json') :
+    mapped.find(f => f.to === (app.android.googleServicesFile || './google-services.json').replace(/^\.\//, ''))?.from ||
+      path.resolve(config.sourceDir, app.android.googleServicesFile || 'google-services.json');
   assert(fs.existsSync(gsPath), `${school.key}: Firebase google-services.json missing`);
-  assert(json(gsPath).client?.some(c => c.client_info?.android_client_info?.package_name === app.android.package),
+  const firebase = json(gsPath);
+  assert(firebase.client?.some(c => c.client_info?.android_client_info?.package_name === app.android.package),
     `${school.key}: no matching Android package in Firebase configuration`);
-  return { ...school, folderPath: folder, app, env, mapped, mismatches };
+  if (shared) assert(school.firebaseProject && firebase.project_info?.project_id === school.firebaseProject,
+    `${school.key}: Firebase project differs from the configured shared app project`);
+  const buildBlocker = shared && !(projectId && school.expected?.projectId)
+    ? `Link @${app.owner}/${app.slug} in the SSD app.json and pin its EAS project ID in the release config`
+    : null;
+  return { ...school, folderPath: folder, app, env, mapped, mismatches, buildBlocker,
+    firebaseFile: shared ? gsPath : undefined, buildEnvironment: profile.environment || 'production' };
 }
 function loadConfig(file, visited = new Set()) {
   file = path.resolve(file);
@@ -186,6 +256,11 @@ function snapshot(config, root, schools) {
   for (const school of schools) {
     const dir = path.join(root, 'overlays', school.key);
     for (const file of school.mapped) copyFile(file.from, inside(dir, file.to));
+    if (school.firebaseFile) {
+      const privateFile = inside(dir, SHARED_FIREBASE_FILE);
+      copyFile(school.firebaseFile, privateFile);
+      fs.chmodSync(privateFile, 0o600);
+    }
     fs.writeFileSync(path.join(dir, '.env'), Object.entries(school.env).map(([k, v]) => `${k}=${JSON.stringify(String(v))}`).join('\n') + '\n', { mode: 0o600 });
   }
   return dest;
@@ -194,7 +269,11 @@ function snapshotDigest(root) {
   const h = crypto.createHash('sha256');
   for (const dir of ['source', 'overlays']) {
     for (const file of listFiles(path.join(root, dir)).sort()) {
-      h.update(`${dir}/${file}\0`); h.update(fs.readFileSync(path.join(root, dir, file)));
+      // Older snapshots may contain diagnostics that are now excluded.
+      assert(dir !== 'source' || !skip(file), `Unsafe file in release snapshot: ${file}. Review previous submissions before starting a new run.`);
+      const contents = fs.readFileSync(path.join(root, dir, file));
+      checkDatabaseUrl(`${dir}/${file}`, contents);
+      h.update(`${dir}/${file}\0`); h.update(contents);
     }
   }
   return h.digest('hex');
@@ -202,7 +281,10 @@ function snapshotDigest(root) {
 function childEnv(extra = {}, token) {
   const env = { ...process.env };
   // A shell's previous school variables or EXPO_TOKEN must not leak into another school.
-  for (const key of Object.keys(env)) if (key.startsWith('EXPO_PUBLIC_') || key.startsWith('EXPO_TOKEN') || key.startsWith('EAS_')) delete env[key];
+  for (const key of Object.keys(env)) {
+    if (key.startsWith('EXPO_PUBLIC_') || key.startsWith('EXPO_TOKEN') || key.startsWith('EAS_') ||
+      SHARED_FIREBASE_VARIABLE.test(key)) delete env[key];
+  }
   if (token) env.EXPO_TOKEN = token;
   return { ...env, EXPO_NO_TELEMETRY: '1', NO_COLOR: '1', ...extra };
 }
@@ -240,7 +322,7 @@ function prepare(config, root, school) {
   const branch = git(work, ['branch', '--show-current']).stdout.trim();
   assert(branch, `${school.key}: remote has no default branch; create it or configure branch`);
   for (const entry of fs.readdirSync(work)) if (entry !== '.git') fs.rmSync(path.join(work, entry), { recursive: true, force: true });
-  copyTree(path.join(root, 'source'), work);
+  copyTree(path.join(root, 'source'), work, school.brandMode ? FIREBASE_CONFIG_FILES : []);
   copyTree(path.join(root, 'overlays', school.key), work);
   // .env is private to the workspace. Persist its public values in the selected
   // EAS profile too, so remote compilation sees the same values as prebuild.
@@ -261,8 +343,9 @@ function prepare(config, root, school) {
     fs.appendFileSync(p, '\n# Batch release private/generated files\n.env\n.env.*\n/secrets/\n/credentials.json\n/node_modules/\n/android/\n/ios/\n');
   }
   git(work, ['add', '-A']);
-  const staged = git(work, ['diff', '--cached', '--name-only', '--diff-filter=ACMR', '-z']).stdout.split('\0').filter(Boolean);
-  assert(!staged.some(skip), 'Private or generated files staged; inspect the release workspace.');
+  // Ignore rules do not untrack files already committed in the destination.
+  const tracked = git(work, ['ls-files', '-z']).stdout.split('\0').filter(Boolean);
+  assert(!tracked.some(skip), 'Private or generated files tracked; inspect the release workspace.');
   if (git(work, ['diff', '--cached', '--quiet'], { allowFailure: true }).status !== 0) {
     git(work, ['commit', '-m', `Release ${school.key} from SchoolIMS (${path.basename(root)})`], { capture: false });
   }
@@ -277,6 +360,29 @@ function parseBuilds(stdout, school) {
   }
   return builds.map(b => ({ id: b.id, status: b.status,
     url: `https://expo.dev/accounts/${school.app.owner}/projects/${school.app.slug}/builds/${b.id}` }));
+}
+function checkProjectAccess(easBin, work, env, school) {
+  if (!school.brandMode) {
+    command(easBin, ['project:info'], { cwd: work, env });
+    return;
+  }
+  const project = command(easBin, ['project:info'], { cwd: work, env, capture: true });
+  const info = project.stdout.replace(/\x1b\[[0-9;]*m/g, '');
+  const actual = info.match(/^fullName\s+(\S+)\s*$/m)?.[1];
+  const id = info.match(/^ID\s+(\S+)\s*$/m)?.[1];
+  const fullName = `@${school.app.owner}/${school.app.slug}`;
+  assert(actual === fullName && id === school.expected.projectId,
+    `${school.key}: EAS project must match ${fullName}; confirm the configured project ID`);
+  const variable = `${school.brandMode.toUpperCase()}_ANDROID_GOOGLE_SERVICES_FILE`;
+  const listed = command(easBin, ['env:list', '--scope', 'project', '--environment', school.buildEnvironment, '--format', 'long'],
+    { cwd: work, env, capture: true, allowFailure: true });
+  assert(listed.status === 0, `${school.key}: could not verify EAS variables for ${fullName}`);
+  // Short output masks both file and text values. Inspect metadata within the
+  // same record, without printing any variable values to the release log.
+  const records = listed.stdout.replace(/\x1b\[[0-9;]*m/g, '').split(/^ID[ \t]+/m);
+  assert(records.some(record => record.match(/^Name[ \t]+(\S+)\s*$/m)?.[1] === variable &&
+    /^type[ \t]+file\s*$/im.test(record)),
+    `${school.key}: add the ${variable} file variable to the ${school.buildEnvironment} EAS environment for ${fullName}`);
 }
 function options(argv) {
   const out = {};
@@ -338,7 +444,7 @@ async function main(argv = process.argv.slice(2), { requiredMode, entrypoint = '
       (!selected || selected.includes(s.key))).map(s => inspectSchool(config, s));
     assert(schools.length, `No enabled schools selected${opt.account ? ` for account ${opt.account}` : ''}`);
     if (config.groupByAccount) schools.sort((a, b) => a.account.localeCompare(b.account));
-    sourceFiles(config.sourceDir); // Validate source Git checkout before any mutation.
+    checkReleaseInputs(config, schools);
     if (mode === 'build') assert(fs.existsSync(path.join(config.sourceDir, 'package-lock.json')), 'package-lock.json required for npm ci');
   }
   const gitOnly = mode === 'git-only';
@@ -348,8 +454,19 @@ async function main(argv = process.argv.slice(2), { requiredMode, entrypoint = '
   for (const s of schools) {
     console.log(`${s.key}: ${s.repo}\n  owner=${s.app.owner}; login=${config.accounts[s.account]?.username}; profile=${s.profile}; package=${s.app.android.package}`);
     if (s.mismatches.length) console.log(`  SSD .env differs from EAS profile: ${s.mismatches.join(', ')}. Profile values win.`);
+    if (s.buildBlocker) console.log(`  GitHub ready. EAS pending: ${s.buildBlocker}.`);
   }
   if (!opt.execute) { console.log('\nDry run complete. No login changes, GitHub pushes, prebuilds or EAS builds performed.'); return; }
+  if (!gitOnly) {
+    const blocked = schools.filter(s => s.buildBlocker);
+    if (blocked.length) {
+      const keys = blocked.map(s => s.key).join(', ');
+      assert(!opt.schools, `EAS setup is pending for ${keys}. See the project requirements above or use github-push.cjs.`);
+      console.log(`\nSkipping unlinked EAS projects: ${keys}. Use github-push.cjs for those repositories.`);
+      schools = schools.filter(s => !s.buildBlocker);
+      assert(schools.length, 'No linked EAS projects selected.');
+    }
+  }
   const easBin = path.join(config.sourceDir, 'node_modules', '.bin', 'eas');
   if (!gitOnly) {
     assert(fs.existsSync(easBin), 'Run npm ci in SchoolIMS-Frontend first (local EAS CLI required).');
@@ -361,7 +478,7 @@ async function main(argv = process.argv.slice(2), { requiredMode, entrypoint = '
     fs.chmodSync(root, 0o700);
     snapshot(config, root, schools);
     // Do not persist public env or source SSD paths in state; those are in the frozen overlay files.
-    schools = schools.map(({ env, mapped, ...s }) => s);
+    schools = schools.map(({ env, mapped, firebaseFile, ...s }) => s);
     state = { version: 1, mode, config, schools, digest: snapshotDigest(root), progress: {} };
     save(path.join(root, 'state.json'), state);
   }
@@ -398,6 +515,9 @@ async function main(argv = process.argv.slice(2), { requiredMode, entrypoint = '
       }
       const work = progress.work;
       assert(git(work, ['rev-parse', 'HEAD']).stdout.trim() === progress.commit, 'Release commit changed; refusing to continue');
+      const firebaseEnv = school.brandMode ? {
+        [`${school.brandMode.toUpperCase()}_ANDROID_GOOGLE_SERVICES_FILE`]: inside(work, SHARED_FIREBASE_FILE),
+      } : {};
       if (progress.phase === 'prepared') {
         if (!gitOnly) {
           command('npm', ['ci', '--no-audit', '--no-fund'], { cwd: work, env: authEnv });
@@ -405,7 +525,7 @@ async function main(argv = process.argv.slice(2), { requiredMode, entrypoint = '
           // Metro can bundle missing named exports that crash only at startup.
           command(process.execPath, [path.join(work, 'scripts/check-release-types.cjs')], { cwd: work, env: authEnv });
           // Check access to the existing project before pushing or consuming build credits.
-          command(easBin, ['project:info'], { cwd: work, env: authEnv });
+          checkProjectAccess(easBin, work, { ...authEnv, ...firebaseEnv }, school);
         }
         assert(git(work, ['status', '--porcelain', '--untracked-files=all']).stdout.trim() === '',
           'Prepared release workspace has uncommitted changes; review and commit them before pushing');
@@ -416,7 +536,7 @@ async function main(argv = process.argv.slice(2), { requiredMode, entrypoint = '
         console.log(`Pushed ${school.key}: ${school.repo} (${progress.branch}, ${progress.commit})`);
         continue;
       }
-      const buildEnv = { ...authEnv, ...parseEnv(fs.readFileSync(path.join(work, '.env'), 'utf8')), CI: '1' };
+      const buildEnv = { ...authEnv, ...parseEnv(fs.readFileSync(path.join(work, '.env'), 'utf8')), ...firebaseEnv, CI: '1' };
       if (progress.phase === 'pushed') {
         command(path.join(work, 'node_modules', '.bin', 'expo'), ['prebuild', '--platform', 'android', '--clean', '--no-install'], { cwd: work, env: buildEnv });
         progress.phase = 'prebuilt'; persist();

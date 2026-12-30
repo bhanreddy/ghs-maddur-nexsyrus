@@ -1,0 +1,80 @@
+[
+  {
+    "id": "uncertain",
+    "evidence": "signal or unresolved",
+    "priority": 1,
+    "minAge": 3,
+    "maxAge": 12,
+    "action": "retry",
+    "cooldown": 0,
+    "variants": [
+      "I couldn’t hear that part. Let’s try it again.",
+      "Let’s try that part once more."
+    ]
+  },
+  {
+    "id": "partial",
+    "evidence": "unread tail",
+    "priority": 2,
+    "minAge": 3,
+    "maxAge": 12,
+    "action": "continue",
+    "cooldown": 0,
+    "variants": [
+      "Continue from here",
+      "Let’s read the next part."
+    ]
+  },
+  {
+    "id": "skip",
+    "evidence": "interior deletion",
+    "priority": 3,
+    "minAge": 3,
+    "maxAge": 12,
+    "action": "echo",
+    "cooldown": 2,
+    "variants": [
+      "Let’s read “{phrase}” together.",
+      "Say “{phrase}” with me."
+    ]
+  },
+  {
+    "id": "correction",
+    "evidence": "accepted correction",
+    "priority": 4,
+    "minAge": 3,
+    "maxAge": 12,
+    "action": "finish",
+    "cooldown": 0,
+    "variants": [
+      "You went back and fixed a word.",
+      "You tried the word again."
+    ]
+  },
+  {
+    "id": "pause",
+    "evidence": "repeated timed pause",
+    "priority": 5,
+    "minAge": 3,
+    "maxAge": 12,
+    "action": "join",
+    "cooldown": 2,
+    "variants": [
+      "Read the two parts, then join them.",
+      "Let’s put these two parts together."
+    ]
+  },
+  {
+    "id": "clean",
+    "evidence": "resolved complete",
+    "priority": 6,
+    "minAge": 3,
+    "maxAge": 12,
+    "action": "finish",
+    "cooldown": 0,
+    "variants": [
+      "You read the whole line!",
+      "You got to the end and matched every word."
+    ]
+  }
+]

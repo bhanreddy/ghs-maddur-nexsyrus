@@ -10,7 +10,7 @@ import { compilerClient } from './client';
 export const copilotRoute = '/admin/copilot' as Href;
 const entryPaths = new Set(['/admin/dashboard', '/admin/attendance', '/admin/school-intelligence']);
 
-export function CompilerEntry() {
+export function CompilerEntry({inline=false}:{inline?:boolean}={}) {
   const { session, role, portalContexts } = useAuth();
   const pathname = usePathname();
   const router = useRouter();
@@ -32,11 +32,11 @@ export function CompilerEntry() {
     return () => { active = false; };
   }, [id, key, onEntryScreen]);
 
-  if (!onEntryScreen || !key || availableFor !== key) return null;
+  if ((pathname === '/admin/dashboard' && !inline) || !onEntryScreen || !key || availableFor !== key) return null;
   return (
     <Pressable accessibilityRole="button" accessibilityLabel="Open SchoolIMS Copilot" onPress={() => router.push(copilotRoute)}
       style={({ pressed }) => ({
-        position: 'absolute', right: theme.spacing.lg, bottom: bottom + theme.spacing.md,
+        position: inline ? 'relative' : 'absolute', right: inline ? 0 : theme.spacing.lg, bottom: inline ? 0 : bottom + theme.spacing.md, alignSelf:'flex-start',
         minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: theme.spacing.sm,
         paddingHorizontal: theme.spacing.lg, backgroundColor: theme.colors.surface,
         borderWidth: 1, borderColor: theme.colors.primary, borderRadius: theme.shape.borderRadiusFull,

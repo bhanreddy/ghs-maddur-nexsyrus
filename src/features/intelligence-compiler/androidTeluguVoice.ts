@@ -16,6 +16,7 @@ export function startTeluguVoice(
   upload: (uri: string, id: string, signal: AbortSignal) => Promise<string>,
   uploading: () => void,
   complete: (result: { transcript: string } | { error?: unknown }) => void,
+  listening?: () => void,
 ) {
   if (!native?.startTeluguRecording) throw new Error('Telugu recording requires a newer Android build');
   const engine = native;
@@ -56,6 +57,7 @@ export function startTeluguVoice(
     started = await pendingStart;
     if (!active) return;
     if (!started) { await settle({}); return; }
+    listening?.();
     if (finishRequested) await engine.finishTeluguRecording(id);
   })().catch(error => settle({ error }));
 

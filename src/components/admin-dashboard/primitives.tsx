@@ -15,6 +15,9 @@ import {
 } from "./DashboardInteractions";
 import { useTheme } from "../../hooks/useTheme";
 
+import { CampusColors } from "./campus/useCampus";
+import { mix, inkFor } from "./campus/geometry";
+
 const DensityContext = createContext(true);
 export function DashboardDensityProvider({
   compact,
@@ -83,7 +86,14 @@ export const dashboardAccents = {
 };
 export type DashboardTone = keyof typeof dashboardAccents;
 export function useDashboardPalette() {
-  const { isDark } = useTheme();
+  const { isDark, theme } = useTheme();
+  const colors = useContext(CampusColors);
+  const brand = colors?.primary ?? theme.colors.primary;
+  const accent = colors?.accent ?? theme.colors.secondary;
+  const readable =
+    inkFor(brand) === (isDark ? "#101014" : "#FFFFFF")
+      ? brand
+      : mix(brand, isDark ? "#FFFFFF" : "#000000", 0.46);
   return {
     dark: isDark,
     bg: isDark ? "#0D1220" : "#F6F7FB",
@@ -92,8 +102,10 @@ export function useDashboardPalette() {
     secondary: isDark ? "#B0BCD0" : "#596479",
     line: isDark ? "#293449" : "#EAECF2",
     soft: isDark ? "#1D273A" : "#F8F9FC",
-    indigo: isDark ? "#B0AAFF" : "#4F46E5",
-    tint: isDark ? "#282746" : "#F0EFFF",
+    brand,
+    accent,
+    indigo: readable,
+    tint: mix(isDark ? "#151D2D" : "#FFFFFF", brand, isDark ? 0.25 : 0.09),
     green: isDark ? "#6EE7B7" : "#047857",
     amber: isDark ? "#FCD34D" : "#92400E",
     rose: isDark ? "#FDA4AF" : "#BE123C",
@@ -125,13 +137,13 @@ export function DashboardButton({
       style={({ hovered, pressed }) => [
         s.button,
         {
-          backgroundColor: primary ? "#4F46E5" : p.card,
-          borderColor: primary ? "#4F46E5" : p.line,
+          backgroundColor: primary ? p.brand : p.card,
+          borderColor: primary ? p.brand : p.line,
         },
         compact && { minHeight: 36, paddingHorizontal: 11 },
         hovered && {
           borderColor: p.indigo,
-          backgroundColor: primary ? "#4338CA" : p.tint,
+          backgroundColor: primary ? p.brand : p.tint,
         },
         pressed && { opacity: 0.92 },
         primary &&
@@ -147,10 +159,12 @@ export function DashboardButton({
         <Ionicons
           name={icon}
           size={16}
-          color={primary ? "#FFFFFF" : p.secondary}
+          color={primary ? inkFor(p.brand) : p.secondary}
         />
       )}
-      <Text style={[s.buttonText, { color: primary ? "#FFFFFF" : p.text }]}>
+      <Text
+        style={[s.buttonText, { color: primary ? inkFor(p.brand) : p.text }]}
+      >
         {label}
       </Text>
     </Pressable>
@@ -215,7 +229,19 @@ export function Panel({
 }) {
   const p = useDashboardPalette();
   const compact = useContext(DensityContext);
-  const accent = tone ? dashboardAccents[tone] : null;
+  const accent =
+    tone === "blue" || tone === "indigo"
+      ? {
+          ...dashboardAccents[tone],
+          wash: p.tint,
+          darkWash: p.tint,
+          ink: p.indigo,
+          darkInk: p.indigo,
+          border: p.line,
+        }
+      : tone
+        ? dashboardAccents[tone]
+        : null;
   return (
     <View
       {...dashboardData({ dashboardSurface: tone || "neutral" })}
@@ -231,11 +257,12 @@ export function Panel({
             : "0 2px 6px rgba(16,24,40,.025)",
         },
         tintedHeader && { borderRadius: 18 },
-        tintedHeader && Platform.OS === "web" && {
-          boxShadow: p.dark
-            ? "0 3px 10px rgba(0,0,0,.12),0 12px 30px rgba(0,0,0,.06)"
-            : "0 2px 4px rgba(16,24,40,.02),0 8px 24px rgba(35,40,70,.035)",
-        },
+        tintedHeader &&
+          Platform.OS === "web" && {
+            boxShadow: p.dark
+              ? "0 3px 10px rgba(0,0,0,.12),0 12px 30px rgba(0,0,0,.06)"
+              : "0 2px 4px rgba(16,24,40,.02),0 8px 24px rgba(35,40,70,.035)",
+          },
         style,
       ]}
     >
@@ -244,12 +271,16 @@ export function Panel({
           style={[
             s.panelHead,
             compact && { paddingHorizontal: 18, paddingVertical: 17 },
-            tintedHeader && compact && { paddingHorizontal: 14, paddingVertical: 13 },
-            tintedHeader && accent && {
-              backgroundColor: p.dark ? `${accent.darkWash}99` : `${accent.wash}99`,
-              borderBottomWidth: 1,
-              borderBottomColor: p.line,
-            },
+            tintedHeader &&
+              compact && { paddingHorizontal: 14, paddingVertical: 13 },
+            tintedHeader &&
+              accent && {
+                backgroundColor: p.dark
+                  ? `${accent.darkWash}99`
+                  : `${accent.wash}99`,
+                borderBottomWidth: 1,
+                borderBottomColor: p.line,
+              },
           ]}
         >
           {icon && accent && (
@@ -259,11 +290,13 @@ export function Panel({
                 width: 34,
                 borderRadius: 11,
                 backgroundColor: p.dark ? accent.darkWash : accent.wash,
-                ...(tintedHeader ? {
-                  backgroundColor: p.dark ? accent.darkWash : "#FFFFFF",
-                  borderWidth: 1,
-                  borderColor: p.dark ? "#FFFFFF0D" : accent.border,
-                } : {}),
+                ...(tintedHeader
+                  ? {
+                      backgroundColor: p.dark ? accent.darkWash : "#FFFFFF",
+                      borderWidth: 1,
+                      borderColor: p.dark ? "#FFFFFF0D" : accent.border,
+                    }
+                  : {}),
                 alignItems: "center",
                 justifyContent: "center",
               }}
@@ -278,7 +311,11 @@ export function Panel({
           <View style={{ flex: 1, minWidth: 0 }}>
             <Text
               accessibilityRole="header"
-              style={[s.panelTitle, { color: p.text }, tintedHeader && { fontSize: 14 }]}
+              style={[
+                s.panelTitle,
+                { color: p.text },
+                tintedHeader && { fontSize: 14 },
+              ]}
             >
               {title}
             </Text>
@@ -447,7 +484,17 @@ export function MetricCard({
   compact?: boolean;
   tone?: DashboardTone;
 }) {
-  const accent = dashboardAccents[tone];
+  const p = useDashboardPalette();
+  const color = tone === "blue" ? p.accent : p.brand;
+  const accent =
+    tone === "blue" || tone === "indigo"
+      ? {
+          gradient: [
+            mix(color, "#17151D", 0.55),
+            mix(color, "#17151D", 0.32),
+          ] as [string, string],
+        }
+      : dashboardAccents[tone];
   const foreground = "#FFFFFF";
   return (
     <Pressable
@@ -556,7 +603,21 @@ export function DataRow({
   const compact = useContext(DensityContext);
   const content = (
     <>
-      <View style={[s.rowIcon, { backgroundColor: tone === "neutral" ? p.soft : p.dark ? p.soft : tone === "rose" ? "#FFF1F3" : "#FFF7ED" }]}>
+      <View
+        style={[
+          s.rowIcon,
+          {
+            backgroundColor:
+              tone === "neutral"
+                ? p.soft
+                : p.dark
+                  ? p.soft
+                  : tone === "rose"
+                    ? "#FFF1F3"
+                    : "#FFF7ED",
+          },
+        ]}
+      >
         <Ionicons
           name={icon ?? "ellipse-outline"}
           size={18}
@@ -579,7 +640,15 @@ export function DataRow({
           numberOfLines={2}
           style={[
             s.rowValue,
-            { color: tone === "neutral" ? p.text : p[tone], maxWidth: "45%", textAlign: "right", backgroundColor: p.soft, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6 },
+            {
+              color: tone === "neutral" ? p.text : p[tone],
+              maxWidth: "45%",
+              textAlign: "right",
+              backgroundColor: p.soft,
+              paddingHorizontal: 8,
+              paddingVertical: 3,
+              borderRadius: 6,
+            },
           ]}
         >
           {value}
@@ -597,7 +666,11 @@ export function DataRow({
       accessibilityLabel={`${title}${value != null ? `: ${value}` : ""}${detail ? `. ${detail}` : ""}`}
       style={({ hovered }) => [
         s.dataRow,
-        compact && { minHeight: 76, paddingHorizontal: 18, paddingVertical: 13 },
+        compact && {
+          minHeight: 76,
+          paddingHorizontal: 18,
+          paddingVertical: 13,
+        },
         {
           borderBottomColor: p.line,
           backgroundColor: hovered ? p.soft : "transparent",
@@ -610,7 +683,11 @@ export function DataRow({
     <View
       style={[
         s.dataRow,
-        compact && { minHeight: 76, paddingHorizontal: 18, paddingVertical: 13 },
+        compact && {
+          minHeight: 76,
+          paddingHorizontal: 18,
+          paddingVertical: 13,
+        },
         { borderBottomColor: p.line },
       ]}
     >

@@ -9,6 +9,7 @@ type Props = {
   id: string;
   text: readonly (string | null | undefined)[];
   color?: string;
+  subject?: string;
   size?: number;
   style?: ViewStyle;
 };
@@ -17,6 +18,7 @@ const ReadAloudButton = memo(function ReadAloudButton({
   id,
   text,
   color,
+  subject,
   size = 34,
   style,
 }: Props) {
@@ -59,7 +61,7 @@ const ReadAloudButton = memo(function ReadAloudButton({
     <Pressable
       onPress={() => { void readAloudService.toggle(id, text); }}
       accessibilityRole="button"
-      accessibilityLabel={label}
+      accessibilityLabel={subject ? label + ', ' + subject : label}
       accessibilityHint={t('readAloud.hint', 'Reads this card using the matching Telugu or English voice')}
       accessibilityState={{ busy: isLoading, selected: isActive }}
       hitSlop={8}

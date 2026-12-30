@@ -1,5 +1,8 @@
 import { TourTarget, TourScrollView } from '@/src/features/app-tour';
-import { useRouter } from 'expo-router';
+import { SubjectLibrary } from '@/src/features/media/LearningActivity';
+import { useAuth } from '@/src/hooks/useAuth';
+import { learnerScope, lessonVideo } from '@/src/features/media/lesson';
+import { useFocusEffect, useRouter } from 'expo-router';
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import AppTextInput from '@/src/components/AppTextInput';
 import { styles as ds } from '@/src/theme/styles';
@@ -10,10 +13,10 @@ import {
   FlatList,
   Pressable,
   StatusBar,
-  ScrollView,
   useWindowDimensions,
   Platform,
   Linking,
+  Alert,
   TouchableOpacity,
 } from 'react-native';
 import { Image } from 'expo-image';
@@ -123,7 +126,13 @@ function topicAccent(courseTitle: string): string {
 }
 
 export default function LMSPage() {
+  const {user}=useAuth();
+  return <LMSFeed key={learnerScope(user)} />;
+}
+
+function LMSFeed() {
   const router=useRouter();
+  const {user}=useAuth();
   const { theme, isDark } = useTheme();
   const { width: winW } = useWindowDimensions();
   const isWide = winW >= TABLET_MIN_W;
@@ -145,9 +154,10 @@ export default function LMSPage() {
   }, []);
 
   useEffect(() => {
-    fetchLMSFeed();
-    refreshProgressMap();
-  }, [refreshProgressMap]);
+    void fetchLMSFeed();
+  }, []);
+  useFocusEffect(useCallback(()=>{void refreshProgressMap();},[refreshProgressMap]));
+  const completedFor=useCallback((it:LMSMaterial)=>!!progressMap[lessonVideo(it,user)?.progressKey||'']?.completed,[progressMap,user]);
 
   const fetchLMSFeed = async () => {
     try {
@@ -186,29 +196,27 @@ export default function LMSPage() {
 
   const progressStats = useMemo(() => {
     const total = filteredContent.length;
-    const done = filteredContent.filter((it) => progressMap[it.id]?.completed).length;
+    const done = filteredContent.filter((it) => completedFor(it)).length;
     return { total, done, ratio: total > 0 ? done / total : 0 };
-  }, [filteredContent, progressMap]);
+  }, [filteredContent, completedFor]);
 
   const firstIncompleteIndex = useMemo(() => {
-    return filteredContent.findIndex((it) => !progressMap[it.id]?.completed);
-  }, [filteredContent, progressMap]);
+    return filteredContent.findIndex((it) => !completedFor(it));
+  }, [filteredContent, completedFor]);
 
   const openMaterial = useCallback((item: LMSMaterial) => {
-    const vid = extractYoutubeVideoId(item.content_url);
-    if (vid) {
-      setActiveVideo({
-        id: item.id,
-        title: item.title,
-        course_title: item.course_title,
-        teacher_name: item.teacher_name,
-        content_url: item.content_url,
-      });
+    if ((item as LMSMaterial & {access_policy?:string}).access_policy==='schoolims_scanner_only'||!item.content_url) {
+      Alert.alert('Scan to learn','Open Scan in SchoolIMS and scan the book page.');
+      return;
+    }
+    const video = lessonVideo(item,user);
+    if (video) {
+      setActiveVideo(video);
       setVideoModalVisible(true);
       return;
     }
     Linking.openURL(item.content_url).catch(() => { });
-  }, []);
+  }, [user]);
 
   const closeVideoModal = useCallback(() => {
     setVideoModalVisible(false);
@@ -225,7 +233,7 @@ export default function LMSPage() {
     const accent = topicAccent(item.course_title);
     const yid = extractYoutubeVideoId(item.content_url);
     const thumbUri = yid ? `https://img.youtube.com/vi/${yid}/hqdefault.jpg` : null;
-    const completed = !!progressMap[item.id]?.completed;
+    const completed = completedFor(item);
     const isNew = isNewMaterial(item.createdAtIso);
 
     return (
@@ -488,7 +496,8 @@ export default function LMSPage() {
       )}
 
       <TouchableOpacity accessibilityRole="button" accessibilityLabel="Scan NEX MAXX learning code" onPress={()=>router.push("/learning/scan" as never)} style={{padding:16,alignItems:"center"}}><Text style={{color:theme.colors.primary,fontWeight:"700"}}>Scan your NEX MAXX book</Text></TouchableOpacity>
-      <LMSVideoModal
+      <SubjectLibrary />
+      <LMSVideoModal key={activeVideo?.progressKey}
         visible={videoModalVisible}
         material={activeVideo}
         theme={theme}

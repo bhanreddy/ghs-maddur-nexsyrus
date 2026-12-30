@@ -529,7 +529,7 @@ export async function removeAccount(userId: string): Promise<void> {
   // "remove saved login" UI both reach it), so it is where the account's
   // fingerprint opt-in record is dropped. Scoped to this userId — siblings
   // keep their own opt-in.
-  const biometricRemoved = await disableFingerprintForAccount(SCHOOL_ID, userId);
+  const biometricRemoved = await disableFingerprintForAccount(Number(accounts.find(a => a.userId === userId)?.validatedUser?.schoolId) || SCHOOL_ID, userId);
   if (!biometricRemoved && __DEV__) {
     console.warn('[accountVault] fingerprint cleanup failed for removed account');
   }

@@ -29,6 +29,7 @@ import type { Student } from '../../src/types/models';
 import { alertCompat } from '../../src/utils/crossPlatformAlert';
 import { APIError } from '../../src/services/apiClient';
 import { generateUUID } from './fees/collect';
+import { FeeCollectionWarning, useFeeCollectionWarning } from '../../src/components/accounts/FeeCollectionWarning';
 
 const fmtINR = (n: number) => `₹${Number(n || 0).toLocaleString('en-IN')}`;
 
@@ -232,7 +233,7 @@ export default function DefaultersScreen() {
   const [addVisible, setAddVisible] = useState(false);
   const [collectVisible, setCollectVisible] = useState(false);
   const [selectedDue, setSelectedDue] = useState<DefaulterYearBreakdown | null>(null);
-  const [selectedStudentName, setSelectedStudentName] = useState('');
+  const [collectStudent, setCollectStudent] = useState<DefaulterStudent | null>(null);
 
   const [studentQuery, setStudentQuery] = useState('');
   const [studentResults, setStudentResults] = useState<Student[]>([]);
@@ -244,6 +245,8 @@ export default function DefaultersScreen() {
   const [submitting, setSubmitting] = useState(false);
 
   const [collectAmount, setCollectAmount] = useState('');
+  const paymentCheck = useFeeCollectionWarning(collectVisible ? collectStudent?.student_id : undefined, Number(collectAmount));
+  const paymentBusy = submitting || paymentCheck.checking;
   const [collectMode, setCollectMode] = useState<'cash' | 'upi' | 'cheque'>('cash');
   const [collectRemarks, setCollectRemarks] = useState('');
   const [remindingId, setRemindingId] = useState<string | null>(null);
@@ -361,9 +364,9 @@ export default function DefaultersScreen() {
     }
   };
 
-  const openCollect = (due: DefaulterYearBreakdown, studentName: string) => {
+  const openCollect = (due: DefaulterYearBreakdown, student: DefaulterStudent) => {
     setSelectedDue(due);
-    setSelectedStudentName(studentName);
+    setCollectStudent(student);
     setCollectAmount(String(due.balance));
     setCollectMode('cash');
     setCollectRemarks('');
@@ -437,6 +440,7 @@ export default function DefaultersScreen() {
         `Receipt ${result.receipt.receipt_no} created for ${fmtINR(amount)}.`
       );
     } catch (err) {
+      paymentCheck.refresh();
       const msg = err instanceof APIError ? err.message : 'Collection failed';
       alertCompat('Error', msg);
     } finally {
@@ -523,7 +527,7 @@ export default function DefaultersScreen() {
               index={index}
               expanded={expandedId === item.student_id}
               onToggle={() => setExpandedId(expandedId === item.student_id ? null : item.student_id)}
-              onCollect={(due) => openCollect(due, item.student_name)}
+              onCollect={(due) => openCollect(due, item)}
               onRemind={() => handleRemindStudent(item.student_id)}
               reminding={remindingId === item.student_id}
             />
@@ -609,38 +613,41 @@ export default function DefaultersScreen() {
         visible={collectVisible}
         onClose={() => setCollectVisible(false)}
         title="Collect arrears"
-        subtitle={selectedDue ? `${selectedStudentName} · ${selectedDue.due_academic_year}` : undefined}
+        subtitle={selectedDue ? `${collectStudent?.student_name} · ${selectedDue.due_academic_year}` : undefined}
       >
-        <Text style={st.fieldLabel}>Amount (max {fmtINR(Number(selectedDue?.balance || 0))})</Text>
-        <AppTextInput
-          style={st.fieldInput}
-          keyboardType="numeric"
-          value={collectAmount}
-          onChangeText={setCollectAmount}
-        />
+        <ScrollView keyboardShouldPersistTaps="handled">
+          <Text style={st.fieldLabel}>Amount (max {fmtINR(Number(selectedDue?.balance || 0))})</Text>
+          <AppTextInput
+            style={st.fieldInput}
+            keyboardType="numeric"
+            value={collectAmount}
+            onChangeText={setCollectAmount}
+          />
+          <FeeCollectionWarning warning={paymentCheck.warning} />
 
-        <Text style={st.fieldLabel}>Payment mode</Text>
-        <View style={st.modeRow}>
-          {PAYMENT_MODES.map((m) => (
-            <FilterChip
-              key={m.id}
-              label={m.label}
-              active={collectMode === m.id}
-              onPress={() => setCollectMode(m.id)}
-            />
-          ))}
-        </View>
+          <Text style={st.fieldLabel}>Payment mode</Text>
+          <View style={st.modeRow}>
+            {PAYMENT_MODES.map((m) => (
+              <FilterChip
+                key={m.id}
+                label={m.label}
+                active={collectMode === m.id}
+                onPress={() => setCollectMode(m.id)}
+              />
+            ))}
+          </View>
 
-        <Text style={st.fieldLabel}>Remark (optional)</Text>
-        <AppTextInput
-          style={st.fieldInput}
-          value={collectRemarks}
-          onChangeText={setCollectRemarks}
-        />
+          <Text style={st.fieldLabel}>Remark (optional)</Text>
+          <AppTextInput
+            style={st.fieldInput}
+            value={collectRemarks}
+            onChangeText={setCollectRemarks}
+          />
 
-        <Pressable style={st.primaryBtn} onPress={handleCollect} disabled={submitting}>
-          {submitting ? <ActivityIndicator color="#fff" /> : <Text style={st.primaryBtnText}>Collect & generate receipt</Text>}
-        </Pressable>
+          <Pressable style={st.primaryBtn} onPress={handleCollect} disabled={paymentBusy}>
+            {paymentBusy ? <ActivityIndicator color="#fff" /> : <Text style={st.primaryBtnText}>Collect & generate receipt</Text>}
+          </Pressable>
+        </ScrollView>
       </BottomSheet>
     </View></TourTarget>
   );
@@ -757,7 +764,7 @@ const st = StyleSheet.create({
   emptyTitle: { fontSize: 18, fontWeight: '800', color: '#0F172A', marginTop: 12 },
   emptyText: { fontSize: 14, color: '#64748B', textAlign: 'center', marginTop: 6 },
   sheetOverlay: { flex: 1, backgroundColor: 'rgba(15,23,42,0.45)', justifyContent: 'flex-end' },
-  sheetKv: { width: '100%' },
+  sheetKv: { width: '100%', maxHeight: '100%' },
   sheet: {
     backgroundColor: '#fff',
     borderTopLeftRadius: 20,

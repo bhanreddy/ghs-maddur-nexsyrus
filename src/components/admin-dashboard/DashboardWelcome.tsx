@@ -3,7 +3,8 @@ import React from "react";
 import { Platform, StyleSheet, Text, View } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
-import { DashboardIcon, formatMoney } from "./primitives";
+import { mix } from "./campus/geometry";
+import { useDashboardPalette, DashboardIcon, formatMoney } from "./primitives";
 import DashboardProfileAvatar from "./DashboardProfileAvatar";
 export default function DashboardWelcome({
   greeting,
@@ -23,6 +24,7 @@ export default function DashboardWelcome({
   onCustomize,
   customizeReady,
   onNavigate,
+  canOpen,
 }: {
   greeting: string;
   name: string;
@@ -41,7 +43,9 @@ export default function DashboardWelcome({
   onCustomize: () => void;
   customizeReady: boolean;
   onNavigate: (route: string) => void;
+  canOpen: (route: string) => boolean;
 }) {
+  const p = useDashboardPalette();
   const items: {
     label: string;
     value: string | number;
@@ -69,7 +73,11 @@ export default function DashboardWelcome({
   ];
   return (
     <LinearGradient
-      colors={["#292354", "#493781", "#315E87"]}
+      colors={[
+        mix(p.brand, "#16141F", 0.68),
+        mix(p.brand, "#16141F", 0.45),
+        mix(p.accent, "#16141F", 0.74),
+      ]}
       start={{ x: 0, y: 0 }}
       end={{ x: 1, y: 1 }}
       style={{
@@ -151,61 +159,63 @@ export default function DashboardWelcome({
           flex: narrow ? undefined : 1.1,
         }}
       >
-        {items.map((item) => (
-          <Pressable
-            key={item.label}
-            accessibilityRole="button"
-            accessibilityLabel={`${item.label}: ${item.value}`}
-            onPress={() => onNavigate(item.route)}
-            style={({ hovered }) => [
-              {
-                flexBasis: narrow ? "30%" : undefined,
-                flexGrow: 1,
-                minWidth: 0,
-                paddingHorizontal: 10,
-                paddingVertical: 8,
-                backgroundColor: hovered ? "#FFFFFF25" : "#FFFFFF14",
-                borderWidth: 1,
-                borderColor: "#FFFFFF25",
-                borderRadius: 9,
-              },
-            ]}
-          >
-            <View
-              style={{ flexDirection: "row", alignItems: "center", gap: 6 }}
+        {items
+          .filter((item) => canOpen(item.route))
+          .map((item) => (
+            <Pressable
+              key={item.label}
+              accessibilityRole="button"
+              accessibilityLabel={`${item.label}: ${item.value}`}
+              onPress={() => onNavigate(item.route)}
+              style={({ hovered }) => [
+                {
+                  flexBasis: narrow ? "30%" : undefined,
+                  flexGrow: 1,
+                  minWidth: 0,
+                  paddingHorizontal: 10,
+                  paddingVertical: 8,
+                  backgroundColor: hovered ? "#FFFFFF25" : "#FFFFFF14",
+                  borderWidth: 1,
+                  borderColor: "#FFFFFF25",
+                  borderRadius: 9,
+                },
+              ]}
             >
-              <Ionicons name={item.icon} size={12} color="#EBE2FF" />
+              <View
+                style={{ flexDirection: "row", alignItems: "center", gap: 6 }}
+              >
+                <Ionicons name={item.icon} size={12} color="#EBE2FF" />
+                <Text
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.6}
+                  style={{
+                    color: "#FFF",
+                    fontSize: narrow
+                      ? String(item.value).length > 8
+                        ? 11
+                        : 13
+                      : 16,
+                    fontWeight: "600",
+                    fontVariant: ["tabular-nums"],
+                    flexShrink: 1,
+                  }}
+                >
+                  {item.value}
+                </Text>
+              </View>
               <Text
-                numberOfLines={1}
-                adjustsFontSizeToFit
-                minimumFontScale={0.6}
                 style={{
-                  color: "#FFF",
-                  fontSize: narrow
-                    ? String(item.value).length > 8
-                      ? 11
-                      : 13
-                    : 16,
-                  fontWeight: "600",
-                  fontVariant: ["tabular-nums"],
-                  flexShrink: 1,
+                  color: "#F0EAF9",
+                  fontSize: 10,
+                  lineHeight: 16,
+                  marginTop: 3,
                 }}
               >
-                {item.value}
+                {item.label}
               </Text>
-            </View>
-            <Text
-              style={{
-                color: "#F0EAF9",
-                fontSize: 10,
-                lineHeight: 16,
-                marginTop: 3,
-              }}
-            >
-              {item.label}
-            </Text>
-          </Pressable>
-        ))}
+            </Pressable>
+          ))}
       </View>
       <View
         style={{

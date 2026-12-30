@@ -8,6 +8,7 @@ type SpeechEvent = { requestId: string; text?: string; failed?: boolean };
 type Subscription = { remove(): void };
 type NativeWhisper = {
   whisperStatus?(): Promise<ModelStatus>;
+  prepareBundledWhisper?(): Promise<boolean>;
   downloadWhisper(): Promise<boolean>;
   cancelWhisperDownload(): Promise<void>;
   removeWhisper(): Promise<boolean>;
@@ -25,21 +26,28 @@ let generation = 0;
 
 export function useAndroidWhisper(enabled: boolean) {
   const [status, setStatus] = useState<ModelStatus>(unavailable);
+  const [bundled, setBundled] = useState(false);
   useEffect(() => {
-    if (!enabled || !whisper?.whisperStatus) return;
+    if (!whisper?.whisperStatus || (!enabled && !whisper.prepareBundledWhisper)) return;
+    const engine = whisper;
     let active = true;
     let receivedEvent = false;
-    const subscription = whisper.addListener('onWhisperModel', event => {
+    const subscription = engine.addListener('onWhisperModel', event => {
       receivedEvent = true;
       if (active) setStatus(event);
     });
-    void whisper.whisperStatus().then(event => {
-      if (active && !receivedEvent) setStatus(event);
-    }).catch(() => { if (active) setStatus(unavailable); });
+    void (async () => {
+      const availableOffline = await engine.prepareBundledWhisper?.().catch(() => false) ?? false;
+      if (!active) return;
+      setBundled(availableOffline);
+      if (!enabled && !availableOffline) return;
+      const initial = await engine.whisperStatus?.();
+      if (active && !receivedEvent) setStatus(initial ?? unavailable);
+    })().catch(() => { if (active && !receivedEvent) setStatus(unavailable); });
     return () => { active = false; subscription.remove(); };
   }, [enabled]);
   return {
-    status: enabled ? status : unavailable,
+    status: enabled || bundled ? status : unavailable,
     download: () => whisper?.downloadWhisper(),
     cancelDownload: () => whisper?.cancelWhisperDownload(),
     remove: async () => {
@@ -48,7 +56,7 @@ export function useAndroidWhisper(enabled: boolean) {
   };
 }
 
-export function startWhisperRecognition(locale: Locale, update: (text: string) => void, end: (failed: boolean) => void) {
+export function startWhisperRecognition(locale: Locale, update: (text: string) => void, end: (failed: boolean) => void, listening?: () => void) {
   if (!whisper) throw new Error('Offline dictation unavailable');
   const engine = whisper;
   const id = `whisper-${++generation}`;
@@ -81,6 +89,7 @@ export function startWhisperRecognition(locale: Locale, update: (text: string) =
       return finish(true);
     }
     started = true;
+    listening?.();
     if (finishRequested) await engine.finishWhisper(id);
   })().catch(() => finish(true));
   return {

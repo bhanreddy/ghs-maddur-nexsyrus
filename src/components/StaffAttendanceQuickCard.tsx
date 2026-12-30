@@ -112,6 +112,7 @@ export default function StaffAttendanceQuickCard({ isDark }: Props) {
     ? (/campus/i.test(campusRaw) ? campusRaw : `${campusRaw} Campus`)
     : 'Your campus';
 
+  const phoneInUse = status?.blocking_reasons?.includes('DEVICE_OWNED_BY_ANOTHER_STAFF');
   const getStatusBadge = () => {
     if (status?.enforcement_mode === 'disabled') {
       return {
@@ -121,9 +122,9 @@ export default function StaffAttendanceQuickCard({ isDark }: Props) {
         icon: 'moon-outline',
       };
     }
-    if (status?.device_registration_status === 'none') {
+    if (phoneInUse || status?.device_registration_status === 'none') {
       return {
-        label: 'Phone needed',
+        label: phoneInUse ? 'View only' : 'Phone needed',
         color: '#B45309',
         bg: isDark ? 'rgba(245,158,11,0.16)' : BRAND.amberSoft,
         icon: 'phone-portrait-outline',
@@ -186,6 +187,7 @@ export default function StaffAttendanceQuickCard({ isDark }: Props) {
   };
 
   const getCaption = () => {
+    if (phoneInUse) return 'Use your own phone to mark attendance.';
     if (status?.enforcement_mode === 'disabled') return 'Check-in is paused. Register your phone to be ready.';
     if (status?.device_registration_status === 'none') return 'Register this phone, then check in with one tap.';
     if (status?.device_registration_status === 'pending') return 'Waiting on office approval to check in.';
@@ -212,7 +214,7 @@ export default function StaffAttendanceQuickCard({ isDark }: Props) {
     ? 'Check in'
     : status?.can_check_out
       ? 'Check out'
-      : status?.device_registration_status === 'none'
+      : status?.device_registration_status === 'none' && !phoneInUse
         ? 'Register'
         : status?.device_registration_status === 'pending'
           ? 'See status'

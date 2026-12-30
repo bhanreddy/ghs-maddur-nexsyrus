@@ -5,7 +5,6 @@ import {
   Text,
   StyleSheet,
   TouchableOpacity,
-  ScrollView,
   Modal,
   ActivityIndicator,
   TextInput,
@@ -13,7 +12,7 @@ import {
   Platform,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
+import { useRouter, useFocusEffect } from 'expo-router';
 import { useTheme } from '../../../src/hooks/useTheme';
 import type { SchoolTheme } from '../../../src/theme/types';
 import AdminHeader from '../../../src/components/AdminHeader';
@@ -41,7 +40,7 @@ function OmrControlCenterContent() {
   // Data states
   const [exams, setExams] = useState<OmrExam[]>([]);
   const [templates, setTemplates] = useState<OmrTemplate[]>([]);
-  const [papers, setPapers] = useState<Array<{ id: string; exam_name: string; subject_name: string; class_name: string; has_omr: boolean }>>([]);
+  const [papers, setPapers] = useState<{ id: string; exam_name: string; subject_name: string; class_name: string; has_omr: boolean; section_name?: string; max_marks: number; academic_year: string; exam_type?: string }[]>([]);
   const [selectedPaperId, setSelectedPaperId] = useState('');
   const [selectedExam, setSelectedExam] = useState<OmrExam | null>(null);
   const [analytics, setAnalytics] = useState<OmrAnalyticsReport | null>(null);
@@ -52,9 +51,21 @@ function OmrControlCenterContent() {
   const [createExamModalVisible, setCreateExamModalVisible] = useState(false);
   const [newExamTitle, setNewExamTitle] = useState('');
   const [selectedTemplateId, setSelectedTemplateId] = useState('');
-  const [questionCount, setQuestionCount] = useState('50');
+  const [approvalPolicy, setApprovalPolicy] = useState<boolean | null>(null);
+  const [savingPolicy, setSavingPolicy] = useState(false);
+  const [approvalReason, setApprovalReason] = useState('');
   const [positiveMarks, setPositiveMarks] = useState('1');
-  const [negativeMarks, setNegativeMarks] = useState('0.25');
+  const [negativeMarks, setNegativeMarks] = useState('0');
+  const paper = papers.find(p => p.id === selectedPaperId);
+  const compatible = useMemo(() => templates.filter(t =>
+    !!paper && Math.round(Number(positiveMarks) * t.total_questions * 100) === Math.round(Number(paper.max_marks) * 100)
+    && (paper.exam_type !== 'slip_test' || Number(paper.max_marks) !== 25 || t.total_questions === 25)
+  ), [paper, templates, positiveMarks]);
+  useEffect(() => {
+    setSelectedTemplateId(prev => compatible.find(t => t.id === prev)?.id || compatible[0]?.id || '');
+  }, [compatible]);
+  const questionCount = compatible.find(t => t.id === selectedTemplateId)?.total_questions || 0;
+  useEffect(() => setApprovalReason(''), [selectedExam?.id]);
   const [creatingExam, setCreatingExam] = useState(false);
 
   // Finalization state
@@ -64,6 +75,7 @@ function OmrControlCenterContent() {
   const loadDashboardData = useCallback(async () => {
     try {
       setLoading(true);
+      void OmrService.getApprovalPolicy().then(setApprovalPolicy).catch(() => setApprovalPolicy(null));
       const [examsRes, templatesRes, auditRes, papersRes, exceptionsRes] = await Promise.all([
         OmrService.getExams({ limit: 50 }),
         OmrService.getTemplates(),
@@ -74,15 +86,10 @@ function OmrControlCenterContent() {
 
       if (examsRes.success && examsRes.data) {
         setExams(examsRes.data);
-        if (!selectedExam && examsRes.data.length > 0) {
-          setSelectedExam(examsRes.data[0]);
-        }
+        setSelectedExam(prev => examsRes.data.find(e => e.id === prev?.id) || examsRes.data[0] || null);
       }
       if (templatesRes.success && templatesRes.data) {
         setTemplates(templatesRes.data);
-        if (templatesRes.data.length > 0 && !selectedTemplateId) {
-          setSelectedTemplateId(templatesRes.data[0].id);
-        }
       }
       if (auditRes.success && auditRes.data) {
         setAuditLogs(auditRes.data);
@@ -90,9 +97,7 @@ function OmrControlCenterContent() {
       if (papersRes.success && papersRes.data) {
         const available = papersRes.data.filter((p) => !p.has_omr);
         setPapers(available);
-        if (available.length > 0 && !selectedPaperId) {
-          setSelectedPaperId(available[0].id);
-        }
+        setSelectedPaperId(prev => available.find(p => p.id === prev)?.id || available[0]?.id || '');
       }
       if (exceptionsRes.success && exceptionsRes.data) {
         setExceptions(exceptionsRes.data);
@@ -103,23 +108,17 @@ function OmrControlCenterContent() {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [selectedExam, selectedTemplateId]);
+  }, []);
+
+  useFocusEffect(useCallback(() => { void loadDashboardData(); }, [loadDashboardData]));
 
   useEffect(() => {
-    loadDashboardData();
-  }, [loadDashboardData]);
-
-  // Load analytics when selected exam changes
-  useEffect(() => {
-    if (selectedExam) {
-      OmrService.getAnalytics(selectedExam.id).then((res: { success: boolean; data: OmrAnalyticsReport | null }) => {
-        if (res.success && res.data) {
-          setAnalytics(res.data);
-        } else {
-          setAnalytics(null);
-        }
-      });
-    }
+    let current = true;
+    setAnalytics(null);
+    if (selectedExam) OmrService.getAnalytics(selectedExam.id).then(res => {
+      if (current) setAnalytics(res.data);
+    });
+    return () => { current = false; };
   }, [selectedExam]);
 
   const onRefresh = () => {
@@ -133,7 +132,7 @@ function OmrControlCenterContent() {
       alertCompat('Required', 'Please enter an exam title.');
       return;
     }
-    if (!selectedTemplateId) {
+    if (!questionCount || !selectedTemplateId || !(Number(negativeMarks) >= 0)) {
       alertCompat('Required', 'Please select an OMR sheet template.');
       return;
     }
@@ -149,7 +148,7 @@ function OmrControlCenterContent() {
         title: newExamTitle.trim(),
         exam_subject_id: selectedPaperId,
         template_id: selectedTemplateId,
-        question_count: parseInt(questionCount, 10) || 50,
+        question_count: questionCount,
         marking_scheme: {
           positive: parseFloat(positiveMarks) || 1,
           negative: parseFloat(negativeMarks) || 0,
@@ -181,6 +180,7 @@ function OmrControlCenterContent() {
       setFinalizing(true);
       const res = await OmrService.finalizeExam(selectedExam.id, {
         allow_unverified_override: false,
+        reason: approvalReason.trim() || undefined,
       });
 
       if (res.success && res.data) {
@@ -290,7 +290,7 @@ function OmrControlCenterContent() {
                 exams.map((exam: OmrExam) => {
                   const isCurrent = selectedExam?.id === exam.id;
                   const isPublished = String(exam.status).toUpperCase() === 'PUBLISHED' || String(exam.status).toUpperCase() === 'ACTIVE';
-                  const qCount = exam.question_count || exam.total_questions || 50;
+                  const qCount = exam.question_count || exam.total_questions || 0;
                   const posMark = exam.marking_scheme?.positive || exam.positive_marks_per_question || 1;
                   const negMark = exam.marking_scheme?.negative || exam.negative_marks_per_question || 0;
 
@@ -382,6 +382,17 @@ function OmrControlCenterContent() {
                 </View>
               </View>
 
+              {approvalPolicy !== null && <TouchableOpacity disabled={savingPolicy}
+                style={styles.templateCard} accessibilityRole="switch" accessibilityState={{checked:approvalPolicy}}
+                onPress={async()=>{
+                  setSavingPolicy(true);
+                  try { setApprovalPolicy(await OmrService.setApprovalPolicy(!approvalPolicy)); }
+                  catch(err:any){alertCompat('Policy unchanged',err.message);}
+                  finally{setSavingPolicy(false);}
+                }}>
+                <Text style={styles.sectionTitle}>Pass change approval · {approvalPolicy ? 'On' : 'Off'}</Text>
+                <Text style={styles.sectionSubtitle}>When enabled, the finalizer must give a reason for corrections that change pass status.</Text>
+              </TouchableOpacity>}
               {templates.map((tpl: OmrTemplate) => (
                 <View key={tpl.id} style={styles.templateCard}>
                   <View style={styles.tplHeader}>
@@ -398,7 +409,7 @@ function OmrControlCenterContent() {
 
                   <View style={styles.tplSpecs}>
                     <View style={styles.tplSpecItem}>
-                      <Text style={styles.tplSpecVal}>{tpl.geometry?.questionCount || tpl.total_questions || 50}</Text>
+                      <Text style={styles.tplSpecVal}>{tpl.geometry?.questionCount || tpl.total_questions || 0}</Text>
                       <Text style={styles.tplSpecLbl}>Questions</Text>
                     </View>
                     <View style={styles.tplSpecItem}>
@@ -447,7 +458,7 @@ function OmrControlCenterContent() {
                     key={item.scan_id || item.id}
                     style={styles.examCard}
                     onPress={() =>
-                      router.push({ pathname: '/staff/omr-review', params: { examId: item.omr_exam_id } } as any)
+                      router.push({ pathname: '/staff/omr-review', params: { examId: item.omr_exam_id, scanId: item.scan_id } } as any)
                     }
                   >
                     <Text style={styles.examCardTitle}>{item.exam_title || 'OMR sheet'}</Text>
@@ -479,26 +490,18 @@ function OmrControlCenterContent() {
                     Current Status: <Text style={{ fontWeight: '700' }}>{selectedExam.status ? String(selectedExam.status).toUpperCase() : 'DRAFT'}</Text>
                   </Text>
 
-                  {/* Checklist */}
                   <View style={styles.checklist}>
-                    <View style={styles.checkRow}>
-                      <Ionicons name="checkmark-circle" size={20} color="#10B981" />
-                      <Text style={styles.checkLabel}>Answer Key Published</Text>
-                    </View>
-                    <View style={styles.checkRow}>
-                      <Ionicons name="checkmark-circle" size={20} color="#10B981" />
-                      <Text style={styles.checkLabel}>Multi-tenant Isolation Validated</Text>
-                    </View>
-                    <View style={styles.checkRow}>
-                      <Ionicons name="shield-checkmark" size={20} color="#4F46E5" />
-                      <Text style={styles.checkLabel}>Deterministic Evaluation Engine Ready</Text>
-                    </View>
+                    <Text style={styles.checkLabel}>{selectedExam.key_published ? 'Published key' : 'Publish the answer key first'}</Text>
+                    <Text style={styles.checkLabel}>{selectedExam.total_scans} scans · {selectedExam.pending_reviews} awaiting review · {selectedExam.approvals_pending} awaiting approval</Text>
+                    {!!selectedExam.approvals_pending && <TextInput style={styles.textInput}
+                      placeholder="Reason for approving the pass changes" value={approvalReason} onChangeText={setApprovalReason} />}
                   </View>
 
                   <TouchableOpacity
                     style={[styles.finalizeActionBtn, String(selectedExam.status).toUpperCase() === 'FINALIZED' && { opacity: 0.6 }]}
                     onPress={handleFinalizeExam}
-                    disabled={finalizing || String(selectedExam.status).toUpperCase() === 'FINALIZED'}
+                    disabled={finalizing || !selectedExam.key_published || !selectedExam.total_scans || !!selectedExam.pending_reviews ||
+                      (!!selectedExam.approvals_pending && !approvalReason.trim()) || String(selectedExam.status).toUpperCase() === 'FINALIZED'}
                   >
                     {finalizing ? (
                       <ActivityIndicator size="small" color="#FFF" />
@@ -532,6 +535,7 @@ function OmrControlCenterContent() {
                 </View>
               </View>
 
+              {!!analytics?.summary?.total_sheets && <Text style={styles.sectionSubtitle}>Pass rate {analytics.summary.passPercentage}% · reviewed and processed scans</Text>}
               {analytics ? (
                 <View>
                   {/* Summary Metric Cards */}
@@ -557,7 +561,7 @@ function OmrControlCenterContent() {
                   {/* Question Difficulty Breakdown */}
                   <Text style={styles.subsectionTitle}>Question Difficulty Index</Text>
                   <View style={styles.questionAnalyticsList}>
-                    {analytics.question_statistics?.slice(0, 15).map((q: any) => (
+                    {analytics.question_statistics?.map((q: any) => (
                       <View key={q.question_number} style={styles.qStatRow}>
                         <View style={styles.qStatNum}>
                           <Text style={styles.qStatNumText}>Q{q.question_number}</Text>
@@ -624,6 +628,9 @@ function OmrControlCenterContent() {
                     <Text style={styles.auditEntity}>
                       Entity: {log.entity} • ID: {log.entity_id ? log.entity_id.slice(0, 8) : '—'}...
                     </Text>
+                    <Text style={styles.auditDetails}>{[log.first_name, log.last_name].filter(Boolean).join(' ') || log.user_id} · {log.reason}</Text>
+                    {log.old_values && <Text selectable style={styles.auditDetails}>Before {JSON.stringify(log.old_values)}</Text>}
+                    {log.new_values && <Text selectable style={styles.auditDetails}>After {JSON.stringify(log.new_values)}</Text>}
                     {log.details && (
                       <Text style={styles.auditDetails}>
                         {typeof log.details === 'string' ? log.details : JSON.stringify(log.details)}
@@ -667,7 +674,7 @@ function OmrControlCenterContent() {
               <View style={styles.tplSelectRow}>
                 {papers.length === 0 ? (
                   <Text style={styles.sectionSubtitle}>Create a class/subject paper in Examinations first.</Text>
-                ) : papers.slice(0, 12).map((paper) => {
+                ) : papers.map((paper) => {
                   const isSel = selectedPaperId === paper.id;
                   return (
                     <TouchableOpacity
@@ -676,7 +683,7 @@ function OmrControlCenterContent() {
                       onPress={() => setSelectedPaperId(paper.id)}
                     >
                       <Text style={[styles.tplChipText, isSel && styles.tplChipTextActive]}>
-                        {paper.exam_name} · {paper.subject_name} · {paper.class_name}
+                        {paper.exam_name} · {paper.subject_name} · {paper.class_name} {paper.section_name || 'All sections'} · {paper.academic_year} · {paper.max_marks} marks
                       </Text>
                     </TouchableOpacity>
                   );
@@ -685,7 +692,8 @@ function OmrControlCenterContent() {
 
               <Text style={styles.inputLabel}>Select OMR Template</Text>
               <View style={styles.tplSelectRow}>
-                {templates.map((tpl: OmrTemplate) => {
+                {!compatible.length && <Text style={styles.sectionSubtitle}>No matching template. Check the paper maximum and marks per question.</Text>}
+                {compatible.map((tpl: OmrTemplate) => {
                   const isSel = selectedTemplateId === tpl.id;
                   return (
                     <TouchableOpacity
@@ -707,8 +715,8 @@ function OmrControlCenterContent() {
                   <TextInput
                     style={styles.textInput}
                     keyboardType="numeric"
-                    value={questionCount}
-                    onChangeText={setQuestionCount}
+                    value={String(questionCount)}
+                    editable={false}
                   />
                 </View>
                 <View style={{ flex: 1 }}>

@@ -185,6 +185,18 @@ async function deleteSecureChunks(key: string): Promise<void> {
   await SecureStore.deleteItemAsync(manifestKey(key));
 }
 
+// Non-authentication data uses its own namespace and must never touch the session heartbeat,
+// refresh tokens, legacy migration paths or the web storage fallback.
+export function secureDeviceRecord(key: string) {
+  if (Platform.OS === 'web' || !/^[A-Za-z0-9._-]+$/.test(key)) throw new Error('Secure device storage required.');
+  const name = 'device_record_' + key;
+  return {
+    read: () => enqueueKeyOperation(name, () => readSecureChunks(name)),
+    write: (value: string) => enqueueKeyOperation(name, () => writeSecureChunks(name, value)),
+    remove: () => enqueueKeyOperation(name, () => deleteSecureChunks(name)),
+  };
+}
+
 // Legacy reader only. It is deliberately not used for new writes.
 async function decryptLegacy(ciphertext: string, key: string): Promise<string> {
   const raw = atob(ciphertext);

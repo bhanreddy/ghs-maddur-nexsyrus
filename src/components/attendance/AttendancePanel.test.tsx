@@ -41,6 +41,20 @@ it('switches to swipe check-out only when the server allows it', async () => {
   await act(async () => button.onPress());
   expect(mockAction).toHaveBeenCalledWith('check_out');
 });
+it('keeps another staff member’s phone available for attendance records and exceptions only', async () => {
+  Object.assign(mockState.status, { device_registration_status: 'none', can_check_in: false,
+    blocking_reasons: ['DEVICE_NOT_APPROVED', 'DEVICE_OWNED_BY_ANOTHER_STAFF'] });
+  expect(await mount()).toMatchObject({ disabled: true, label: 'Use your own phone' });
+  expect(tree.root.findAllByProps({ accessibilityLabel: 'Register this phone' })).toHaveLength(0);
+  expect(tree.root.findAllByProps({ accessibilityLabel: 'Refresh location' })).toHaveLength(0);
+  expect(tree.root.findAllByProps({ accessibilityLabel: 'Need an attendance exception?' }).length).toBeGreaterThan(0);
+});
+it('still offers registration on an unclaimed phone', async () => {
+  Object.assign(mockState.status, { device_registration_status: 'none', can_check_in: false,
+    blocking_reasons: ['DEVICE_NOT_APPROVED'] });
+  await mount();
+  expect(tree.root.findAllByProps({ accessibilityLabel: 'Register this phone' }).length).toBeGreaterThan(0);
+});
 it.each([
   [{ enforcement_mode: 'disabled' }, 'Mobile attendance is off'],
   [{ campus: { configured: false } }, 'Campus setup required'],

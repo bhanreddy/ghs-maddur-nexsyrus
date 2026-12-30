@@ -1,0 +1,5 @@
+{
+ "platforms":["android","apple"],
+ "android":{"modules":["com.schoolims.smartqr.SmartQrIntegrityModule"]},
+ "apple":{"modules":["SmartQrIntegrityModule"],"podspecPath":"SmartQrIntegrity.podspec"}
+}

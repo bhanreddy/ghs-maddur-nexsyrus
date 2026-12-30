@@ -1,4 +1,5 @@
 import FeeCollectionAccessGate from '../../../src/components/accounts/FeeCollectionAccessGate';
+import { FeeCollectionWarning, confirmFeeCollection, useFeeCollectionWarning } from '../../../src/components/accounts/FeeCollectionWarning';
 import React, { useState, useMemo, useEffect } from 'react';
 import {
     View, Text, StyleSheet, TouchableOpacity,
@@ -17,7 +18,7 @@ import { UpiSettingsService } from '../../../src/services/upiSettingsService';
 import { APIError } from '../../../src/services/apiClient';
 import { useTheme } from '../../../src/hooks/useTheme';
 import { generateReceiptPDF } from '../../../src/utils/pdfGenerator';
-import { showConfirm, showSuccess, showError } from '../../../src/components/CustomAlert';
+import { showSuccess, showError } from '../../../src/components/CustomAlert';
 import { buildUpiPayUri, parseInrAmount } from '../../../src/utils/upiDeepLink';
 import LogoLoader from '../../../src/components/LogoLoader';
 import { generateUUID } from './collect';
@@ -121,6 +122,8 @@ function CollectMultiFeesScreenContent() {
     const anyOverpay = parsedLines.some((l) => l.overpay);
     const anyInvalid = parsedLines.some((l) => !l.valid);
     const isReady = lines.length > 0 && total > 0 && !anyOverpay && !anyInvalid;
+    const paymentCheck = useFeeCollectionWarning(studentId, isReady ? total : 0);
+    const paymentBusy = loading || paymentCheck.checking;
 
     const inrAmountStr = parseInrAmount(String(total));
     const upiPayUri =
@@ -146,16 +149,10 @@ function CollectMultiFeesScreenContent() {
         }
 
         const feeCount = parsedLines.filter((l) => l.valid).length;
-        const confirmed = await showConfirm({
-            title: 'Confirm Combined Payment',
-            message:
-                mode === 'UPI'
-                    ? `Record ₹${total.toLocaleString('en-IN')} across ${feeCount} fee type${feeCount === 1 ? '' : 's'} on ONE receipt?\n\nOnly confirm after the payer has completed the UPI payment (show them the QR above).`
-                    : `Record ₹${total.toLocaleString('en-IN')} across ${feeCount} fee type${feeCount === 1 ? '' : 's'} via ${mode} on ONE receipt?\n\nThis action is permanent and will be logged.`,
-            confirmText: 'Confirm & Record',
-            cancelText: 'Cancel',
-            type: 'confirm',
-        });
+        const confirmMsg = mode === 'UPI'
+            ? `Record ₹${total.toLocaleString('en-IN')} across ${feeCount} fee type${feeCount === 1 ? '' : 's'} on ONE receipt?\n\nOnly confirm after the payer has completed the UPI payment (show them the QR above).`
+            : `Record ₹${total.toLocaleString('en-IN')} across ${feeCount} fee type${feeCount === 1 ? '' : 's'} via ${mode} on ONE receipt?\n\nThis action is permanent and will be logged.`;
+        const confirmed = await confirmFeeCollection('Confirm Combined Payment', confirmMsg, paymentCheck.warning);
         if (!confirmed) return;
 
         setLoading(true);
@@ -204,6 +201,7 @@ function CollectMultiFeesScreenContent() {
                 [printAction, doneAction],
             );
         } catch (e: any) {
+            paymentCheck.refresh();
             const msg = e instanceof APIError ? e.message : (e?.message || 'Could not process the combined payment.');
             setError(msg);
             await showError('Payment Failed', msg);
@@ -276,6 +274,8 @@ function CollectMultiFeesScreenContent() {
                         </View>
                     ))
                 )}
+
+                <FeeCollectionWarning warning={paymentCheck.warning} />
 
                 {/* Payment mode */}
                 <Text style={[styles.sectionTitle, { marginTop: 18 }]}>Payment Mode</Text>
@@ -368,12 +368,12 @@ function CollectMultiFeesScreenContent() {
                 ) : null}
 
                 <TouchableOpacity
-                    style={[styles.payBtn, (!isReady || loading || (mode === 'UPI' && !upiQrReady)) && styles.payBtnDisabled]}
+                    style={[styles.payBtn, (!isReady || paymentBusy || (mode === 'UPI' && !upiQrReady)) && styles.payBtnDisabled]}
                     onPress={submit}
-                    disabled={!isReady || loading || (mode === 'UPI' && !upiQrReady)}
+                    disabled={!isReady || paymentBusy || (mode === 'UPI' && !upiQrReady)}
                     activeOpacity={0.85}
                 >
-                    {loading ? (
+                    {paymentBusy ? (
                         <LogoLoader color="#fff" />
                     ) : (
                         <Text style={styles.payBtnText}>

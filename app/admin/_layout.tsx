@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { View, Platform, StyleSheet, useWindowDimensions } from 'react-native';
-import { Stack } from 'expo-router';
+import { Stack, usePathname } from 'expo-router';
 import { useRequireRole } from '../../src/hooks/useRequireRole';
 import { useTheme } from '../../src/hooks/useTheme';
 import { AdminWebChromeProvider } from '../../src/contexts/AdminWebChromeContext';
@@ -18,6 +18,7 @@ export default function AdminLayout() {
 
     const { theme } = useTheme();
     const { width: windowWidth } = useWindowDimensions();
+    const dashboard = usePathname() === '/admin/dashboard';
     const isWideWeb = Platform.OS === 'web' && windowWidth >= 768;
     const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
 
@@ -45,7 +46,7 @@ export default function AdminLayout() {
                 {isWideWeb ? (
                     <View style={[styles.root, { backgroundColor: theme.colors.background }]}>
                         <View style={styles.bodyRow}>
-                            <DashboardWebSidebar collapsed={sidebarCollapsed} items={sidebarItems} />
+                            {!dashboard && <DashboardWebSidebar collapsed={sidebarCollapsed} items={sidebarItems} />}
                             <View style={styles.stackCell}>{stack}<CompilerEntry /></View>
                         </View>
                     </View>

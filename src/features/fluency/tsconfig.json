@@ -1,5 +1,5 @@
 {
   "extends": "../../../tsconfig.json",
   "compilerOptions": { "noEmit": true, "types": ["jest", "node"] },
-  "include": ["core/**/*.ts", "platform/**/*.ts", "application/**/*.ts", "tests/**/*.ts", "FluencyScreen.tsx"]
+  "include": ["../../../expo-env.d.ts", "core/**/*.ts", "platform/**/*.ts", "application/**/*.ts", "tests/**/*.ts", "tests/**/*.tsx", "FluencyScreen.tsx", "NexyReader.tsx"]
 }

@@ -17,10 +17,9 @@ export interface AnecdoteQueueItem {
   createdAt: number;
 }
 
-const PREFIX = `anecdote_queue_${SCHOOL_ID}_`;
 
 export function queueKey(teacherId: string): string {
-  return `${PREFIX}${teacherId}`;
+  return `anecdote_queue_${SCHOOL_ID}_${teacherId}`;
 }
 
 export function newAnecdoteClientId(): string {

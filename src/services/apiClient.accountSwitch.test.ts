@@ -14,7 +14,10 @@ import { supabase } from './supabaseConfig';
 import { getActiveContextId } from './activeContextStore';
 const fetchMock = global.fetch as jest.Mock;
 const options = { headers: { Authorization: 'Bearer target-token' }, omitAuth: true, silent: true };
-beforeEach(() => { jest.clearAllMocks(); });
+beforeEach(() => {
+  jest.clearAllMocks();
+  (supabase.auth.getSession as jest.Mock).mockReset();
+});
 
 it('validates the target directly without waiting for the live auth lock or sending the outgoing portal context', async () => {
   (supabase.auth.getSession as jest.Mock).mockImplementation(() => new Promise(() => {}));
@@ -43,6 +46,19 @@ it.each([401, 403])('returns a target validation failure (%s) without recovering
   expect(fetchMock).toHaveBeenCalledTimes(1);
   expect(supabase.auth.getSession).not.toHaveBeenCalled();
   expect(supabase.auth.refreshSession).not.toHaveBeenCalled();
+});
+
+it.each(['/attendance/v2/status/today', '/attendance/staff/me'])('keeps overlapping staff reads separate for %s', async path => {
+  const session = (id: string) => ({ data: { session: {
+    access_token: id, expires_at: Math.floor(Date.now() / 1000) + 3600, user: { id },
+  } } });
+  (supabase.auth.getSession as jest.Mock).mockResolvedValueOnce(session('a')).mockResolvedValueOnce(session('b'));
+  fetchMock.mockImplementation(async (_url, request) => ({
+    ok: true, status: 200, headers: { get: () => null },
+    json: async () => ({ success: true, school_id: 12, data: { account: request.headers.Authorization } }),
+  }));
+  const results = await Promise.all([api.get(path), api.get(path)]);
+  expect(results).toEqual([{ account: 'Bearer a' }, { account: 'Bearer b' }]);
 });
 
 it('holds cold-start dashboard requests behind shared session recovery without blocking the UI', async () => {

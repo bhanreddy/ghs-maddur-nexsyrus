@@ -1,4 +1,4 @@
-import { api } from './apiClient';
+import { api, type APIOptions } from './apiClient';
 
 export interface PortfolioClassSection {
   id: string;
@@ -131,16 +131,16 @@ export const StudentPortfolioService = {
   },
 
   /** Admin: school-wide roster (optional class_section_id filter). */
-  getAdminRoster(classSectionId?: string | null): Promise<StudentPortfolioList> {
+  getAdminRoster(classSectionId?: string | null, transportIdentity?: APIOptions['transportIdentity']): Promise<StudentPortfolioList> {
     return api.get(
       '/admin/student-portfolio',
       classSectionId ? { class_section_id: classSectionId } : undefined,
-      { silent: true }
+      { silent: true, transportIdentity }
     );
   },
 
   /** Admin: any active student in the school. */
-  getAdminStudent(studentId: string): Promise<StudentPortfolioDetail> {
-    return api.get(`/admin/student-portfolio/${studentId}`, undefined, { silent: true });
+  getAdminStudent(studentId: string, transportIdentity?: APIOptions['transportIdentity']): Promise<StudentPortfolioDetail> {
+    return api.get(`/admin/student-portfolio/${studentId}`, undefined, { silent: true, transportIdentity });
   },
 };

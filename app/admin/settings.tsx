@@ -28,6 +28,10 @@ import {
 } from '../../src/components/SettingsSection';
 import { SchoolSettingsService } from '../../src/services/schoolSettingsService';
 import type { ResultRankingMethod } from '../../src/utils/assessmentGrading';
+import { usePermissions } from '../../src/hooks/usePermissions';
+import CampusPicker from '../../src/components/admin-dashboard/campus/CampusPicker';
+import { useCampus } from '../../src/components/admin-dashboard/campus/useCampus';
+import { sharedApp } from '../../src/config/schoolScope';
 import { SCHOOL_CONFIG } from '../../src/constants/schoolConfig';
 
 const RANKING_OPTIONS: {
@@ -78,6 +82,8 @@ export default function AdminSettings() {
 
     const { t, i18n } = useTranslation();
     const router = useRouter();
+    const campus = useCampus();
+    const {hasPermission} = usePermissions();
     const { user, signOut } = useAuth();
     const fingerprint = useFingerprintAuth();
     const { switcherOpen, openSwitcher, closeSwitcher } = useSettingsAccountSwitcher();
@@ -95,25 +101,13 @@ export default function AdminSettings() {
     const [searchFocused, setSearchFocused] = useState(false);
 
     useEffect(() => {
-        let active = true;
-        SchoolSettingsService.getSettings()
-            .then((settings) => {
-                if (!active) return;
-                const saved = settings.result_ranking_method;
-                setRankingMethod(saved === 'attendance_tiebreak' || saved === 'dense' ? saved : 'competition');
-                setParentPhotoUploadEnabled(settings.allow_parent_profile_photo_upload === 'true');
-            })
-            .catch(() => {
-                // Safe server default
-            })
-            .finally(() => {
-                if (active) {
-                    setRankingLoading(false);
-                    setParentPhotoLoading(false);
-                }
-            });
-        return () => { active = false; };
-    }, []);
+        if (!campus.policies && !campus.offline) return;
+        const saved = campus.policies?.ranking;
+        setRankingMethod(saved === 'attendance_tiebreak' || saved === 'dense' ? saved : 'competition');
+        setParentPhotoUploadEnabled(campus.policies?.allowPhoto ?? false);
+        setRankingLoading(false);
+        setParentPhotoLoading(false);
+    }, [campus.policies, campus.offline]);
 
     const handleParentPhotoUploadChange = async (next: boolean) => {
         if (parentPhotoSaving || parentPhotoLoading) return;
@@ -173,7 +167,7 @@ export default function AdminSettings() {
         return textList.some(item => item && item.toLowerCase().includes(query));
     };
 
-    const showAccounts = matchesCategory('preferences') && matchesSearch(['accounts', 'switch account', 'linked school profiles', 'organization', 'institution']);
+    const showAccounts = matchesCategory('preferences') && matchesSearch(['accounts', 'switch account', 'linked school profiles', 'campus', 'design', 'organization', 'institution']);
     const showGeneral = matchesCategory('preferences') && matchesSearch(['general', 'dark mode', 'theme', 'appearance', 'language', 'telugu', 'english', 'localization']);
     const showRanking = matchesCategory('academic') && matchesSearch(['academic', 'result ranking', 'competition', 'attendance tie-break', 'consecutive ranks', 'marks', 'report cards', 'grading']);
     const showParentPortal = matchesCategory('portal') && matchesSearch(['parent portal', 'parent profile pictures', 'camera', 'photo upload', 'permission', 'governance']);
@@ -270,7 +264,7 @@ export default function AdminSettings() {
                                     <View style={styles.schoolBadge}>
                                         <Ionicons name="business" size={12} color={SETTINGS_TOKENS.brand.secondary} />
                                         <Text style={styles.schoolBadgeText} >
-                                            {SCHOOL_CONFIG.name}
+                                            {campus.name}
                                         </Text>
                                     </View>
                                 </View>
@@ -453,12 +447,13 @@ export default function AdminSettings() {
                                         onPress={openSwitcher}
                                         rightElement={chevron}
                                     />
+                                    {hasPermission('admin.manage') && <CampusPicker key={user?.userId} campus={campus}/>}
                                     <SettingRow
                                         icon="information-circle"
                                         iconColor={SETTINGS_TOKENS.semantic.info}
                                         iconBg={isDark ? 'rgba(57,120,207,0.16)' : SETTINGS_TOKENS.semantic.infoLight}
                                         label="Active Institution"
-                                        sublabel={`${SCHOOL_CONFIG.name} · Code: ${SCHOOL_CONFIG.schoolCode || '46117'}`}
+                                        sublabel={sharedApp || !SCHOOL_CONFIG.schoolCode ? campus.name : `${campus.name} · Code: ${SCHOOL_CONFIG.schoolCode}`}
                                         isLast
                                         badge="Live Profile"
                                         badgeBg={isDark ? 'rgba(7,155,125,0.16)' : SETTINGS_TOKENS.semantic.successLight}

@@ -35,6 +35,7 @@ import { AcademicYearService } from '../../src/services/academicYearService';
 import { alertCompat } from '../../src/utils/crossPlatformAlert';
 import { APIError } from '../../src/services/apiClient';
 import { generateUUID } from './fees/collect';
+import { FeeCollectionWarning, useFeeCollectionWarning } from '../../src/components/accounts/FeeCollectionWarning';
 import { accountsPalette } from '../../src/styles/clayTokens';
 import { DASHBOARD_SIDEBAR_COLLAPSED, DASHBOARD_SIDEBAR_EXPANDED } from '../../src/components/DashboardWebSidebar';
 import { accountsCardHover } from '../../src/components/accounts/AccountsHoverStyles';
@@ -265,6 +266,8 @@ export default function TransportFeesScreen() {
   const [collectMode, setCollectMode] = useState<'cash' | 'upi' | 'cheque'>('cash');
   const [collectRemarks, setCollectRemarks] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const paymentCheck = useFeeCollectionWarning(collectModal?.student_id, Number(collectAmount));
+  const paymentBusy = submitting || paymentCheck.checking;
   const lastExpandedYear = useRef('');
 
   /* ---- shared error handling ---- */
@@ -469,6 +472,7 @@ export default function TransportFeesScreen() {
       await loadStudents();
       alertCompat('Payment recorded', `Receipt ${result.receipt.receipt_no} — ${fmtINR(amount)}`);
     } catch (err) {
+      paymentCheck.refresh();
       handleErr(err, 'Collection failed');
     } finally {
       setSubmitting(false);
@@ -871,6 +875,7 @@ export default function TransportFeesScreen() {
                   value={collectAmount}
                   onChangeText={setCollectAmount}
                 />
+                <FeeCollectionWarning warning={paymentCheck.warning} />
                 <Text style={st.fieldLabel}>Payment mode</Text>
                 <View style={st.cycleRow}>
                   {PAYMENT_MODES.map((m) => (
@@ -896,13 +901,13 @@ export default function TransportFeesScreen() {
                   placeholderTextColor={C.faint}
                 />
                 <Pressable
-                  {...(!submitting ? accountsCardHover : {})}
+                  {...(!paymentBusy ? accountsCardHover : {})}
                   accessibilityRole="button"
                   style={[st.primaryBtn, webCursor]}
                   onPress={handleCollect}
-                  disabled={submitting}
+                  disabled={paymentBusy}
                 >
-                  {submitting ? (
+                  {paymentBusy ? (
                     <ActivityIndicator color="#fff" />
                   ) : (
                     <Text style={st.primaryBtnText}>Collect & generate receipt</Text>

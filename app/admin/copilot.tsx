@@ -1,9 +1,11 @@
 import { translate } from '../../src/features/intelligence-compiler/copy';
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, AppState, FlatList, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Alert, AppState, FlatList, Keyboard, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import { LinearGradient } from 'expo-linear-gradient';
 import { useAuth } from '../../src/hooks/useAuth';
 import { useTheme } from '../../src/hooks/useTheme';
 import ClayIconButton from '../../src/components/ClayIconButton';
@@ -16,6 +18,7 @@ import NetInfo from '@react-native-community/netinfo';
 import { startWhisperRecognition, useAndroidWhisper } from '../../src/features/intelligence-compiler/androidWhisper';
 import { androidTeluguVoiceAvailable, startTeluguVoice } from '../../src/features/intelligence-compiler/androidTeluguVoice';
 import { audioSession, recognition, synthesis } from '../../src/features/intelligence-compiler/voice';
+import { copilotAccent, VoiceBubble, type VoicePhase } from '../../src/features/intelligence-compiler/VoiceBubble';
 
 const locales: { value: Locale; label: string }[] = [
   { value: 'en-IN', label: 'English' }, { value: 'te-IN', label: 'తెలుగు' }, { value: 'hi-IN', label: 'हिन्दी' },
@@ -117,14 +120,17 @@ function CopilotScreen({ userId }: { userId: string }) {
   const [turns, setTurns] = useState<Turn[]>([]);
   const [draft, setDraft] = useState('');
   const [choices, setChoices] = useState<string[]>([]);
+  const [voicePhase, setVoicePhase] = useState<VoicePhase | null>(null);
+  const [partial, setPartial] = useState('');
   const replaceDraft = useCallback((value: string) => {
     setChoices([]);
     setDraft(value);
+    setVoicePhase(null);
   }, []);
   const [preferred, setPreferred] = useState<Locale>();
   const [busy, setBusy] = useState(false);
-  const [recording, setRecording] = useState(false);
-  const [transcribing, setTranscribing] = useState(false);
+  const recording = voicePhase !== null && voicePhase !== 'review';
+  const transcribing = voicePhase === 'transcribing';
   const [showVoiceSettings, setShowVoiceSettings] = useState(false);
   const [preferDeviceMic, setPreferDeviceMic] = useState(false);
   const [teluguVoice, setTeluguVoice] = useState<'default' | 'online' | 'device'>('default');
@@ -146,7 +152,8 @@ function CopilotScreen({ userId }: { userId: string }) {
     const cancelled = cancelRecognition.current?.();
     cancelRecognition.current = null;
     finishRecording.current = null;
-    setTranscribing(false);
+    setVoicePhase(phase => phase === 'review' ? phase : null);
+    setPartial('');
     if (cancelled || speakingRef.current) {
       const pending = Promise.all([audioStop.current, cancelled, speakingRef.current ? synthesis.stop() : undefined])
         .then(() => undefined).catch(() => undefined);
@@ -154,7 +161,6 @@ function CopilotScreen({ userId }: { userId: string }) {
       audioStop.current = pending;
       void pending.then(() => { if (audioStop.current === pending) audioStop.current = null; });
     }
-    setRecording(false);
     setSpeaking(false);
     setPreparingVoice(false);
     await audioStop.current;
@@ -268,9 +274,17 @@ function CopilotScreen({ userId }: { userId: string }) {
   }
 
   function stopMicrophone() {
-    if (transcribing) { if (onlineTeluguSelected) void stopAudio(); return; }
-    if (!finishRecording.current) { void stopAudio(); return; }
-    setTranscribing(true);
+    if (voicePhase !== 'listening') return;
+    if (!finishRecording.current) {
+      void stopAudio();
+      if (partial) {
+        setDraft(partial);
+        setChoices([partial]);
+        setVoicePhase('review');
+      }
+      return;
+    }
+    setVoicePhase('transcribing');
     finishRecording.current();
   }
 
@@ -278,12 +292,14 @@ function CopilotScreen({ userId }: { userId: string }) {
 
   function chooseConversation(next?: string) {
     stopAudio();
+    Keyboard.dismiss();
     setId(next);
     setTurns([]);
     replaceDraft('');
     setError('');
     setShowHistory(false);
     setShowReports(false);
+    setShowVoiceSettings(false);
   }
 
   async function rateAnswer(rating: 'helpful' | 'unhelpful') {
@@ -304,6 +320,8 @@ function CopilotScreen({ userId }: { userId: string }) {
     const text = draft.trim();
     if (!text || !client || !enabled || running.current || recording || choices.length || text.length > 300) return;
     stopAudio();
+    Keyboard.dismiss();
+    setVoicePhase(null);
     const token = ++run.current;
     running.current = true;
     setBusy(true);
@@ -363,29 +381,38 @@ function CopilotScreen({ userId }: { userId: string }) {
 
   async function startRecognition() {
     if (!microphoneAvailable || running.current || recording) return;
+    Keyboard.dismiss();
     const token = await claimAudio();
     if (token === undefined) return;
     try {
       let completed = false;
       let transcript = '';
-      setRecording(true);
+      let alternatives: string[] = [];
+      setVoicePhase('starting');
       setError('');
+      const listening = () => {
+        if (token === audioRevision.current && !completed) setVoicePhase(phase => phase === 'starting' ? 'listening' : phase);
+      };
       const update: Parameters<typeof recognition.start>[1] = (text, evidence) => {
         if (token !== audioRevision.current || completed) return;
+        listening();
         transcript = text.trim();
-        setDraft(transcript);
-        setChoices(reviewChoices(transcript, evidence));
+        setPartial(transcript);
+        alternatives = reviewChoices(transcript, evidence);
       };
       const complete = (failed: boolean, voiceError?: string) => {
         if (token !== audioRevision.current || completed) return;
         completed = true;
         cancelRecognition.current = null;
         finishRecording.current = null;
-        setTranscribing(false);
-        setRecording(false);
+        setPartial('');
+        setVoicePhase(transcript ? 'review' : null);
         audio.release();
+        if (transcript) {
+          setDraft(transcript);
+          setChoices((failed || onlineTeluguSelected) && !alternatives.length ? [transcript] : alternatives);
+        }
         if (failed || !transcript) {
-          if (transcript) setChoices(prior => prior.length ? prior : [transcript]);
           setError(voiceError ?? (whisperSelected ? 'Offline dictation could not transcribe this recording.' : 'Microphone unavailable. You can type your question.'));
         }
       };
@@ -397,35 +424,36 @@ function CopilotScreen({ userId }: { userId: string }) {
           return;
         }
         const session = startTeluguVoice(client.transcribeTelugu, () => {
-          if (token === audioRevision.current) setTranscribing(true);
+          if (token === audioRevision.current) setVoicePhase('transcribing');
         }, result => {
           if (token !== audioRevision.current) return;
           if ('transcript' in result) {
             update(result.transcript);
-            // Saaras returns a single transcript. Ask the user to confirm or edit it before sending.
-            setChoices([result.transcript]);
             complete(false);
           } else {
             complete(true, result.error instanceof APIError && result.error.code === 'VOICE_BUDGET_EXHAUSTED'
               ? 'The monthly online voice limit has been reached.' : 'Online Telugu could not transcribe this recording.');
           }
-        });
+        }, listening);
         cancelRecognition.current = session.cancel;
         finishRecording.current = session.finish;
       } else if (whisperSelected) {
-        const session = startWhisperRecognition(inputLocale, update, complete);
+        const session = startWhisperRecognition(inputLocale, update, complete, listening);
         if (!completed) {
           cancelRecognition.current = session.cancel;
           finishRecording.current = session.finish;
         }
       } else {
-        const cancel = recognition.start(inputLocale, update, complete, catalogSpeechHints(examples));
-        if (!completed) cancelRecognition.current = cancel;
+        const cancel = recognition.start(inputLocale, update, complete, catalogSpeechHints(examples), listening);
+        if (!completed) {
+          cancelRecognition.current = cancel;
+          finishRecording.current = cancel.finish ?? null;
+        }
       }
     } catch {
       if (token !== audioRevision.current) return;
-      setRecording(false);
-      setTranscribing(false);
+      setVoicePhase(null);
+      setPartial('');
       audio.release();
       setError(onlineTeluguSelected ? 'Online Telugu could not transcribe this recording.' : 'Microphone unavailable. You can type your question.');
     }
@@ -472,6 +500,9 @@ function CopilotScreen({ userId }: { userId: string }) {
   ), [colors.textStrong, spacing, typography.fontSizeMD, onSuggestion]);
 
   const sendDisabled = busy || recording || !!choices.length || !draft.trim() || draft.length > 300;
+  const voiceLabel = voicePhase === 'starting' ? t('Starting microphone…') : voicePhase === 'listening' ? t('Listening…')
+    : voicePhase === 'transcribing' ? t('Transcribing…') : t('Review your transcript');
+  const cancelVoiceLabel = transcribing ? t('Cancel transcription') : t('Cancel recording');
   const note = { color: colors.textSecondary, fontSize: typography.fontSizeSM };
   const chip = (pressed: boolean, selected = false) => ({
     ...styles.chip, backgroundColor: colors.surface, borderColor: selected ? colors.primary : colors.border,
@@ -479,7 +510,7 @@ function CopilotScreen({ userId }: { userId: string }) {
   });
   return (
     <SafeAreaView style={[styles.flex, { backgroundColor: colors.background }]}>
-      <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'web' ? undefined : 'padding'}>
         <View style={[styles.frame, { paddingHorizontal: spacing.lg }]}>
           <View style={[styles.header, { gap: spacing.md }]}>
             <ClayIconButton size={44} accessibilityLabel={t("Back")} accent={colors.primary} isDark={isDark}
@@ -488,19 +519,23 @@ function CopilotScreen({ userId }: { userId: string }) {
             </ClayIconButton>
             <View style={styles.flex}>
               <Text accessibilityRole="header" style={{ color: colors.textStrong, fontSize: typography.fontSizeXXL, fontWeight: '700' }}>SchoolIMS Copilot</Text>
-              <Text style={note}>{t("School records")}</Text>
             </View>
           </View>
           <View style={[styles.reportNavigation, { gap: spacing.sm }]}>
             <Pressable accessibilityRole="button" accessibilityLabel={t("Reports")} accessibilityState={{ expanded: showReports, disabled: busy || !enabled }}
-              disabled={busy || !enabled} onPress={() => { setShowHistory(false); setReportStatus('loading'); setShowReports(value => !value); }}
+              disabled={busy || !enabled} onPress={() => { stopAudio(); setShowHistory(false); setShowVoiceSettings(false); setReportStatus('loading'); setShowReports(value => !value); }}
               style={({ pressed }) => chip(pressed, showReports)}>
               <Text style={note}>{t("Reports")}</Text>
             </Pressable>
             <Pressable accessibilityRole="button" accessibilityState={{ expanded: showHistory, disabled: busy }}
-              disabled={busy} onPress={() => { setShowReports(false); setShowHistory(value => !value); }} style={({ pressed }) => chip(pressed)}>
+              disabled={busy} onPress={() => { stopAudio(); setShowVoiceSettings(false); setShowReports(false); setShowHistory(value => !value); }} style={({ pressed }) => chip(pressed)}>
               <Text style={note}>{t("History")}</Text>
             </Pressable>
+            {enabled && <Pressable accessibilityRole="button" accessibilityLabel={t('Voice settings')}
+              accessibilityState={{ expanded: showVoiceSettings }} style={({ pressed }) => chip(pressed, showVoiceSettings)}
+              onPress={() => { Keyboard.dismiss(); stopAudio(); setShowReports(false); setShowHistory(false); setShowVoiceSettings(value => !value); }}>
+              <Ionicons name="options-outline" size={20} color={colors.textStrong} />
+            </Pressable>}
           </View>
 
           {showReports ? (
@@ -537,22 +572,115 @@ function CopilotScreen({ userId }: { userId: string }) {
                   <Text style={note}>{item.last_intent ? t(operationLabel[item.last_intent]) : t("New conversation")} · {item.updated_at.slice(0, 10)}</Text>
                 </Pressable>
               )} />
+          ) : showVoiceSettings ? (
+            <ScrollView style={styles.flex} keyboardShouldPersistTaps="handled"
+              contentContainerStyle={{ gap: spacing.md, paddingVertical: spacing.md }}>
+              <View style={[styles.controls, { gap: spacing.xs }]}>
+                {locales.map(locale => (
+                  <Pressable key={locale.value} accessibilityRole="button" accessibilityLabel={locale.label} accessibilityState={{ selected: inputLocale === locale.value }}
+                    style={({ pressed }) => chip(pressed, inputLocale === locale.value)}
+                    onPress={() => { stopAudio(); setPreferred(locale.value); }}>
+                    <Text style={note}>{locale.label}</Text>
+                  </Pressable>
+                ))}
+                {id && <Pressable accessibilityRole="button" disabled={busy} onPress={closeConversation}
+                  style={({ pressed }) => chip(pressed)}><Text style={note}>{t("Close")}</Text></Pressable>}
+              </View>
+              {canUseOnlineTelugu && (
+                <View style={[styles.controls, { gap: spacing.xs }]}>
+                  {onlineTeluguSelected && <Text style={note}>{t('Online Telugu microphone')}</Text>}
+                  <Pressable accessibilityRole="button" accessibilityLabel={t(onlineTeluguSelected ? 'Use device microphone' : 'Enable online Telugu')}
+                    disabled={recording || busy} style={({ pressed }) => chip(pressed)}
+                    onPress={onlineTeluguSelected ? () => { setTeluguVoice('device'); setError(''); } : enableOnlineTelugu}>
+                    <Text style={note}>{t(onlineTeluguSelected ? 'Use device microphone' : 'Enable online Telugu')}</Text>
+                  </Pressable>
+                </View>
+              )}
+              {modelStatus.state !== 'unavailable' && !onlineTeluguSelected && (
+                <View style={[styles.controls, { gap: spacing.xs }]}>
+                  {modelStatus.state === 'downloading' ? <>
+                    <Text accessibilityLiveRegion="polite" style={note}>{t('Downloading offline dictation…')} {Math.floor(100 * (modelStatus.downloaded ?? 0) / (modelStatus.bytes || 1))}%</Text>
+                    <Pressable accessibilityRole="button" onPress={() => void voiceModel.cancelDownload()}
+                      style={({ pressed }) => chip(pressed)}><Text style={note}>{t('Cancel')}</Text></Pressable>
+                  </> : whisperReady ? <>
+                    <Text style={note}>{t(whisperSelected ? 'Offline dictation ready' : 'Using device microphone')}</Text>
+                    {(canRecord || preferDeviceMic || deviceTeluguSelected) && <Pressable accessibilityRole="button" disabled={recording || busy} onPress={() => {
+                      if (deviceTeluguSelected) setTeluguVoice('default');
+                      setPreferDeviceMic(whisperSelected);
+                      setError('');
+                    }} style={({ pressed }) => chip(pressed)}>
+                      <Text style={note}>{t(whisperSelected ? 'Use device microphone' : 'Use offline dictation')}</Text>
+                    </Pressable>}
+                    <Pressable accessibilityRole="button" disabled={recording || busy} onPress={() => void voiceModel.remove().catch(() => {
+                      setError('Could not remove offline dictation.');
+                    })} style={({ pressed }) => chip(pressed)}>
+                      <Text style={note}>{t('Remove model')}</Text>
+                    </Pressable>
+                  </> : <>
+                    {modelStatus.state === 'failed' && <Text accessibilityRole="alert" style={note}>
+                      {t(modelStatus.error === 'space' ? 'Free some storage and try again.' : 'Offline dictation download failed.')}
+                    </Text>}
+                    <Pressable accessibilityRole="button" onPress={() => void downloadVoiceModel()} style={({ pressed }) => chip(pressed)}>
+                      <Text style={note}>{t('Download offline dictation')} · 60 MB</Text>
+                    </Pressable>
+                  </>}
+                </View>
+              )}
+            </ScrollView>
           ) : (
             <FlatList ref={listRef} data={turns} keyExtractor={keyOf} renderItem={renderTurn} style={styles.flex}
               keyboardShouldPersistTaps="handled" windowSize={5} initialNumToRender={3}
               contentContainerStyle={{ paddingVertical: spacing.md }}
               onContentSizeChange={() => { if (turns.length) listRef.current?.scrollToEnd({ animated: false }); }}
+              ListFooterComponent={<>
+                {last && !busy && (
+                  <View style={[styles.controls, { gap: spacing.xs }]}>
+                    {!muted && <Pressable accessibilityRole="button" onPress={speaking ? stopAudio : speakLast}
+                      style={({ pressed }) => chip(pressed)}><Text style={note}>{speaking ? t("Stop speaking") : t("Speak answer")}</Text></Pressable>}
+                    {!muted && details && !speaking && (
+                      <Pressable accessibilityRole="button" onPress={() => speakText(details)}
+                        style={({ pressed }) => chip(pressed)}><Text style={note}>{t("Hear more")}</Text></Pressable>
+                    )}
+                    <Pressable accessibilityRole="button" onPress={() => { stopAudio(); setMuted(value => !value); }}
+                      style={({ pressed }) => chip(pressed)}><Text style={note}>{muted ? t("Unmute") : t("Mute")}</Text></Pressable>
+                    {last.status === 'answer' && id && (ratedMessage === last.message_id ? (
+                      <Text accessibilityLiveRegion="polite" style={note}>{t("Feedback saved")}</Text>
+                    ) : (['helpful', 'unhelpful'] as const).map(rating => (
+                      <Pressable key={rating} accessibilityRole="button" disabled={ratingBusy} onPress={() => void rateAnswer(rating)}
+                        style={({ pressed }) => chip(pressed)}>
+                        <Text style={note}>{rating === 'helpful' ? t("Helpful") : t("Needs work")}</Text>
+                      </Pressable>
+                    )))}
+                    {last.status === 'answer' && last.intent === 'fees.collection_summary' && (
+                      <Pressable accessibilityRole="button" onPress={() => replaceDraft(t('Compare with last month'))}
+                        style={({ pressed }) => chip(pressed)}><Text style={note}>{t('Compare with last month')}</Text></Pressable>
+                    )}
+                    {last.status === 'answer' && last.source.module === 'attendance' && followups.slice(0, 1).map(example => (
+                      <Pressable key={example} accessibilityRole="button" onPress={() => replaceDraft(example)}
+                        style={({ pressed }) => chip(pressed)}><Text style={note}>{example}</Text></Pressable>
+                    ))}
+                  </View>
+                )}
+                {preparingVoice && <Text accessibilityLiveRegion="polite" style={note}>{t("Preparing voice…")}</Text>}
+              </>}
               ListEmptyComponent={
                 <View style={{ gap: spacing.sm }}>
                   {!loaded ? <ActivityIndicator color={colors.primary} accessibilityLabel={t("Loading Copilot")} /> : (
                     <>
-                      <Text style={{ color: colors.textStrong, fontSize: typography.fontSizeXL, fontWeight: '700' }}>
-                        {enabled ? (id ? t("Continue your conversation") : t("Ask about school records")) : t("Copilot unavailable")}
-                      </Text>
-                      {enabled && <Text style={note}>{t("Try a question about school records.")}</Text>}
+                      {enabled ? (
+                        <LinearGradient colors={[copilotAccent.violet, copilotAccent.teal]} end={{ x: 1, y: 0.9 }}
+                          style={{ padding: spacing.lg, gap: spacing.sm, borderRadius: shape.borderRadiusXL }}>
+                          <Ionicons name="sparkles-outline" size={26} color={copilotAccent.ink} />
+                          <Text style={{ color: copilotAccent.ink, fontSize: typography.fontSizeXXL, fontWeight: '700' }}>
+                            {id ? t("Continue your conversation") : t("Ask about school records")}
+                          </Text>
+                        </LinearGradient>
+                      ) : <Text style={{ color: colors.textStrong, fontSize: typography.fontSizeXL, fontWeight: '700' }}>{t("Copilot unavailable")}</Text>}
                       {enabled && examples.slice(0, showAllExamples ? undefined : 3).map(example => (
-                        <Pressable key={example} accessibilityRole="button" onPress={() => replaceDraft(example)} style={({ pressed }) => chip(pressed)}>
-                          <Text style={note}>{example}</Text>
+                        <Pressable key={example} accessibilityRole="button" onPress={() => replaceDraft(example)}
+                          style={({ pressed }) => [chip(pressed), styles.example, { borderRadius: shape.borderRadiusLG, gap: spacing.sm }]}>
+                          <Text style={[note, styles.flex]}>{example}</Text>
+                          <Ionicons name="arrow-forward" size={16} color={colors.textSecondary} />
                         </Pressable>
                       ))}
                       {enabled && examples.length > 3 && (
@@ -584,104 +712,24 @@ function CopilotScreen({ userId }: { userId: string }) {
               )}
             </View>
           ) : null}
-          {enabled && !showHistory && !showReports && (
-            <View style={{ gap: spacing.sm, paddingBottom: spacing.sm }}>
-              <View style={[styles.controls, { gap: spacing.xs }]}>
-                {locales.map(locale => (
-                  <Pressable key={locale.value} accessibilityRole="button" accessibilityLabel={locale.label} accessibilityState={{ selected: inputLocale === locale.value }}
-                    style={({ pressed }) => chip(pressed, inputLocale === locale.value)}
-                    onPress={() => { stopAudio(); setPreferred(locale.value); }}>
-                    <Text style={note}>{locale.label}</Text>
-                  </Pressable>
-                ))}
-                {id && <Pressable accessibilityRole="button" disabled={busy} onPress={closeConversation}
-                  style={({ pressed }) => chip(pressed)}><Text style={note}>{t("Close")}</Text></Pressable>}
-              </View>
-              {canUseOnlineTelugu && (
-                <View style={[styles.controls, { gap: spacing.xs }]}>
-                  {onlineTeluguSelected && <Text style={note}>{t('Online Telugu microphone')}</Text>}
-                  <Pressable accessibilityRole="button" accessibilityLabel={t(onlineTeluguSelected ? 'Use device microphone' : 'Enable online Telugu')}
-                    disabled={recording || busy} style={({ pressed }) => chip(pressed)}
-                    onPress={onlineTeluguSelected ? () => { setTeluguVoice('device'); setError(''); } : enableOnlineTelugu}>
-                    <Text style={note}>{t(onlineTeluguSelected ? 'Use device microphone' : 'Enable online Telugu')}</Text>
-                  </Pressable>
-                </View>
-              )}
-              {modelStatus.state !== 'unavailable' && !onlineTeluguSelected && (
-                <View style={{ gap: spacing.xs }}>
-                  <Pressable accessibilityRole="button" accessibilityState={{ expanded: showVoiceSettings }}
-                    onPress={() => setShowVoiceSettings(value => !value)} style={({ pressed }) => chip(pressed)}>
-                    <Text style={note}>{t('Voice settings')}</Text>
-                  </Pressable>
-                  {showVoiceSettings && <View style={[styles.controls, { gap: spacing.xs }]}>
-                    {modelStatus.state === 'downloading' ? <>
-                      <Text accessibilityLiveRegion="polite" style={note}>{t('Downloading offline dictation…')} {Math.floor(100 * (modelStatus.downloaded ?? 0) / (modelStatus.bytes || 1))}%</Text>
-                      <Pressable accessibilityRole="button" onPress={() => void voiceModel.cancelDownload()}
-                        style={({ pressed }) => chip(pressed)}><Text style={note}>{t('Cancel')}</Text></Pressable>
-                    </> : whisperReady ? <>
-                      <Text style={note}>{t(whisperSelected ? 'Offline dictation ready' : 'Using device microphone')}</Text>
-                      {(canRecord || preferDeviceMic || deviceTeluguSelected) && <Pressable accessibilityRole="button" disabled={recording || busy} onPress={() => {
-                        if (deviceTeluguSelected) setTeluguVoice('default');
-                        setPreferDeviceMic(whisperSelected);
-                        setError('');
-                      }} style={({ pressed }) => chip(pressed)}>
-                        <Text style={note}>{t(whisperSelected ? 'Use device microphone' : 'Use offline dictation')}</Text>
-                      </Pressable>}
-                      <Pressable accessibilityRole="button" disabled={recording || busy} onPress={() => void voiceModel.remove().catch(() => {
-                        setError('Could not remove offline dictation.');
-                      })} style={({ pressed }) => chip(pressed)}>
-                        <Text style={note}>{t('Remove model')}</Text>
-                      </Pressable>
-                    </> : <>
-                      {modelStatus.state === 'failed' && <Text accessibilityRole="alert" style={note}>
-                        {t(modelStatus.error === 'space' ? 'Free some storage and try again.' : 'Offline dictation download failed.')}
-                      </Text>}
-                      <Pressable accessibilityRole="button" onPress={() => void downloadVoiceModel()} style={({ pressed }) => chip(pressed)}>
-                        <Text style={note}>{t('Download offline dictation')} · 60 MB</Text>
-                      </Pressable>
-                    </>}
-                  </View>}
-                </View>
-              )}
-              {last && !busy && (
-                <View style={[styles.controls, { gap: spacing.xs }]}>
-                  {!muted && <Pressable accessibilityRole="button" onPress={speaking ? stopAudio : speakLast}
-                    style={({ pressed }) => chip(pressed)}><Text style={note}>{speaking ? t("Stop speaking") : t("Speak answer")}</Text></Pressable>}
-                  {!muted && details && !speaking && (
-                    <Pressable accessibilityRole="button" onPress={() => speakText(details)}
-                      style={({ pressed }) => chip(pressed)}><Text style={note}>{t("Hear more")}</Text></Pressable>
-                  )}
-                  <Pressable accessibilityRole="button" onPress={() => { stopAudio(); setMuted(value => !value); }}
-                    style={({ pressed }) => chip(pressed)}><Text style={note}>{muted ? t("Unmute") : t("Mute")}</Text></Pressable>
-                  {last.status === 'answer' && id && (ratedMessage === last.message_id ? (
-                    <Text accessibilityLiveRegion="polite" style={note}>{t("Feedback saved")}</Text>
-                  ) : (['helpful', 'unhelpful'] as const).map(rating => (
-                    <Pressable key={rating} accessibilityRole="button" disabled={ratingBusy} onPress={() => void rateAnswer(rating)}
-                      style={({ pressed }) => chip(pressed)}>
-                      <Text style={note}>{rating === 'helpful' ? t("Helpful") : t("Needs work")}</Text>
-                    </Pressable>
-                  )))}
-                  {last.status === 'answer' && last.intent === 'fees.collection_summary' && (
-                    <Pressable accessibilityRole="button" onPress={() => replaceDraft(t('Compare with last month'))}
-                      style={({ pressed }) => chip(pressed)}><Text style={note}>{t('Compare with last month')}</Text></Pressable>
-                  )}
-                  {last.status === 'answer' && last.source.module === 'attendance' && followups.slice(0, 1).map(example => (
-                    <Pressable key={example} accessibilityRole="button" onPress={() => replaceDraft(example)}
-                      style={({ pressed }) => chip(pressed)}><Text style={note}>{example}</Text></Pressable>
-                  ))}
-                </View>
-              )}
-              {preparingVoice && <Text accessibilityLiveRegion="polite" style={note}>{t("Preparing voice…")}</Text>}
+          {enabled && !showHistory && !showReports && !showVoiceSettings && (
+            <View style={{ gap: spacing.xs, paddingBottom: spacing.sm }}>
+              {voicePhase !== null && <VoiceBubble phase={voicePhase} label={voiceLabel} transcript={partial}>
+                {recording && <Pressable accessibilityRole="button" accessibilityLabel={cancelVoiceLabel}
+                  onPress={() => void stopAudio()} style={({ pressed }) => [styles.cancelVoice, { opacity: pressed ? 0.7 : 1 }]}>
+                  <Ionicons name="close" size={22} color={copilotAccent.ink} />
+                </Pressable>}
+              </VoiceBubble>}
               {!recording && choices.length > 0 && (
                 <View style={{ gap: spacing.xs }}>
                   <Text accessibilityLiveRegion="polite" style={note}>{t("Choose what you said, or edit the question.")}</Text>
-                  <ScrollView style={{ maxHeight: 136 }} keyboardShouldPersistTaps="handled">
-                  {choices.map(choice => (
-                    <Pressable key={choice} accessibilityRole="button" onPress={() => replaceDraft(choice)}
-                      style={({ pressed }) => chip(pressed)}>
-                      <Text style={note}>{choice}</Text>
-                    </Pressable>
-                  ))}
+                  <ScrollView style={{ maxHeight: 90 }} keyboardShouldPersistTaps="handled">
+                    {choices.map(choice => (
+                      <Pressable key={choice} accessibilityRole="button" onPress={() => replaceDraft(choice)}
+                        style={({ pressed }) => chip(pressed)}>
+                        <Text style={note}>{choice}</Text>
+                      </Pressable>
+                    ))}
                   </ScrollView>
                 </View>
               )}
@@ -692,21 +740,25 @@ function CopilotScreen({ userId }: { userId: string }) {
               {draft.length > 300 && <Text accessibilityRole="alert" style={note}>{t("Shorten the question to 300 characters.")}</Text>}
               <View style={[styles.composer, { gap: spacing.sm }]}>
                 <TextInput multiline maxLength={300} value={draft} onChangeText={replaceDraft} editable={!busy && !recording}
-                  accessibilityLabel={recording ? t("Live transcription") : t("School question")}
-                  placeholder={transcribing ? t("Transcribing…") : recording ? t("Listening…") : t("Ask a school question")}
+                  accessibilityLabel={t("School question")}
+                  placeholder={t("Ask a school question")}
                   placeholderTextColor={colors.textMuted}
                   style={[styles.input, {
                     color: colors.textPrimary, fontSize: typography.fontSizeMD, padding: spacing.md,
                     backgroundColor: colors.surface, borderColor: colors.border, borderRadius: shape.borderRadiusLG,
                   }]} />
-                {microphoneAvailable && !busy && <ClayIconButton size={44} accessibilityLabel={transcribing && onlineTeluguSelected ? t('Cancel transcription') : recording ? t("Stop microphone") : t("Start microphone")}
-                  isDark={isDark} accent={colors.primary} onPress={recording ? stopMicrophone : startRecognition}>
-                  <Ionicons name={recording ? 'stop' : 'mic-outline'} size={20} color={colors.textStrong} />
-                </ClayIconButton>}
+                {microphoneAvailable && !busy && !transcribing && voicePhase !== 'starting' && (
+                  <Pressable accessibilityRole="button" accessibilityLabel={recording ? t("Stop microphone") : t("Start microphone")}
+                    onPress={recording ? stopMicrophone : startRecognition}
+                    style={({ pressed }) => [styles.mic, { borderColor: colors.border, backgroundColor: colors.surface, opacity: pressed ? 0.72 : 1 }]}>
+                    <Ionicons name={recording ? 'stop' : 'mic'} size={21} color={colors.textStrong} />
+                  </Pressable>
+                )}
                 <Pressable accessibilityRole="button" accessibilityLabel={t("Send question")}
                   accessibilityState={{ disabled: sendDisabled, busy }} disabled={sendDisabled}
-                  onPress={submit} style={({ pressed }) => [chip(pressed, true), styles.send, { opacity: sendDisabled ? 0.5 : pressed ? 0.7 : 1 }]}>
-                  {busy ? <ActivityIndicator color={colors.primary} /> : <Text style={{ color: colors.textStrong, fontWeight: '700' }}>{t("Send")}</Text>}
+                  onPress={submit} style={({ pressed }) => [chip(pressed, true), styles.send, { backgroundColor: copilotAccent.violet,
+                    borderColor: copilotAccent.violet, opacity: sendDisabled ? 0.55 : pressed ? 0.8 : 1 }]}>
+                  {busy ? <ActivityIndicator color={copilotAccent.ink} /> : <Ionicons name="arrow-up" size={22} color={copilotAccent.ink} />}
                 </Pressable>
               </View>
             </View>
@@ -718,13 +770,16 @@ function CopilotScreen({ userId }: { userId: string }) {
 }
 
 const styles = StyleSheet.create({
-  reportNavigation: { flexDirection: 'row', justifyContent: 'flex-end' },
+  reportNavigation: { flexDirection: 'row', flexWrap: 'wrap' },
   flex: { flex: 1 },
   frame: { flex: 1, width: '100%', maxWidth: 840, alignSelf: 'center' },
   header: { flexDirection: 'row', alignItems: 'center', minHeight: 68 },
   controls: { flexDirection: 'row', flexWrap: 'wrap' },
   composer: { flexDirection: 'row', alignItems: 'flex-end' },
+  example: { flexDirection: 'row', alignItems: 'center' },
   chip: { minHeight: 44, borderWidth: StyleSheet.hairlineWidth, alignItems: 'center', justifyContent: 'center' },
-  input: { flex: 1, minHeight: 48, maxHeight: 116, borderWidth: 1, textAlignVertical: 'top' },
-  send: { minHeight: 48 },
+  input: { flex: 1, minHeight: 48, maxHeight: 96, borderWidth: 1, textAlignVertical: 'top' },
+  mic: { width: 48, height: 48, borderRadius: 24, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+  cancelVoice: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  send: { width: 48, minHeight: 48, paddingHorizontal: 0 },
 });

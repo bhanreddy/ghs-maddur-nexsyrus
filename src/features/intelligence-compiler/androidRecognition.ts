@@ -1,6 +1,6 @@
 import { requireOptionalNativeModule } from 'expo-modules-core';
 import { PermissionsAndroid, Platform } from 'react-native';
-import type { SpeechRecognition } from './recognition';
+import type { RecognitionSession, SpeechRecognition } from './recognition';
 
 type Event = { requestId: string; text?: string; alternatives?: string[]; confidence?: number; failed?: boolean };
 interface NativeSpeech {
@@ -8,6 +8,7 @@ interface NativeSpeech {
   start(locale: string, requestId: string): Promise<boolean>;
   startWithHints?(locale: string, requestId: string, hints: string[]): Promise<boolean>;
   cancel(requestId: string): Promise<void>;
+  finish?(requestId: string): Promise<void>;
   addListener(event: 'onTranscript' | 'onEnd', callback: (event: Event) => void): { remove(): void };
 }
 
@@ -18,7 +19,7 @@ export const androidRecognition: SpeechRecognition | null = native && {
   async available(locale) {
     try { return await native.available(locale); } catch { return false; }
   },
-  start(locale, update, end, hints = []) {
+  start(locale, update, end, hints = [], listening) {
     const requestId = String(++generation);
     let active = true;
     const detach = () => {
@@ -48,11 +49,16 @@ export const androidRecognition: SpeechRecognition | null = native && {
       const started = native.startWithHints && hints.length
         ? await native.startWithHints(locale, requestId, hints)
         : await native.start(locale, requestId);
-      if (!started) finish(true);
+      if (!active) {
+        if (started) await native.cancel(requestId);
+      } else if (started) listening?.();
+      else finish(true);
     })().catch(() => finish(true));
-    return () => {
+    const cancel: RecognitionSession = () => {
       detach();
       return native.cancel(requestId).catch(() => undefined);
     };
+    if (native.finish) cancel.finish = () => { void native.finish?.(requestId).catch(() => finish(true)); };
+    return cancel;
   },
 };

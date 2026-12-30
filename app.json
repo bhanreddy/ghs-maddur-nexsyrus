@@ -29,10 +29,7 @@
       },
       "entitlements": {
         "aps-environment": "development"
-      },
-      "associatedDomains": [
-        "applinks:learn.nexsyrus.com"
-      ]
+      }
     },
     "android": {
       "package": "com.nexsyrussims.geetanjalihighschool",
@@ -60,23 +57,6 @@
         "ACCESS_BACKGROUND_LOCATION",
         "FOREGROUND_SERVICE",
         "FOREGROUND_SERVICE_LOCATION"
-      ],
-      "intentFilters": [
-        {
-          "action": "VIEW",
-          "autoVerify": true,
-          "data": [
-            {
-              "scheme": "https",
-              "host": "learn.nexsyrus.com",
-              "pathPrefix": "/q/"
-            }
-          ],
-          "category": [
-            "BROWSABLE",
-            "DEFAULT"
-          ]
-        }
       ]
     },
     "web": {
@@ -106,7 +86,6 @@
         }
       ],
       "expo-router",
-      "./plugins/withMaxxFluency.js",
       [
         "expo-splash-screen",
         {

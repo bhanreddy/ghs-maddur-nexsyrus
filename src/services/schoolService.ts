@@ -2,6 +2,7 @@ import { api } from './apiClient';
 import { SCHOOL_ID } from '../constants/school';
 
 export interface SchoolProfile {
+  primary_color?: string | null;
   name: string | null;
   address: string | null;
   phone: string | null;

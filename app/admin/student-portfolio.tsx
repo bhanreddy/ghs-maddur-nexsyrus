@@ -16,6 +16,9 @@ import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from 'expo-router';
 import * as Print from 'expo-print';
 
+import {
+  readSelection, StudentsBanner, type StudentLinks, UnavailableStudentLink, useStudentLinks,
+} from '../../src/features/student-shortcuts/links';
 import AdminHeader from '../../src/components/AdminHeader';
 import LogoLoader from '../../src/components/LogoLoader';
 import { useTheme } from '../../src/hooks/useTheme';
@@ -353,6 +356,13 @@ function ExamRow({ exam, isDark }: { exam: PortfolioExam; isDark: boolean }) {
 }
 
 export default function AdminStudentPortfolioScreen() {
+  const links = useStudentLinks('W01');
+  if (links.contextual && links.loading) return <LogoLoader />;
+  if (links.invalid) return <UnavailableStudentLink />;
+  return <Portfolio key={links.key} links={links} />;
+}
+
+function Portfolio({ links }: { links: StudentLinks }) {
   const { isDark } = useTheme();
   const { width } = useWindowDimensions();
   const isCompact = width < 800;
@@ -371,58 +381,127 @@ export default function AdminStudentPortfolioScreen() {
   const [detailLoading, setDetailLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
-  const loadDetail = useCallback(async (studentId: string) => {
-    selectedIdRef.current = studentId;
-    setSelectedId(studentId);
-    setDetailLoading(true);
-    try {
-      const data = await StudentPortfolioService.getAdminStudent(studentId);
-      setDetail(data);
-    } catch (error: any) {
-      setDetail(null);
-      alertCompat('Could not load portfolio', error?.message || 'Please try again.');
-    } finally {
-      setDetailLoading(false);
-    }
+  const [explicit, setExplicit] = useState(false);
+  const [unavailable, setUnavailable] = useState(false);
+  const initial = useRef(links.selection);
+  const rosterRequest = useRef(0);
+  const detailRequest = useRef(0);
+  const compact = useRef(isCompact);
+  compact.current = isCompact;
+
+  const scrollToTop = useCallback(() => {
+    requestAnimationFrame(() => pageScrollRef.current?.scrollTo({ y: 0, animated: false }));
   }, []);
 
+  const loadDetail = useCallback(async (studentId: string, expected?: {
+    year: string; sectionId: string; enrollmentId?: string;
+  }) => {
+    const request = ++detailRequest.current;
+    selectedIdRef.current = studentId;
+    setSelectedId(studentId);
+    setDetail(null);
+    setDetailLoading(true);
+    setUnavailable(false);
+    try {
+      const data = await StudentPortfolioService.getAdminStudent(studentId, links.identity);
+      if (request !== detailRequest.current) return;
+      if (data.student.id !== studentId || (expected && (
+        data.student.academic_year !== expected.year || data.class_section.id !== expected.sectionId
+        || (expected.enrollmentId && data.student.enrollment_id !== expected.enrollmentId)
+      ))) throw new Error('Student placement changed.');
+      setDetail(data);
+    } catch (error: any) {
+      if (request !== detailRequest.current) return;
+      if (expected) {
+        setUnavailable(true);
+        setCompactDetailOpen(false);
+      } else alertCompat('Could not load portfolio', error?.message || 'Please try again.');
+    } finally {
+      if (request === detailRequest.current) setDetailLoading(false);
+    }
+  }, [links.identity]);
+
+  const openStudent = useCallback((studentId: string, expected?: Parameters<typeof loadDetail>[1]) => {
+    setExplicit(true);
+    if (compact.current) {
+      setCompactDetailOpen(true);
+      scrollToTop();
+    }
+    return loadDetail(studentId, expected);
+  }, [loadDetail, scrollToTop]);
+
   const loadRoster = useCallback(async (pull = false, nextClassSectionId?: string | null) => {
+    const request = ++rosterRequest.current;
+    const target = initial.current;
+    const filterId = nextClassSectionId === undefined ? classSectionIdRef.current : nextClassSectionId;
     if (pull) setRefreshing(true);
     else setLoading(true);
-    const filterId = nextClassSectionId === undefined
-      ? classSectionIdRef.current
-      : nextClassSectionId;
+    const previousDetail = ++detailRequest.current;
+    setDetailLoading(false);
     try {
-      const data = await StudentPortfolioService.getAdminRoster(filterId);
+      const student = target ? await readSelection(target, links.identity) : null;
+      if (request !== rosterRequest.current) return;
+      const e = student?.current_enrollment;
+      const section = e?.class_section_id ?? filterId;
+      const data = await StudentPortfolioService.getAdminRoster(section, links.identity);
+      if (request !== rosterRequest.current) return;
+      if (target) {
+        const matches = data.students.filter(row => row.id === target.studentId);
+        if (!section || !e || data.academic_year !== e.academic_year
+          || data.class_section?.id !== section || matches.length !== 1
+          || matches[0].class_section_id !== section) {
+          throw new Error('Student unavailable in the current roster.');
+        }
+        classSectionIdRef.current = section;
+        setClassSectionId(section);
+      }
       setRoster(data);
       if (data.class_sections?.length) setClassSections(data.class_sections);
+      if (previousDetail !== detailRequest.current) return;
+      if (target && e && section) {
+        await openStudent(target.studentId, { year: e.academic_year, sectionId: section, enrollmentId: e.id });
+        return;
+      }
       const currentId = selectedIdRef.current;
-      const nextId = currentId && data.students.some((student) => student.id === currentId)
-        ? currentId
-        : data.students[0]?.id;
+      const retained = currentId && data.students.some(row => row.id === currentId);
+      const nextId = retained ? currentId : (links.contextual ? null : data.students[0]?.id);
+      if (!retained) setExplicit(false);
       if (nextId) await loadDetail(nextId);
       else {
         selectedIdRef.current = null;
         setSelectedId(null);
         setDetail(null);
+        setCompactDetailOpen(false);
       }
     } catch (error: any) {
+      if (request !== rosterRequest.current) return;
       setRoster(null);
       setDetail(null);
-      alertCompat('Could not load student portfolios', error?.message || 'Please try again.');
+      if (target) {
+        setUnavailable(true);
+        setCompactDetailOpen(false);
+      } else alertCompat('Could not load student portfolios', error?.message || 'Please try again.');
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (request === rosterRequest.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
-  }, [loadDetail]);
+  }, [links.identity, links.contextual, loadDetail, openStudent]);
 
   useFocusEffect(
     useCallback(() => {
       void loadRoster();
+      return () => {
+        rosterRequest.current++;
+        detailRequest.current++;
+      };
     }, [loadRoster])
   );
 
   const selectClassSection = useCallback((id: string | null) => {
+    initial.current = undefined;
+    setUnavailable(false);
     classSectionIdRef.current = id;
     setClassSectionId(id);
     setSearch('');
@@ -452,19 +531,8 @@ export default function AdminStudentPortfolioScreen() {
     [roster?.students, selectedId]
   );
 
-  const scrollToTop = useCallback(() => {
-    requestAnimationFrame(() => pageScrollRef.current?.scrollTo({ y: 0, animated: false }));
-  }, []);
-
-  const openStudent = useCallback((studentId: string) => {
-    if (isCompact) {
-      setCompactDetailOpen(true);
-      scrollToTop();
-    }
-    void loadDetail(studentId);
-  }, [isCompact, loadDetail, scrollToTop]);
-
   const closeCompactDetail = useCallback(() => {
+    initial.current = undefined;
     setCompactDetailOpen(false);
     scrollToTop();
   }, [scrollToTop]);
@@ -473,7 +541,10 @@ export default function AdminStudentPortfolioScreen() {
     const students = roster?.students || [];
     if (!students.length || selectedIndex < 0) return;
     const next = students[selectedIndex + direction];
-    if (next) openStudent(next.id);
+    if (next) {
+      initial.current = undefined;
+      void openStudent(next.id);
+    }
   }, [openStudent, roster?.students, selectedIndex]);
 
   const handlePrint = async () => {
@@ -621,7 +692,10 @@ export default function AdminStudentPortfolioScreen() {
               key={student.id}
               student={student}
               active={!isCompact && student.id === selectedId}
-              onPress={() => openStudent(student.id)}
+              onPress={() => {
+                initial.current = undefined;
+                void openStudent(student.id);
+              }}
               isDark={isDark}
             />
           ))}
@@ -794,6 +868,19 @@ export default function AdminStudentPortfolioScreen() {
         keyboardShouldPersistTaps="handled"
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void loadRoster(true)} tintColor={INDIGO} />}
       >
+        {!loading && roster && (!explicit || detail) && (
+          <StudentsBanner links={links} action="W01" dirty={!!search || !!classSectionId}
+            target={explicit && detail ? {
+              studentId: detail.student.id, classSectionId: detail.class_section.id,
+              yearCode: detail.student.academic_year, enrollmentId: detail.student.enrollment_id,
+            } : undefined}
+          />
+        )}
+        {unavailable && !loading && (
+          <Text accessibilityRole="alert" style={[styles.introTitle, { color: text }]}>
+            Student unavailable in the current roster. Go back and select the student again.
+          </Text>
+        )}
         {!isCompact ? <View style={[styles.pageIntro, { backgroundColor: isDark ? '#1D2346' : '#F1F3FF', borderColor: isDark ? '#333B6E' : '#DDE2FF' }]}>
           <View style={styles.introIcon}><Ionicons name="folder-open" size={22} color="#FFFFFF" /></View>
           <View style={{ flex: 1 }}>

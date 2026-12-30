@@ -22,6 +22,7 @@ import java.util.Locale
 class SicLocalSpeechModule : Module() {
   private val main = Handler(Looper.getMainLooper())
   private val locales = setOf("en-IN", "te-IN", "hi-IN")
+  private val installedRecognitionLocales = mutableMapOf<String, String>()
   private var recognizer: SpeechRecognizer? = null
   private var session: String? = null
 
@@ -57,6 +58,9 @@ class SicLocalSpeechModule : Module() {
 
     AsyncFunction("whisperStatus") {
       appContext.reactContext?.let(whisperModel::status) ?: mapOf("state" to "unavailable")
+    }
+    AsyncFunction("prepareBundledWhisper") {
+      appContext.reactContext?.let(whisperModel::prepareBundled) ?: false
     }
     AsyncFunction("downloadWhisper") {
       appContext.reactContext?.let(whisperModel::start) ?: false
@@ -98,30 +102,44 @@ class SicLocalSpeechModule : Module() {
       }
       var settled = false
       var probe: SpeechRecognizer? = null
-      fun finish(available: Boolean) {
+      fun finish(installed: String?) {
         if (settled) return
         settled = true
         probe?.destroy()
-        promise.resolve(available)
+        if (installed == null) installedRecognitionLocales.remove(language)
+        else installedRecognitionLocales[language] = installed
+        promise.resolve(installed != null)
+      }
+      fun check(target: String) {
+        try {
+          val candidate = SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+          probe = candidate
+          fun complete(installed: String?) {
+            if (settled || probe !== candidate) return
+            if (installed == null && target == "en-IN") {
+              probe = null
+              candidate.destroy()
+              check("en-US")
+            } else finish(installed)
+          }
+          candidate.checkRecognitionSupport(intent(target), context.mainExecutor, object : RecognitionSupportCallback {
+            override fun onSupportResult(support: RecognitionSupport) {
+              val installed = support.installedOnDeviceLanguages.map { Locale.forLanguageTag(it.replace('_', '-')) }
+              val exact = installed.firstOrNull { it.toLanguageTag().equals(target, ignoreCase = true) }
+              val englishFallback = if (language == "en-IN") installed.firstOrNull { it.language == "en" } else null
+              complete((exact ?: englishFallback)?.toLanguageTag())
+            }
+            override fun onError(error: Int) = complete(null)
+          })
+          main.postDelayed({ complete(null) }, 2500)
+        } catch (_: RuntimeException) {
+          finish(null)
+        }
       }
       try {
-        if (!SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {
-          finish(false)
-          return@AsyncFunction
-        }
-        val candidate = SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
-        probe = candidate
-        candidate.checkRecognitionSupport(intent(language), context.mainExecutor, object : RecognitionSupportCallback {
-          override fun onSupportResult(support: RecognitionSupport) {
-            finish(support.installedOnDeviceLanguages.any {
-              Locale.forLanguageTag(it.replace('_', '-')).toLanguageTag().equals(language, ignoreCase = true)
-            })
-          }
-          override fun onError(error: Int) = finish(false)
-        })
-        main.postDelayed({ finish(false) }, 2500)
+        if (SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) check(language) else finish(null)
       } catch (_: RuntimeException) {
-        finish(false)
+        finish(null)
       }
     }.runOnQueue(Queues.MAIN)
 
@@ -135,6 +153,10 @@ class SicLocalSpeechModule : Module() {
 
     AsyncFunction("cancel") { requestId: String ->
       if (session == requestId) clear()
+    }.runOnQueue(Queues.MAIN)
+
+    AsyncFunction("finish") { requestId: String ->
+      if (session == requestId) recognizer?.stopListening()
     }.runOnQueue(Queues.MAIN)
 
     OnDestroy { main.post { clear(); answerVoice.close(); teluguVoice.close(); whisper.close(); whisperModel.close() } }
@@ -165,7 +187,7 @@ class SicLocalSpeechModule : Module() {
         override fun onEndOfSpeech() = Unit
         override fun onEvent(eventType: Int, params: Bundle?) = Unit
       })
-      val request = intent(language)
+      val request = intent(installedRecognitionLocales[language] ?: language)
       if (hints.isNotEmpty()) request.putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, ArrayList(hints.take(40)))
       current.startListening(request)
       main.postDelayed({ finishSession(requestId, true) }, 20_000)

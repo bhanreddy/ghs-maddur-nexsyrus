@@ -127,6 +127,7 @@ export default function AttendancePanel({ embedded = false, isViewingAsAdmin = f
   if (!state.eligible) return <View style={card}><Text style={body}>This portal cannot access employee self-attendance.</Text></View>;
 
   const status = state.status;
+  const phoneInUse = status?.blocking_reasons?.includes('DEVICE_OWNED_BY_ANOTHER_STAFF');
   const configured = typeof status?.campus === 'object' && status.campus.configured;
   const locationState = status && !configured ? 'unconfigured' : state.locationState;
   const [locationTitle, locationDetail] = LOCATION_COPY[locationState];
@@ -135,10 +136,11 @@ export default function AttendancePanel({ embedded = false, isViewingAsAdmin = f
   const canPunch = Boolean(status && (state.pendingAction || (!status.is_finalized && !status.check_out_at &&
     (status.can_check_in || status.can_check_out) && status.device_registration_status === 'approved' && configured && status.enforcement_mode !== 'disabled')));
   const blockedLocation = ['permission_blocked', 'services_disabled', 'outside', 'poor_accuracy', 'boundary_uncertain', 'unconfigured'].includes(locationState);
-  const disabled = !canPunch || (!state.pendingAction && blockedLocation) || Platform.OS === 'web';
+  const disabled = !canPunch || phoneInUse || (!state.pendingAction && blockedLocation) || Platform.OS === 'web';
   const blockedLabel = !status ? 'Attendance unavailable'
     : status.check_out_at ? 'Attendance complete'
     : status.is_finalized ? 'Attendance finalized'
+    : phoneInUse ? 'Use your own phone'
     : status.enforcement_mode === 'disabled' ? 'Mobile attendance is off'
     : !configured ? 'Campus setup required'
     : status.device_registration_status === 'pending' ? 'Phone approval pending'
@@ -149,6 +151,7 @@ export default function AttendancePanel({ embedded = false, isViewingAsAdmin = f
     : 'Attendance unavailable';
   const label = state.working ? state.progress || 'Verifying attendance…' : state.pendingAction ? 'Retry confirmation' : disabled ? blockedLabel : action === 'check_in' ? 'Check in' : 'Check out';
   const helper = Platform.OS === 'web' ? 'Check in and out in your approved mobile app.'
+    : phoneInUse ? 'This phone is registered for another staff member’s attendance. You can still view your records and request an exception.'
     : state.pendingAction ? 'Confirm your saved request. A new punch will not be created.'
     : disabled ? status?.check_out_at ? 'Both attendance times are recorded for today.'
       : status?.is_finalized ? 'Contact your administrator if this record needs a correction.'
@@ -221,7 +224,7 @@ export default function AttendancePanel({ embedded = false, isViewingAsAdmin = f
         </View>}
         {status.blocking_reasons?.includes('OUTSIDE_ATTENDANCE_WINDOW') && <Text style={caption}>Check in or out during your school’s attendance hours.</Text>}
       </View>
-      <View style={card}>
+      {!phoneInUse && <View style={card}>
         <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: s.md }}>
           <View style={{ width: 40, height: 40, borderRadius: shape.borderRadiusMD, backgroundColor: c.borderLight, alignItems: 'center', justifyContent: 'center' }}>
             {locationState === 'acquiring' ? <ActivityIndicator color={c.primary} /> : <Ionicons name={locationState === 'inside' ? 'location' : 'location-outline'} size={22} color={locationColor} />}
@@ -235,8 +238,8 @@ export default function AttendancePanel({ embedded = false, isViewingAsAdmin = f
         {Platform.OS !== 'web' && configured && (locationState === 'permission_blocked' ? link('Open app settings', () => { void Linking.openSettings(); })
           : locationState === 'services_disabled' ? link('Open location settings', () => { void (Platform.OS === 'android' ? Linking.sendIntent('android.settings.LOCATION_SOURCE_SETTINGS') : Linking.openSettings()); })
           : link(locationState === 'permission_required' || locationState === 'permission_denied' ? 'Allow location & check' : 'Refresh location', () => { void state.locate(); }, state.working || locationState === 'acquiring'))}
-      </View>
-      {status.device_registration_status !== 'approved' && <View style={card}>
+      </View>}
+      {!phoneInUse && status.device_registration_status !== 'approved' && <View style={card}>
         <View style={{ flexDirection: 'row', gap: s.md, alignItems: 'flex-start' }}>
           <View style={{ width: 40, height: 40, borderRadius: shape.borderRadiusMD, backgroundColor: c.borderLight, alignItems: 'center', justifyContent: 'center' }}><Ionicons name="finger-print-outline" size={22} color={c.primary} /></View>
           <View style={{ flex: 1, gap: s.xs }}>

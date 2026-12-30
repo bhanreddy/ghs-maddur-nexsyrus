@@ -17,7 +17,7 @@ import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
 import { usePathname, useRouter } from "expo-router";
 import { useReducedMotion } from "react-native-reanimated";
-import { SCHOOL_NAME } from "../constants/school";
+import { CampusColors } from "./admin-dashboard/campus/useCampus";
 import { SCHOOL_CONFIG } from "../constants/schoolConfig";
 import {
   buildSidebarSections,
@@ -73,6 +73,7 @@ export default function DashboardWebSidebar({
   const router = useRouter();
   const { isDark, toggleTheme } = useTheme();
   const p = useSidebarPalette();
+  const campus=React.useContext(CampusColors);
   const s = useMemo(() => createStyles(p), [p]);
   const themeAction = isDark ? "Switch to light mode" : "Switch to dark mode";
   const { setSidebarCollapsed } = useAdminWebChrome();
@@ -362,17 +363,17 @@ export default function DashboardWebSidebar({
       <View style={[s.brand, collapsed && s.brandCollapsed]}>
         <View style={s.logoRim}>
           <View style={s.logo}>
-            <Image
-              source={SCHOOL_CONFIG.logo}
+            {(!campus || campus.logo) && <Image
+              source={campus?.logo ?? SCHOOL_CONFIG.logo}
               style={{ width: 29, height: 29, resizeMode: "contain" }}
-            />
+            />}
           </View>
         </View>
         {!collapsed && (
           <>
             <View style={{ flex: 1, minWidth: 0 }}>
               <Text numberOfLines={2} style={s.schoolName}>
-                {SCHOOL_NAME}
+                {campus?.name ?? SCHOOL_CONFIG.name}
               </Text>
               <Text style={s.brandCaption}>SCHOOL WORKSPACE</Text>
             </View>

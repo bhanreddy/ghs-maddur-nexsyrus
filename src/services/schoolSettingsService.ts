@@ -2,7 +2,11 @@ import { Platform } from 'react-native';
 import { api } from './apiClient';
 import type { ResultRankingMethod } from '../utils/assessmentGrading';
 
+export type CampusDesign = 'modern' | 'courtyard' | 'heritage';
+
 export interface SchoolSettings {
+    campus_design?: CampusDesign;
+    primary_color?: string | null;
     school_name: string;
     school_address: string;
     school_phone: string;
@@ -33,7 +37,7 @@ export const SchoolSettingsService = {
      * Get school settings (name, address, phone, etc.)
      */
     getSettings: async (): Promise<SchoolSettings> => {
-        return api.get<SchoolSettings>('/school-settings');
+        return api.get<SchoolSettings>('/school-settings', undefined, { silent: true });
     },
 
     updateSettings: async (updates: Partial<SchoolSettings>): Promise<SchoolSettings> => {

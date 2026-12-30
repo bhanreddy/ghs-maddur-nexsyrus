@@ -14,6 +14,7 @@ internal class WhisperModel(private val emit: (Map<String, Any>) -> Unit) {
   companion object {
     private const val BYTES = 59_707_625L
     private const val MODEL = "ggml-base-q5_1.bin"
+    private const val ASSET_DIRECTORY = "sic-models"
     private const val DOWNLOAD = "https://huggingface.co/ggerganov/whisper.cpp/resolve/f281eb4/ggml-base-q5_1.bin"
     private const val SHA256 = "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898"
   }
@@ -28,6 +29,16 @@ internal class WhisperModel(private val emit: (Map<String, Any>) -> Unit) {
 
   private fun directory(context: Context) = File(context.noBackupFilesDir, "sic-whisper-base-q5-v1")
   fun installed(context: Context): File? = File(directory(context), MODEL).takeIf { it.isFile && it.length() == BYTES }
+
+  private fun isBundled(context: Context): Boolean = runCatching {
+    context.assets.list(ASSET_DIRECTORY)?.contains(MODEL) == true
+  }.getOrDefault(false)
+
+  fun prepareBundled(context: Context): Boolean {
+    if (!WhisperNative.supported || !isBundled(context)) return false
+    if (installed(context) == null) start(context)
+    return true
+  }
 
   fun status(context: Context): Map<String, Any> {
     val state = when {
@@ -65,16 +76,19 @@ internal class WhisperModel(private val emit: (Map<String, Any>) -> Unit) {
       partial.delete()
       if (dir.usableSpace < BYTES + 8_388_608) throw IOException("space")
       val digest = MessageDigest.getInstance("SHA-256")
-      val current = (URL(DOWNLOAD).openConnection() as HttpURLConnection).apply {
-        connectTimeout = 15_000
-        readTimeout = 20_000
-        instanceFollowRedirects = true
-        setRequestProperty("Accept-Encoding", "identity")
-      }
-      connection = current
       if (cancelled.get()) return
-      if (current.responseCode != HttpURLConnection.HTTP_OK || current.url.protocol != "https") throw IOException("network")
-      current.inputStream.use { input ->
+      val modelInput = if (isBundled(context)) context.assets.open("$ASSET_DIRECTORY/$MODEL") else {
+        val current = (URL(DOWNLOAD).openConnection() as HttpURLConnection).apply {
+          connectTimeout = 15_000
+          readTimeout = 20_000
+          instanceFollowRedirects = true
+          setRequestProperty("Accept-Encoding", "identity")
+        }
+        connection = current
+        if (current.responseCode != HttpURLConnection.HTTP_OK || current.url.protocol != "https") throw IOException("network")
+        current.inputStream
+      }
+      modelInput.use { input ->
         partial.outputStream().use { output ->
           val buffer = ByteArray(64 * 1024)
           var previousUpdate = 0L

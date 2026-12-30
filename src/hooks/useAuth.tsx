@@ -6,6 +6,7 @@ import { AppState, AppStateStatus, Platform } from 'react-native';
 import { supabase } from '../services/supabaseConfig';
 import { AuthService, isInternalSessionSwap } from '../services/authService';
 import { AuthSession, ValidatedUser } from '../types/auth';
+import { bindVerifiedSchool, sharedApp } from '../config/schoolScope';
 import { SCHOOL_ID } from '../constants/school';
 import { suppressTransientApiAlerts } from '../services/apiClient';
 import { isStudentRole } from '../utils/roleHelpers';
@@ -97,7 +98,16 @@ const AuthContext = createContext<AuthContextType>({
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const rootNavigation = useNavigationContainerRef();
-  const [session, setSession] = useState<AuthSession | null>(null);
+  const [session, commitSession] = useState<AuthSession | null>(null);
+  function setSession(next: AuthSession | null) {
+    if (bindVerifiedSchool(next?.validatedUser)) {
+      invalidateApiQueryCache();
+      setPortalContexts(null);
+      void resetFeatures();
+      if (next) void fetchFeatures({ force: true });
+    }
+    commitSession(next);
+  }
   const [loading, setLoading] = useState(true);
   const [authChecked, setAuthChecked] = useState(false);
   const [portalContexts, setPortalContexts] = useState<PortalContextsPayload | null>(null);
@@ -112,7 +122,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const user = session?.validatedUser || null;
   const role = user?.role?.code || null;
   const isStudent = isStudentRole(role);
-  const schoolId = user ? SCHOOL_ID : null;
+  const schoolId = user ? (sharedApp ? Number(user.schoolId) : SCHOOL_ID) : null;
 
   useEffect(() => {
     if (!authChecked) return;
@@ -641,12 +651,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
     void (async () => {
       const cached = await getCachedPortalContexts();
-      if (cached) setPortalContexts(cached);
+      if (sessionRef.current !== session) return;
+      if (cached && !sharedApp) setPortalContexts(cached);
       if (session.validatedUser?.portalContexts) {
         setPortalContexts(session.validatedUser.portalContexts);
       }
     })();
-  }, [session?.validatedUser?.userId]);
+  }, [session]);
 
   return (
     <AuthContext.Provider value={{

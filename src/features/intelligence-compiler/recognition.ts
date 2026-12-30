@@ -18,9 +18,11 @@ export function catalogSpeechHints(examples: readonly string[]): string[] {
   return [...new Set(words.filter(word => schoolTerms.has(word)))];
 }
 
+export type RecognitionSession = (() => void | Promise<void>) & { finish?: () => void };
 export interface SpeechRecognition {
   available(locale: Locale): Promise<boolean>;
-  start(locale: Locale, update: (text: string, evidence?: RecognitionEvidence) => void, end: (failed: boolean) => void, hints?: string[]): () => void | Promise<void>;
+  start(locale: Locale, update: (text: string, evidence?: RecognitionEvidence) => void, end: (failed: boolean) => void,
+    hints?: string[], started?: () => void): RecognitionSession;
 }
 export interface SpeechSynthesis {
   available(locale: Locale): Promise<boolean>;
@@ -43,7 +45,9 @@ type LocalRecognizer = {
   onresult: ((event: RecognitionEvent) => void) | null;
   onend: (() => void) | null;
   onerror: (() => void) | null;
+  onstart?: (() => void) | null;
   start(): void;
+  stop?(): void;
   abort(): void;
 };
 type LocalRecognitionConstructor = {
@@ -59,7 +63,7 @@ export function localRecognition(Recognizer?: LocalRecognitionConstructor): Spee
           && await Recognizer.available({ langs: [locale], processLocally: true }) === 'available');
       } catch { return false; }
     },
-    start(locale, update, end) {
+    start(locale, update, end, _hints, started) {
       if (!Recognizer?.available) throw new Error('Local speech recognition is unavailable');
       const engine = new Recognizer();
       if (!('processLocally' in engine)) throw new Error('Local speech recognition is unavailable');
@@ -71,6 +75,7 @@ export function localRecognition(Recognizer?: LocalRecognitionConstructor): Spee
       const clear = () => {
         engine.onresult = null;
         engine.onerror = null;
+        engine.onstart = null;
         engine.onend = null;
       };
       engine.onresult = ({ results }) => {
@@ -94,8 +99,9 @@ export function localRecognition(Recognizer?: LocalRecognitionConstructor): Spee
       };
       engine.onend = () => { clear(); end(!heard); };
       engine.onerror = () => { clear(); end(true); };
+      engine.onstart = started ?? null;
       engine.start();
-      return () => {
+      const cancel: RecognitionSession = () => {
         clear();
         // Browser abort is asynchronous. Hold the app audio session through its end event.
         return new Promise<void>(resolve => {
@@ -105,6 +111,8 @@ export function localRecognition(Recognizer?: LocalRecognitionConstructor): Spee
           try { engine.abort(); } catch { finish(); }
         });
       };
+      if (engine.stop) cancel.finish = () => { try { engine.stop?.(); } catch { clear(); end(true); } };
+      return cancel;
     },
   };
 }

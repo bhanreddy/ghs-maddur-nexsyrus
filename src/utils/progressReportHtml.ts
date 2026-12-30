@@ -16,6 +16,7 @@ export interface ProgressReportBrand {
 }
 
 export interface ProgressReportSubject {
+  paperId?: string;
   subject: string;
   assessmentSchema: 'component' | 'consolidated';
   maxMarks: number;
@@ -65,7 +66,7 @@ const mark = (value: number | null | undefined, absent = false) => {
   if (absent) return 'Absent';
   if (value == null || !Number.isFinite(Number(value))) return '-';
   const numeric = Number(value);
-  return Number.isInteger(numeric) ? String(numeric) : numeric.toFixed(1);
+  return Number.isInteger(numeric) ? String(numeric) : String(Number(numeric.toFixed(2)));
 };
 
 const reportSubjects = (
@@ -88,6 +89,15 @@ const reportSubjectScore = (
   }
   : { maxMarks: subject.maxMarks, obtained: subject.obtained };
 
+export function passMarkLabel(subject: ProgressReportSubject, type: ProgressReportType) {
+  const { maxMarks } = reportSubjectScore(subject, type);
+  const passing = subject.passingMarks ?? Math.ceil(maxMarks * 0.35);
+  const rule = passing === Math.ceil(maxMarks * 0.35)
+    ? (passing * 100 === maxMarks * 35 ? '35%' : '35% rounded up')
+    : maxMarks > 0 ? `${Number((100 * passing / maxMarks).toFixed(2))}%` : '';
+  return `Pass mark ${mark(passing)}/${mark(maxMarks)}${rule ? ` (${rule})` : ''}`;
+}
+
 export function progressReportSummary(
   student: ProgressReportStudent,
   reportType: ProgressReportType,
@@ -103,7 +113,7 @@ export function progressReportSummary(
     if (!subject.hasMarks) return false;
     if (subject.isAbsent) return true;
     const { maxMarks, obtained } = reportSubjectScore(subject, reportType);
-    return obtained != null && Number(obtained) < (subject.passingMarks || maxMarks * 0.35);
+    return obtained != null && Number(obtained) < (subject.passingMarks ?? Math.ceil(maxMarks * 0.35));
   });
 
   return {
@@ -114,6 +124,7 @@ export function progressReportSummary(
     pending: totals.missingSubjects + totals.unassessableSubjects,
     result: totals.subjectCount === 0 || !totals.isComplete
       ? 'PENDING'
+      : reportType === 'direct' && subjects.every(s => s.isAbsent) ? 'ABSENT'
       : failed ? 'NEEDS SUPPORT' : 'PROMOTED',
   };
 }
@@ -129,13 +140,13 @@ function subjectRows(student: ProgressReportStudent, reportType: ProgressReportT
       if (subject.isAbsent) {
         return `<tr>
           <td>${index + 1}</td>
-          <td class="subject">${html(subject.subject)}</td>
+          <td class="subject">${html(subject.subject)}${subjects.length > 1 ? ` · Pass ${mark(subject.passingMarks)}` : ''}</td>
           <td colspan="6" class="absent-mark">Absent</td>
         </tr>`;
       }
       return `<tr>
         <td>${index + 1}</td>
-        <td class="subject">${html(subject.subject)}</td>
+        <td class="subject">${html(subject.subject)}${subjects.length > 1 ? ` · Pass ${mark(subject.passingMarks)}` : ''}</td>
         <td>${mark(subject.participationMarks, subject.isAbsent)}</td>
         <td>${mark(subject.writtenWorkMarks, subject.isAbsent)}</td>
         <td>${mark(subject.projectWorkMarks, subject.isAbsent)}</td>
@@ -146,7 +157,7 @@ function subjectRows(student: ProgressReportStudent, reportType: ProgressReportT
     }
     return `<tr>
       <td>${index + 1}</td>
-      <td class="subject">${html(subject.subject)}</td>
+      <td class="subject">${html(subject.subject)}${subjects.length > 1 ? ` · Pass ${mark(subject.passingMarks)}` : ''}</td>
       <td>${mark(subject.consolidatedMaxMarks || subject.maxMarks)}</td>
       <td class="total">${mark(subject.consolidatedMarksObtained ?? subject.obtained, subject.isAbsent)}</td>
       <td>${html(subject.grade || '-')}</td>
@@ -206,18 +217,18 @@ function card(
     <table>
       <thead><tr>${columns}</tr></thead>
       <tbody>${subjectRows(student, reportType)}</tbody>
-      <tfoot><tr><td></td><td class="subject">GRAND TOTAL</td><td colspan="${reportType === 'component' ? 4 : 1}"></td><td class="total">${mark(summary.totalObtained)} / ${mark(summary.totalMax)}</td><td colspan="${reportType === 'component' ? 1 : 2}"></td></tr></tfoot>
+      <tfoot><tr><td></td><td class="subject">GRAND TOTAL</td><td colspan="${reportType === 'component' ? 4 : 1}"></td><td class="total">${summary.result === 'ABSENT' ? 'Absent' : `${mark(summary.totalObtained)} / ${mark(summary.totalMax)}`}</td><td colspan="${reportType === 'component' ? 1 : 2}"></td></tr></tfoot>
     </table>
     <section class="summary">
       <div><span>Overall result</span><strong class="result ${resultClass}">${summary.result}</strong></div>
-      <div><span>Percentage</span><strong>${summary.totalMax ? `${summary.percentage.toFixed(1)}%` : '-'}</strong></div>
+      <div><span>Percentage</span><strong>${summary.totalMax && summary.result !== 'ABSENT' ? `${Number(summary.percentage.toFixed(2))}%` : '-'}</strong></div>
       <div><span>Class rank</span><strong>${student.classRank ? `#${student.classRank}` : '-'}</strong></div>
       <div><span>Attendance</span><strong>${html(student.attendance)}</strong></div>
     </section>
     <div class="strength"><span>Strengths / Areas of improvement</span><div></div></div>
     <footer>
       <div><i></i><span>Class Teacher</span></div>
-      <div class="motto">${html(brand.tagline || 'Learn. Grow. Shine.')}</div>
+      <div class="motto">${summary.subjects.length === 1 ? html(passMarkLabel(summary.subjects[0], reportType)) : html(brand.tagline || 'Learn. Grow. Shine.')}</div>
       <div><i></i><span>Parent / Guardian</span></div>
       <div><i></i><span>Principal</span></div>
     </footer>

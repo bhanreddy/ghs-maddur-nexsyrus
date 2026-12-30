@@ -1,541 +1,363 @@
-import { TourTarget } from '@/src/features/app-tour';
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import {
-  View,
-  Text,
-  StyleSheet,
-  RefreshControl,
-  StatusBar,
-  Pressable,
-  Platform,
-  ViewStyle,
-  ActivityIndicator,
-} from 'react-native';
-import { useTranslation } from 'react-i18next';
+import React, { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { FlatList, Image, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import Animated, {
-  FadeInDown,
-  FadeInUp,
-  ZoomIn,
-  Layout,
-  useSharedValue,
-  useAnimatedScrollHandler,
-  useAnimatedStyle,
-  withTiming,
-  withSpring,
-} from 'react-native-reanimated';
-import { LinearGradient } from 'expo-linear-gradient';
-import * as Haptics from 'expo-haptics';
-import { useTheme } from '../../src/hooks/useTheme';
-import StudentHeader from '../../src/components/StudentHeader';
-import { api } from '../../src/services/apiClient';
-import { BusAttendanceService, BusStopStudent } from '../../src/services/busAttendanceService';
+import { useIsFocused } from '@react-navigation/native';
+import { useRouter } from 'expo-router';
+import { useTranslation } from 'react-i18next';
+import { TourTarget } from '@/src/features/app-tour';
+import { BusAttendanceService, type BusStopStudent } from '../../src/services/busAttendanceService';
+import { useDriver } from '../../src/features/driver/DriverSession';
+import {
+  Action,
+  Empty,
+  Header,
+  HearName,
+  IconButton,
+  Skeleton,
+  Tap,
+  useDriverTheme,
+} from '../../src/features/driver/ui';
 import { alertCompat } from '../../src/utils/crossPlatformAlert';
+import * as Haptics from '../../src/utils/haptics';
 
-const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
-
-// ─── Status meta (clay-tinted) ─────────────────────────────────
-const STATUS_META = {
-  present: {
-    accent: '#00C48C',
-    icon: 'checkmark-circle' as const,
-    bgDark: 'rgba(0,196,140,0.16)',
-    bgLight: 'rgba(0,196,140,0.12)',
-    textDark: '#2DE0A8',
-    textLight: '#00875F',
-  },
-  absent: {
-    accent: '#FF4D6A',
-    icon: 'close-circle' as const,
-    bgDark: 'rgba(255,77,106,0.16)',
-    bgLight: 'rgba(255,77,106,0.12)',
-    textDark: '#FF7A90',
-    textLight: '#C21F41',
-  },
-};
-
-// ─── Clay shadow helper ─────────────────────────────────────────────────────
-function clayShadow(isDark: boolean, intensity: 'soft' | 'medium' = 'soft'): ViewStyle {
-  return Platform.select<ViewStyle>({
-    ios: {
-      shadowColor: isDark ? '#000000' : '#94A3B8',
-      shadowOffset: { width: 0, height: intensity === 'medium' ? 14 : 8 },
-      shadowOpacity: isDark ? (intensity === 'medium' ? 0.45 : 0.32) : (intensity === 'medium' ? 0.16 : 0.10),
-      shadowRadius: intensity === 'medium' ? 24 : 14,
-    },
-    android: {
-      elevation: intensity === 'medium' ? 9 : 4,
-    },
-    default: {},
-  }) as ViewStyle;
-}
-
-// ─── Shared press-scale interaction ─────────────────────────────────────────
-function usePressScale(minScale: number = 0.96) {
-  const scale = useSharedValue(1);
-  const style = useAnimatedStyle(() => ({ transform: [{ scale: scale.value }] }));
-  const onPressIn = () => {
-    scale.value = withTiming(minScale, { duration: 90 });
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-  };
-  const onPressOut = () => {
-    scale.value = withSpring(1, { damping: 14, stiffness: 220 });
-  };
-  return { style, onPressIn, onPressOut };
-}
-
-// ─── Stat chip ──────────────────────────────────────────────────────────────
-function StatChip({ label, value, color, icon, isDark }: { label: string; value: number; color: string; icon: keyof typeof Ionicons.glyphMap; isDark: boolean }) {
-  const bg = isDark ? `${color}22` : `${color}14`;
+type Mark = 'present' | 'absent';
+const Passenger = memo(function Passenger({
+  student,
+  mark,
+  disabled,
+}: {
+  student: BusStopStudent;
+  mark: (id: string, status: Mark) => void;
+  disabled: boolean;
+}) {
+  const { c, s } = useDriverTheme();
+  const { t } = useTranslation();
+  const name = student.student_name || t('driver_ui.unknown');
+  const [broken, setBroken] = useState(false);
   return (
-    <View style={[styles.statChip, { backgroundColor: bg }]}>
-      <View style={styles.statChipTop}>
-        <Ionicons name={icon} size={14} color={color} />
-        <Text style={[styles.statChipValue, { color: isDark ? '#FFFFFF' : '#111827' }]}>{value}</Text>
+    <View style={[s.card, s.row, { gap: 8, paddingHorizontal: 8, paddingVertical: 12 }]}>
+      {student.photo_url && !broken ? (
+        <Image source={{ uri: student.photo_url }} style={s.icon} onError={() => setBroken(true)} />
+      ) : (
+        <HearName id={student.student_id} name={name} />
+      )}
+      <View style={s.flex}>
+        <Text style={s.name}>{name}</Text>
+        <Text style={s.sub}>
+          {[student.class_name, student.section_name, student.admission_no].filter(Boolean).join(' ')}
+        </Text>
       </View>
-      <Text style={[styles.statChipLabel, { color: isDark ? 'rgba(255,255,255,0.55)' : 'rgba(17,24,39,0.55)' }]}>
-        {label}
-      </Text>
+      {(['present', 'absent'] as const).map((value) => {
+        const checked = student.attendance_status === value;
+        const label = t(value === 'present' ? 'driver_ui.mark_present' : 'driver_ui.mark_absent');
+        const color = value === 'present' ? c.go : c.stop;
+        const ink = checked ? c.white : value === 'present' ? c.good : c.danger;
+        return (
+          <Tap
+            key={value}
+            disabled={disabled}
+            onPress={() => mark(student.student_id, value)}
+            accessibilityRole="radio"
+            accessibilityState={{ checked }}
+            accessibilityLabel={name + ', ' + label}
+            style={[
+              s.center,
+              {
+                minHeight: 60,
+                minWidth: 60,
+                maxWidth: '28%',
+                padding: 4,
+                borderRadius: c.radii.control,
+                backgroundColor: checked ? color : value === 'present' ? c.goodSoft : c.dangerSoft,
+              },
+            ]}
+          >
+            <Ionicons name={value === 'present' ? 'checkmark' : 'close'} color={ink} size={26} />
+            <Text style={[s.label, { fontSize: c.sizes.xs, color: ink, textAlign: 'center' }]}>{label}</Text>
+          </Tap>
+        );
+      })}
     </View>
   );
-}
+});
 
-// ─── Main Component ──────────────────────────────────────────────────────────
-export default function DriverBusStopAttendanceScreen() {
-  const { isDark, theme } = useTheme();
+function Attendance() {
+  const { c, s } = useDriverTheme();
   const { t } = useTranslation();
-  const [isEnabled, setIsEnabled] = useState<boolean | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [saving, setSaving] = useState(false);
-
-  // Active trip & stops state
-  const [trip, setTrip] = useState<any>(null);
-  const [stops, setStops] = useState<any[]>([]);
-  const [selectedStopIdx, setSelectedStopIdx] = useState<number>(-1);
-
-  // Student list state
+  const { stops, current, trip, bus } = useDriver();
+  const [stopId, setStopId] = useState(current?.stop_id ?? stops[0]?.stop_id);
+  const index = stops.findIndex((stop) => stop.stop_id === stopId);
+  const stop = stops[index];
   const [students, setStudents] = useState<BusStopStudent[]>([]);
+  const [dirty, setDirty] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
+  const [version, setVersion] = useState(0);
+  const savingRef = useRef(false);
+  const focused = useIsFocused();
+  const lastCurrent = useRef(current?.stop_id);
+  const list = useRef<FlatList<BusStopStudent>>(null);
 
-  const scrollY = useSharedValue(0);
-  const onScroll = useAnimatedScrollHandler({
-    onScroll: (e) => { scrollY.value = e.contentOffset.y; },
-  });
-
-  const prevBtn = usePressScale(0.9);
-  const nextBtn = usePressScale(0.9);
-  const saveBtn = usePressScale(0.95);
-
-  // Theme tokens
-  const pageBg = isDark ? '#0E0F1A' : '#F4F5F9';
-  const cardBg = isDark ? 'rgba(255,255,255,0.03)' : '#FFFFFF';
-  const cardBorder = isDark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.05)';
-  const titleColor = isDark ? '#FFFFFF' : '#111827';
-  const subColor = isDark ? 'rgba(255,255,255,0.50)' : 'rgba(0,0,0,0.50)';
-  const navBtnBg = isDark ? 'rgba(255,255,255,0.05)' : '#F9FAFB';
-  const orb1Color = isDark ? 'rgba(124,111,255,0.08)' : 'rgba(124,111,255,0.04)';
-  const orb2Color = isDark ? 'rgba(0,196,140,0.06)' : 'rgba(0,196,140,0.04)';
-
-  // 1. Initial Checks: check if feature is enabled + load current trip
-  const initScreen = useCallback(async (silent = false) => {
-    try {
-      if (!silent) setLoading(true);
-      const settingsRes = await BusAttendanceService.isEnabled();
-      setIsEnabled(settingsRes.enabled);
-
-      if (!settingsRes.enabled) {
-        setLoading(false);
-        return;
-      }
-
-      // Load active trip
-      const tripData = await api.get<any>('/transport/driver/my-trip');
-      if (tripData?.trip) {
-        setTrip(tripData.trip);
-        setStops(tripData.stops || []);
-        
-        // Find first incomplete stop or default to first stop
-        const firstPendingIdx = (tripData.stops || []).findIndex((s: any) => s.status !== 'completed');
-        setSelectedStopIdx(firstPendingIdx !== -1 ? firstPendingIdx : 0);
-      } else {
-        setTrip(null);
-        setStops([]);
-        setSelectedStopIdx(-1);
-      }
-    } catch (error) {
-      console.error('Failed to init bus stop attendance screen:', error);
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
+  const select = useCallback((id: string) => {
+    setSaved(false);
+    setDirty(false);
+    setStudents([]);
+    setLoading(true);
+    setStopId(id);
+    list.current?.scrollToOffset({ offset: 0, animated: false });
   }, []);
-
+  // Follow the trip when returning from the board. Never replace an open roll
+  // call or an unsaved draft when GPS advances to another stop.
+  const wasFocused = useRef(focused);
   useEffect(() => {
-    void initScreen();
-  }, [initScreen]);
-
-  // 2. Fetch students whenever stop selection changes
-  const loadStopStudents = useCallback(async () => {
-    if (selectedStopIdx < 0 || !stops[selectedStopIdx] || !trip) return;
-    const currentStop = stops[selectedStopIdx];
-    try {
-      const studentData = await BusAttendanceService.getStopStudents(currentStop.stop_id, trip.id);
-      
-      // Default unset status to 'absent'
-      const sanitized = studentData.map(s => ({
-        ...s,
-        attendance_status: s.attendance_status || 'absent'
-      }));
-      setStudents(sanitized);
-    } catch (error) {
-      console.error('Failed to load stop students:', error);
+    if (
+      focused &&
+      !wasFocused.current &&
+      !dirty &&
+      !saving &&
+      current &&
+      lastCurrent.current !== current.stop_id
+    ) {
+      lastCurrent.current = current.stop_id;
+      if (current.stop_id !== stopId) select(current.stop_id);
     }
-  }, [selectedStopIdx, stops, trip]);
+    wasFocused.current = focused;
+  }, [current, dirty, focused, saving, select, stopId]);
 
   useEffect(() => {
-    void loadStopStudents();
-  }, [loadStopStudents]);
-
-  // 3. Status Flip handler
-  const toggleStudentStatus = (studentId: string) => {
-    Haptics.selectionAsync().catch(() => {});
-    setStudents(prev =>
-      prev.map(s => {
-        if (s.student_id === studentId) {
-          const nextStatus = s.attendance_status === 'present' ? 'absent' : 'present';
-          return { ...s, attendance_status: nextStatus };
-        }
-        return s;
+    if (!stopId || !trip?.id) return;
+    let cancelled = false;
+    setLoading(true);
+    setFailed(false);
+    void BusAttendanceService.getStopStudents(stopId, trip.id)
+      .then((data) => {
+        if (!cancelled) setStudents(data);
       })
-    );
-  };
+      .catch(() => {
+        if (!cancelled) setFailed(true);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [stopId, trip?.id, version]);
 
-  // 4. Save Attendance
-  const handleSave = async () => {
-    if (selectedStopIdx < 0 || !stops[selectedStopIdx] || !trip || saving) return;
-    const currentStop = stops[selectedStopIdx];
+  const change = (id?: string) => {
+    if (savingRef.current) return;
+    const proceed = () => {
+      if (id) select(id);
+      else {
+        setDirty(false);
+        setSaved(false);
+        setStudents([]);
+        setVersion((v) => v + 1);
+      }
+    };
+    if (!dirty) return proceed();
+    alertCompat(t('driver_ui.unsaved'), t('driver_ui.discard_hint'), [
+      { text: t('driver_ui.cancel'), style: 'cancel' },
+      { text: t('driver_ui.discard'), style: 'destructive', onPress: proceed },
+    ]);
+  };
+  const mark = useCallback((id: string | null, value: Mark) => {
+    if (savingRef.current) return;
+    void Haptics.selectionAsync().catch(() => {});
+    setStudents((prev) =>
+      prev.map((item) => (id == null || item.student_id === id ? { ...item, attendance_status: value } : item)),
+    );
+    setDirty(true);
+    setSaved(false);
+  }, []);
+  const remaining = students.filter((student) => !student.attendance_status).length;
+  const present = students.filter((student) => student.attendance_status === 'present').length;
+  const save = async () => {
+    if (!trip || !stop || savingRef.current || loading || failed || remaining || !students.length) return;
+    savingRef.current = true;
     setSaving(true);
     try {
-      const records = students.map(s => ({
-        student_id: s.student_id,
-        status: s.attendance_status || 'absent'
-      }));
-
       await BusAttendanceService.markAttendance({
         trip_id: trip.id,
-        stop_id: currentStop.stop_id,
         route_id: trip.route_id,
-        date: new Date().toISOString().split('T')[0],
-        attendance: records
+        stop_id: stop.stop_id,
+        // The server compares against the trip's school date, including on overnight runs.
+        date: new Date(new Date(trip.trip_date ?? trip.started_at ?? Date.now()).getTime() + 330 * 60_000)
+          .toISOString()
+          .slice(0, 10),
+        attendance: students.map((student) => ({
+          student_id: student.student_id,
+          status: student.attendance_status!,
+        })),
       });
-
-      alertCompat(t('driver_ui.saved_title'), t('driver_ui.stop_attendance_marked'), [
-        {
-          text: t('driver_ui.ok'),
-          onPress: () => {
-            // Suggest navigating to the next stop if available
-            if (selectedStopIdx < stops.length - 1) {
-              setSelectedStopIdx(prev => prev + 1);
-            }
-          }
-        }
-      ]);
+      setDirty(false);
+      setSaved(true);
+      void Haptics.notificationAsync().catch(() => {});
     } catch {
       alertCompat(t('driver_ui.error'), t('driver_ui.failed_to_save_attendance'));
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };
-
-  const handleMarkAllPresent = () => {
-    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-    setStudents(prev => prev.map(s => ({ ...s, attendance_status: 'present' })));
-  };
-
-  // Stats
-  const stats = useMemo(() => {
-    let present = 0;
-    let absent = 0;
-    students.forEach(s => {
-      if (s.attendance_status === 'present') present++;
-      else absent++;
-    });
-    return {
-      present,
-      absent,
-      remaining: students.length - (present + absent),
-      total: students.length
-    };
-  }, [students]);
-
-  const onRefresh = () => {
-    setRefreshing(true);
-    void initScreen(true);
-  };
-
-  if (loading) {
-    return (
-      <View style={[styles.container, { backgroundColor: pageBg, justifyContent: 'center' }]}>
-        <ActivityIndicator size="large" color="#7C6FFF" />
-      </View>
-    );
-  }
-
-  if (isEnabled === false) {
-    return (
-      <View style={[styles.container, { backgroundColor: pageBg }]}>
-        <StudentHeader title={t('driver_ui.bus_attendance')} menuUserType="driver" showBackButton={false} />
-        <View style={styles.centerBox}>
-          <Ionicons name="lock-closed-outline" size={60} color={subColor} />
-          <Text style={[styles.emptyTitle, { color: titleColor }]}>{t('driver_ui.feature_disabled')}</Text>
-          <Text style={[styles.emptySub, { color: subColor }]}>
-            {t('driver_ui.attendance_disabled_by_admin')}
-          </Text>
-        </View>
-      </View>
-    );
-  }
-
-  if (!trip) {
-    return (
-      <View style={[styles.container, { backgroundColor: pageBg }]}>
-        <StudentHeader title={t('driver_ui.bus_attendance')} menuUserType="driver" showBackButton={false} />
-        <View style={styles.centerBox}>
-          <Ionicons name="bus-outline" size={64} color={subColor} />
-          <Text style={[styles.emptyTitle, { color: titleColor }]}>{t('driver_ui.no_active_trip_title')}</Text>
-          <Text style={[styles.emptySub, { color: subColor }]}>
-            {t('driver_ui.start_trip_before_attendance')}
-          </Text>
-        </View>
-      </View>
-    );
-  }
-
-  const currentStop = stops[selectedStopIdx] || null;
-
+  const render = useCallback(
+    ({ item }: { item: BusStopStudent }) => <Passenger student={item} mark={mark} disabled={saving} />,
+    [mark, saving],
+  );
+  const next = stops[index + 1];
   return (
-    <View style={[styles.container, { backgroundColor: pageBg }]}>
-      <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
-
-      <View style={[styles.orb1, { backgroundColor: orb1Color }]} />
-      <View style={[styles.orb2, { backgroundColor: orb2Color }]} />
-
-      <TourTarget id="screen.driver-bus-attendance.overview"><StudentHeader title={t('driver_ui.bus_attendance')} menuUserType="driver" showBackButton={false} /></TourTarget>
-
-      <TourTarget id="screen.driver-bus-attendance.workspace" style={{ flex: 1 }}><Animated.ScrollView
-        onScroll={onScroll}
-        scrollEventThrottle={16}
-        contentContainerStyle={styles.scrollContent}
-        showsVerticalScrollIndicator={false}
-        refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={isDark ? '#FFF' : '#7C6FFF'} />
-        }
-      >
-        {/* ── Stop Navigation Card ── */}
-        <Animated.View
-          entering={FadeInDown.duration(400).springify()}
-          style={[styles.clayCardWrap, { backgroundColor: cardBg }, clayShadow(isDark, 'medium')]}
-        >
-          <View style={[styles.clayCard, { borderColor: cardBorder }]}>
-            <LinearGradient
-              colors={isDark ? ['rgba(255,255,255,0.06)', 'rgba(255,255,255,0)'] : ['rgba(255,255,255,0.7)', 'rgba(255,255,255,0)']}
-              style={styles.cardSheen}
-            />
-
-            <TourTarget id="driver.attendance.stop" native><View style={styles.cardHeaderRow}>
-              <View style={{ flex: 1 }}>
-                <Text style={[styles.stopRouteName, { color: subColor }]}>
-                  {trip.route_name || t('driver_ui.route')} · {t('driver_ui.stop_of', { current: selectedStopIdx + 1, total: stops.length })}
-                </Text>
-                <Text style={[styles.stopNameText, { color: titleColor }]} numberOfLines={1}>
-                  {currentStop?.stop_name || t('driver_ui.select_stop')}
-                </Text>
+    <>
+      <TourTarget id="screen.driver-bus-attendance.overview">
+        <Header
+          title={t('driver_ui.bus-attendance')}
+          speech={[
+            stop?.stop_name,
+            t('driver_ui.student_count', { count: students.length }),
+            t('driver_ui.listen_attendance'),
+          ]}
+        />
+      </TourTarget>
+      <TourTarget id="screen.driver-bus-attendance.workspace" style={s.flex}>
+        <View style={s.flex}>
+          <View style={[s.body, { paddingBottom: 8 }]}>
+            <TourTarget id="driver.attendance.stop">
+              <View style={[s.card, s.row, { padding: 12 }]}>
+                <IconButton
+                  icon="chevron-back"
+                  label={t('driver_ui.previous_stop')}
+                  disabled={saving || index <= 0}
+                  onPress={() => change(stops[index - 1].stop_id)}
+                />
+                <View style={[s.flex, s.center]}>
+                  <Text style={[s.sub, { textAlign: 'center' }]}>
+                    {bus?.bus_no} · {t('driver_ui.stop_of', { current: index + 1, total: stops.length })}
+                  </Text>
+                  <Text style={[s.heading, { textAlign: 'center' }]}>{stop?.stop_name}</Text>
+                </View>
+                <IconButton
+                  icon="chevron-forward"
+                  label={t('driver_ui.next_stop_full')}
+                  disabled={saving || !next}
+                  onPress={() => change(next.stop_id)}
+                />
               </View>
-
-              <View style={styles.navButtons}>
-                <AnimatedPressable
-                  disabled={selectedStopIdx <= 0}
-                  onPress={() => setSelectedStopIdx(prev => prev - 1)}
-                  onPressIn={prevBtn.onPressIn}
-                  onPressOut={prevBtn.onPressOut}
-                  accessibilityRole="button"
-                  accessibilityLabel={t('driver_ui.previous_stop')}
-                  style={[
-                    styles.navBtn,
-                    { backgroundColor: navBtnBg, borderColor: cardBorder },
-                    selectedStopIdx <= 0 && { opacity: 0.3 },
-                    prevBtn.style
-                  ]}
-                >
-                  <Ionicons name="chevron-back" size={18} color={subColor} />
-                </AnimatedPressable>
-
-                <AnimatedPressable
-                  disabled={selectedStopIdx >= stops.length - 1}
-                  onPress={() => setSelectedStopIdx(prev => prev + 1)}
-                  onPressIn={nextBtn.onPressIn}
-                  onPressOut={nextBtn.onPressOut}
-                  accessibilityRole="button"
-                  accessibilityLabel={t('driver_ui.next_stop_full')}
-                  style={[
-                    styles.navBtn,
-                    { backgroundColor: navBtnBg, borderColor: cardBorder },
-                    selectedStopIdx >= stops.length - 1 && { opacity: 0.3 },
-                    nextBtn.style
-                  ]}
-                >
-                  <Ionicons name="chevron-forward" size={18} color={subColor} />
-                </AnimatedPressable>
+            </TourTarget>
+            {!!students.length && (
+              <View style={[s.wrap, { justifyContent: 'space-between' }]}>
+                <View style={s.wrap}>
+                  <Ionicons name="checkmark-circle" color={c.good} size={22} />
+                  <Text style={s.name}>{present}</Text>
+                  <Ionicons name="close-circle" color={c.danger} size={22} />
+                  <Text style={s.name}>{students.length - present - remaining}</Text>
+                </View>
+                <Tap style={[s.row, { gap: 6 }]} onPress={() => mark(null, 'present')} disabled={saving}>
+                  <Ionicons name="checkmark-done" color={c.accent} size={24} />
+                  <Text style={s.link}>{t('driver_ui.mark_all_present')}</Text>
+                </Tap>
               </View>
-            </View></TourTarget>
-
-            {/* Stats chips */}
-            <View style={styles.statChipsRow}>
-              <StatChip label={t('driver_ui.mark_present')} value={stats.present} color={STATUS_META.present.accent} icon="checkmark-circle" isDark={isDark} />
-              <StatChip label={t('driver_ui.mark_absent')} value={stats.absent} color={STATUS_META.absent.accent} icon="close-circle" isDark={isDark} />
-              <StatChip label={t('driver_ui.students')} value={stats.total} color="#7C6FFF" icon="people" isDark={isDark} />
-            </View>
-          </View>
-        </Animated.View>
-
-        {/* ── Quick Actions ── */}
-        {students.length > 0 && (
-          <View style={styles.quickActionsRow}>
-            <AnimatedPressable
-              onPress={handleMarkAllPresent}
-              style={[styles.quickActionBtn, { backgroundColor: isDark ? 'rgba(0,196,140,0.1)' : 'rgba(0,196,140,0.06)' }]}
-            >
-              <Ionicons name="checkmark-done" size={16} color={STATUS_META.present.accent} />
-              <Text style={[styles.quickActionText, { color: STATUS_META.present.textLight }]}>{t('driver_ui.mark_all_present')}</Text>
-            </AnimatedPressable>
-          </View>
-        )}
-
-        {/* ── Student List ── */}
-        {students.length === 0 ? (
-          <Animated.View entering={ZoomIn.duration(400)} style={styles.emptyBox}>
-            <View style={styles.emptyIconRing}>
-              <Ionicons name="people-outline" size={32} color="#7C6FFF" />
-            </View>
-            <Text style={[styles.emptyTitle, { color: titleColor }]}>{t('driver_ui.no_passengers')}</Text>
-            <Text style={[styles.emptySub, { color: subColor }]}>
-              {t('driver_ui.no_students_boarding_stop')}
-            </Text>
-          </Animated.View>
-        ) : (
-          <TourTarget id="driver.attendance.list" native><View style={styles.studentsList}>
-            {students.map((student, index) => {
-              const status = student.attendance_status || 'absent';
-              const meta = STATUS_META[status];
-              const pillBg = isDark ? meta.bgDark : meta.bgLight;
-              const textClr = isDark ? meta.textDark : meta.textLight;
-
-              return (
-                <Animated.View
-                  key={student.student_id}
-                  entering={FadeInUp.delay(Math.min(index * 40, 200)).duration(350).springify()}
-                  layout={Layout.springify()}
-                  style={[styles.studentCardWrap, { backgroundColor: cardBg }, clayShadow(isDark, 'soft')]}
-                >
-                  <Pressable
-                    onPress={() => toggleStudentStatus(student.student_id)}
-                    style={[styles.studentCard, { borderColor: cardBorder }]}
-                  >
-                    <View style={styles.studentInfoCol}>
-                      <Text style={[styles.studentName, { color: titleColor }]} numberOfLines={1}>
-                        {student.student_name}
-                      </Text>
-                      <Text style={[styles.studentSub, { color: subColor }]}>
-                        {student.class_name
-                          ? `${student.class_name}${student.section_name ? `-${student.section_name}` : ''}`
-                          : t('driver_ui.no_class')} · {t('driver_ui.admission_short')}: {student.admission_no || '—'}
-                      </Text>
-                    </View>
-
-                    {/* Status Pill Badge */}
-                    <View style={[styles.statusBadge, { backgroundColor: pillBg }]}>
-                      <Ionicons name={meta.icon} size={14} color={textClr} style={{ marginRight: 4 }} />
-                      <Text style={[styles.statusBadgeText, { color: textClr }]}>
-                        {status === 'present' ? t('driver_ui.mark_present') : t('driver_ui.mark_absent')}
-                      </Text>
-                    </View>
-                  </Pressable>
-                </Animated.View>
-              );
-            })}
-          </View></TourTarget>
-        )}
-
-        {/* ── Save CTA ── */}
-        {students.length > 0 && (
-          <AnimatedPressable
-            onPress={handleSave}
-            onPressIn={saveBtn.onPressIn}
-            onPressOut={saveBtn.onPressOut}
-            style={[styles.saveBtn, { backgroundColor: theme.colors.primary }, saveBtn.style, clayShadow(isDark, 'soft')]}
-          >
-            {saving ? (
-              <ActivityIndicator size="small" color="#FFF" />
-            ) : (
-              <>
-                <Ionicons name="save-outline" size={18} color="#FFF" />
-                <Text style={styles.saveBtnText}>{t('driver_ui.save_stop_attendance')}</Text>
-              </>
             )}
-          </AnimatedPressable>
-        )}
-      </Animated.ScrollView></TourTarget>
-    </View>
+          </View>
+          <TourTarget id="driver.attendance.list" style={s.flex}>
+            <FlatList
+              ref={list}
+              data={students}
+              keyExtractor={(item) => item.student_id}
+              renderItem={render}
+              windowSize={7}
+              initialNumToRender={8}
+              contentContainerStyle={s.body}
+              refreshing={false}
+              onRefresh={() => change()}
+              ListEmptyComponent={
+                loading ? (
+                  <Skeleton />
+                ) : failed ? (
+                  <Empty
+                    icon="cloud-offline-outline"
+                    title={t('driver_ui.failed_to_load_students')}
+                    onPress={() => change()}
+                  />
+                ) : (
+                  <Empty icon="people-outline" title={t('driver_ui.no_students_at_stop')} />
+                )
+              }
+            />
+          </TourTarget>
+        </View>
+      </TourTarget>
+      {!!students.length && (
+        <View style={s.dock}>
+          {saved && (
+            <Text accessibilityLiveRegion="polite" style={[s.name, { textAlign: 'center', color: c.good }]}>
+              {t('driver_ui.attendance_saved')}
+            </Text>
+          )}
+          {saved ? (
+            next && (
+              <Action
+                label={t('driver_ui.move_to_next_stop')}
+                icon="arrow-forward"
+                onPress={() => change(next.stop_id)}
+              />
+            )
+          ) : (
+            <Action
+              icon={remaining ? 'people' : 'checkmark-circle'}
+              busy={saving}
+              disabled={!!remaining || !dirty}
+              label={
+                remaining ? t('driver_ui.remaining_count', { count: remaining }) : t('driver_ui.save_attendance')
+              }
+              onPress={save}
+            />
+          )}
+        </View>
+      )}
+    </>
   );
 }
 
-const styles = StyleSheet.create({
-  container: { flex: 1 },
-  orb1: { position: 'absolute', width: 300, height: 300, borderRadius: 150, top: -80, right: -100 },
-  orb2: { position: 'absolute', width: 200, height: 200, borderRadius: 100, bottom: 80, left: -80 },
-
-  scrollContent: { paddingTop: 96, paddingHorizontal: 20, paddingBottom: 100 },
-
-  // Clay navigation card
-  clayCardWrap: { borderRadius: 24, marginBottom: 16 },
-  clayCard: { borderRadius: 24, padding: 16, borderWidth: 1, overflow: 'hidden' },
-  cardSheen: { position: 'absolute', top: 0, left: 0, right: 0, height: 60 },
-  cardHeaderRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 },
-  stopRouteName: { fontSize: 11, fontWeight: '700', letterSpacing: 0.6 },
-  stopNameText: { fontSize: 18, fontWeight: '800', letterSpacing: -0.3, marginTop: 4 },
-  navButtons: { flexDirection: 'row', gap: 8 },
-  navBtn: { width: 34, height: 34, borderRadius: 12, alignItems: 'center', justifyContent: 'center', borderWidth: 1 },
-
-  // Stats chips
-  statChipsRow: { flexDirection: 'row', gap: 8 },
-  statChip: { flex: 1, paddingVertical: 8, paddingHorizontal: 10, borderRadius: 14 },
-  statChipTop: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  statChipValue: { fontSize: 16, fontWeight: '800', letterSpacing: -0.3 },
-  statChipLabel: { fontSize: 10, fontWeight: '600', letterSpacing: 0.2, marginTop: 2 },
-
-  // Quick actions
-  quickActionsRow: { flexDirection: 'row', justifyContent: 'flex-end', marginBottom: 12 },
-  quickActionBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 6, paddingHorizontal: 12, borderRadius: 18 },
-  quickActionText: { fontSize: 12, fontWeight: '700' },
-
-  // Student list
-  studentsList: { gap: 10, marginBottom: 20 },
-  studentCardWrap: { borderRadius: 18 },
-  studentCard: { flexDirection: 'row', alignItems: 'center', padding: 14, borderWidth: 1, borderRadius: 18, justifyContent: 'space-between' },
-  studentInfoCol: { flex: 1, marginRight: 12 },
-  studentName: { fontSize: 15, fontWeight: '700', letterSpacing: -0.2 },
-  studentSub: { fontSize: 12, fontWeight: '500', marginTop: 2 },
-  statusBadge: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 12 },
-  statusBadgeText: { fontSize: 11, fontWeight: '700', letterSpacing: 0.2 },
-
-  // Save button
-  saveBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, height: 48, borderRadius: 16, marginTop: 10, marginBottom: 20 },
-  saveBtnText: { color: '#FFF', fontSize: 15, fontWeight: '700', letterSpacing: 0.1 },
-
-  // Empty state / Error state
-  centerBox: { flex: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 30, gap: 12 },
-  emptyBox: { alignItems: 'center', paddingTop: 60, gap: 12 },
-  emptyIconRing: { width: 64, height: 64, borderRadius: 32, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(124,111,255,0.08)' },
-  emptyTitle: { fontSize: 18, fontWeight: '700', letterSpacing: -0.3, textAlign: 'center' },
-  emptySub: { fontSize: 14, fontWeight: '500', textAlign: 'center', lineHeight: 20 },
-});
+export default function DriverBusStopAttendanceScreen() {
+  const { s } = useDriverTheme();
+  const { t } = useTranslation();
+  const router = useRouter();
+  const { selection, trip, stops, attendance, error, refresh } = useDriver();
+  const ready = attendance && trip && !!stops.length;
+  return (
+    <View style={s.page}>
+      <View style={s.column}>
+        {ready ? (
+          <Attendance key={trip.id} />
+        ) : (
+          <>
+            <Header title={t('driver_ui.bus_attendance')} />
+            <View style={s.body}>
+              {attendance === undefined ? (
+                <Skeleton />
+              ) : attendance === false ? (
+                <Empty
+                  icon="lock-closed"
+                  title={t('driver_ui.feature_disabled')}
+                  hint={t('driver_ui.attendance_disabled_by_admin')}
+                />
+              ) : error || attendance === null ? (
+                <Empty icon="refresh" title={t('driver_ui.load_failed')} onPress={refresh} />
+              ) : !selection ? (
+                <Skeleton />
+              ) : (
+                <Empty
+                  icon="bus"
+                  title={t('driver_ui.no_active_trip')}
+                  label={t('driver_ui.view_trip')}
+                  onPress={() => router.navigate('/driver/dashboard')}
+                />
+              )}
+            </View>
+          </>
+        )}
+      </View>
+    </View>
+  );
+}

@@ -9,8 +9,6 @@ import {
   StatusBar,
   Pressable,
   Modal,
-  ScrollView,
-  Platform,
   Dimensions,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -19,17 +17,23 @@ import { Ionicons } from '@expo/vector-icons';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import * as Haptics from '@/src/utils/haptics';
 import { omrService, OmrExam, OmrScanResult } from '@/src/services/omrService';
-import { omrOfflineQueue } from '@/src/services/omrOfflineQueue';
+import NetInfo from '@react-native-community/netinfo';
+import * as Images from 'expo-image-manipulator';
+import PendingSheets from '@/src/features/omr/PendingSheets';
+import { cachedPapers, loadPack, gradeLocal } from '@/src/services/omrOffline';
+import type { OfflinePack } from '@/src/services/omrService';
+import { omrOfflineQueue, newClientScanId } from '@/src/services/omrOfflineQueue';
 import { decodeOmrQrPayload } from '@/src/utils/omrQr';
-import { APIError } from '@/src/services/apiClient';
-import { useTheme } from '@/src/hooks/useTheme';
+async function online() {
+  const net = await NetInfo.fetch();
+  return !!net.isConnected && net.isInternetReachable !== false;
+}
 
-const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
+const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
 export default function StaffOmrScannerScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ examId?: string; batchId?: string }>();
-  const { theme } = useTheme();
 
   const [permission, requestPermission] = useCameraPermissions();
   const cameraRef = useRef<any>(null);
@@ -46,8 +50,12 @@ export default function StaffOmrScannerScreen() {
   const [guidanceMsg, setGuidanceMsg] = useState<string>('Align OMR Sheet inside the markers');
   const [guidanceType, setGuidanceType] = useState<'info' | 'success' | 'warning'>('info');
   const [showExamPicker, setShowExamPicker] = useState(false);
-  const [activeBatchId, setActiveBatchId] = useState<string>(params.batchId || '');
-  const detectedQrRef = useRef<{ sid: string; eid: string; raw: string; at: number } | null>(null);
+  const [batch, setBatch] = useState<{exam:string; id:string} | null>(null);
+  const activeBatchId = batch?.exam === selectedExamId ? batch.id : undefined;
+  const [showPending, setShowPending] = useState(false);
+  const [pack, setPack] = useState<OfflinePack | null>(null);
+  const [packMessage, setPackMessage] = useState('Select a paper while online');
+  const detectedQrRef = useRef<{ sid: string; eid: string; raw: string; last: number; at: number } | null>(null);
   const lastCapturedSheetRef = useRef<string>('');
   const autoCaptureTimerRef = useRef<any>(null);
   const captureLockRef = useRef(false);
@@ -59,20 +67,23 @@ export default function StaffOmrScannerScreen() {
 
   // Load active exams
   useEffect(() => {
-    omrService.getExams().then((res) => {
-      const examsList = res.data || [];
-      setExams(examsList);
-      if (!selectedExamId && examsList.length > 0) {
-        setSelectedExamId(examsList[0].id);
-      }
-    }).catch((err) => {
-      console.warn('Failed to load OMR exams:', err);
-    });
+    const ready = (list:OmrExam[]) => {
+      setExams(list);
+      setSelectedExamId(prev => prev || list[0]?.id || '');
+    };
+    (async () => {
+      const saved = await cachedPapers();
+      if (saved.length) ready(saved);
+      if (await online()) {
+        ready((await omrService.getExams()).data);
+        await omrOfflineQueue.syncQueue();
+      } else if (!saved.length) setGuidanceMsg('Open this exam online once to enable offline grading.');
+    })().catch(err => setGuidanceMsg(err.message));
 
     const unsubscribe = omrOfflineQueue.addListener((count) => {
       setOfflinePendingCount(count);
     });
-    omrOfflineQueue.getQueueCount().then(setOfflinePendingCount);
+    omrOfflineQueue.getQueueCount().then(setOfflinePendingCount).catch(err => setGuidanceMsg(err.message));
 
     return () => {
       unsubscribe();
@@ -82,7 +93,7 @@ export default function StaffOmrScannerScreen() {
 
   // Real-time QR Code scanning for instant sheet identification
   const onBarcodeScanned = useCallback((result: BarcodeScanningResult) => {
-    if (!result.data || isCapturing || showPreviewModal) return;
+    if (!result.data || isCapturing || showPreviewModal || showPending || showExamPicker) return;
     const payload = decodeOmrQrPayload(result.data);
     if (!payload) {
       setGuidanceMsg('Align sheet');
@@ -95,7 +106,9 @@ export default function StaffOmrScannerScreen() {
       detectedQrRef.current = null;
       return;
     }
-    detectedQrRef.current = { sid: payload.sheetId, eid: payload.examId, raw: result.data, at: Date.now() };
+    const now=Date.now(), prev=detectedQrRef.current;
+    const at=prev?.sid===payload.sheetId && now-prev.last<1000 ? prev.at : now;
+    detectedQrRef.current = { sid: payload.sheetId, eid: payload.examId, raw: result.data, at, last:now };
     if (lastCapturedSheetRef.current === payload.sheetId) {
       setGuidanceMsg('Sheet already captured. Present the next sheet.');
       setGuidanceType('info');
@@ -103,48 +116,78 @@ export default function StaffOmrScannerScreen() {
     }
     setGuidanceMsg('Sheet detected. Hold steady');
     setGuidanceType('success');
-  }, [isCapturing, selectedExamId, showPreviewModal]);
+  }, [isCapturing, selectedExamId, showPreviewModal, showPending, showExamPicker]);
 
   // Handle Capture Action
   const handleCapture = useCallback(async (opts?: { replaceExisting?: boolean; auto?: boolean }) => {
     if (isCapturing || !cameraRef.current) return;
     if (captureLockRef.current) return;
-    captureLockRef.current = true;
     if (!selectedExamId) {
       setGuidanceMsg('Please select an active OMR exam first');
       setGuidanceType('warning');
       return;
     }
 
+    captureLockRef.current = true;
+    const clientId = newClientScanId();
+    if (autoNextTimerRef.current) clearTimeout(autoNextTimerRef.current);
     setIsCapturing(true);
     setGuidanceMsg('Processing OMR Sheet...');
     setGuidanceType('info');
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
 
-    let photoBase64 = '';
     const qr = detectedQrRef.current;
+    const replacing = opts?.replaceExisting && previewScan?.status === 'DUPLICATE' ? previewScan.sheetId : undefined;
+    if (opts?.replaceExisting) setShowPreviewModal(false);
     try {
-      const photo = await cameraRef.current.takePictureAsync({
-        quality: 0.55,
-        base64: true,
-        skipProcessing: true,
-      });
-
-      photoBase64 = photo?.base64 || '';
-      if (!photoBase64) {
-        throw new Error('Failed to capture high-resolution frame');
+      const who = await omrService.queueIdentity();
+      const photo = await cameraRef.current.takePictureAsync({ quality: 0.9, skipProcessing: false });
+      if (!photo?.uri) throw new Error('Unable to capture the page. Retake this sheet.');
+      const frame = await Images.manipulateAsync(photo.uri,[{resize:{width:Math.min(photo.width || 1450,1450)}}],
+        {format:Images.SaveFormat.JPEG,compress:0.88,base64:true});
+      const imageBase64=frame.base64;
+      if(!imageBase64) throw new Error('Unable to save the photo. Retake this sheet.');
+      const connected = await online();
+      let result:OmrScanResult | undefined;
+      if (connected) {
+        try {
+          result=await omrService.processScan({
+            omr_exam_id:selectedExamId,imageBase64,batch_id:activeBatchId,client_scan_id:clientId,
+            sheet_id:replacing || undefined, replace_existing:!!replacing,
+          },who);
+        } catch (error:any) {
+          if (['IDENTITY_CONFLICT','UNIDENTIFIED_STUDENT'].includes(error.code)) {
+            await omrOfflineQueue.enqueueScan({omrExamId:selectedExamId,clientScanId:clientId,imageBase64,
+              error:error.message,note:'Identity needs teacher review',batchId:activeBatchId},who);
+            if (qr) lastCapturedSheetRef.current=qr.sid;
+            setGuidanceMsg('Identity unresolved. Open the cloud to inspect the saved photo before rescanning.');
+            setGuidanceType('warning');
+            return;
+          }
+          if (error.statusCode!==0 && !(error.statusCode>=500)) throw error;
+        }
+      }
+      if (!result) {
+        if (opts?.replaceExisting) throw new Error('Check the current sheet online before replacing it.');
+        const ready=pack?.exam.id===selectedExamId ? pack : await loadPack(selectedExamId,false,who);
+        let local:ReturnType<typeof gradeLocal> | undefined;
+        let note='Photo saved for server grading. Open the exam online to download the key.';
+        if (ready) {
+          try {
+            const png=await Images.manipulateAsync(frame.uri,[],{format:Images.SaveFormat.PNG,base64:true});
+            local=gradeLocal(png.base64 || '',ready);
+          } catch (err:any) { note=err.message || 'Check the pending photo.'; }
+        }
+        const queued=await omrOfflineQueue.enqueueScan({omrExamId:selectedExamId,batchId:activeBatchId,
+          keyId:ready?.key.id,clientScanId:clientId,imageBase64,...local,note:local?undefined:note},who);
+        lastCapturedSheetRef.current=queued.sheetId || qr?.sid || '';
+        setGuidanceMsg(local ? `Saved · provisional ${local.score}/${local.maximum} · ${local.flags.length} flagged. Open cloud for details.` : `Saved · ${note}`);
+        setGuidanceType(local && !local.flags.length ? 'success':'warning');
+        setBatchCount(prev=>prev+1);
+        return;
       }
 
-      const result = await omrService.processScan({
-        omr_exam_id: selectedExamId,
-        imageBase64: photoBase64,
-        batch_id: activeBatchId || params.batchId || undefined,
-        sheet_id: qr?.sid,
-        qr_payload: qr?.raw,
-        replace_existing: opts?.replaceExisting,
-      });
-
-      if (qr?.sid) lastCapturedSheetRef.current = qr.sid;
+      lastCapturedSheetRef.current = result.sheetId;
       setBatchCount((prev) => prev + 1);
       if (result.status === 'REVIEW_REQUIRED') {
         setReviewCount((prev) => prev + 1);
@@ -166,10 +209,8 @@ export default function StaffOmrScannerScreen() {
         }
       }
     } catch (err: any) {
-      console.warn('Scan capture error:', err);
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
-
-      if (err instanceof APIError && err.statusCode === 409 && err.code === 'DUPLICATE_SHEET') {
+      if (err.statusCode === 409 && err.code === 'DUPLICATE_SHEET') {
         setGuidanceMsg('Duplicate OMR sheet');
         setGuidanceType('warning');
         setPreviewScan({
@@ -183,44 +224,16 @@ export default function StaffOmrScannerScreen() {
           answers: [],
         } as any);
         setShowPreviewModal(true);
-      } else if (err instanceof APIError && (err.statusCode === 0 || err.message?.toLowerCase().includes('network'))) {
-        await omrOfflineQueue.enqueueScan({
-          omrExamId: selectedExamId,
-          sheetId: qr?.sid || `SHT-OFFLINE-${Date.now()}`,
-          imageBase64: photoBase64,
-          batchId: activeBatchId || params.batchId || undefined,
-          qrPayload: qr?.raw,
-          qualityScore: 'WARNING',
-        });
-        setGuidanceMsg('Offline: Sheet saved to local sync queue');
-        setGuidanceType('warning');
       } else {
-        try {
-          if (photoBase64) {
-            await omrOfflineQueue.enqueueScan({
-              omrExamId: selectedExamId,
-              sheetId: qr?.sid || `SHT-OFFLINE-${Date.now()}`,
-              imageBase64: photoBase64,
-              batchId: activeBatchId || params.batchId || undefined,
-              qrPayload: qr?.raw,
-              qualityScore: 'WARNING',
-            });
-            setGuidanceMsg('Saved locally. Will sync when the network returns.');
-            setGuidanceType('warning');
-          } else {
-            setGuidanceMsg(err?.message || 'Unable to read the sheet. Please align the page and scan again.');
-            setGuidanceType('warning');
-          }
-        } catch {
-          setGuidanceMsg(err?.message || 'Unable to read the sheet. Please align the page and scan again.');
-          setGuidanceType('warning');
-        }
+        setGuidanceMsg(err.message || 'Unable to save. Keep this sheet and retry.');
+        setGuidanceType('warning');
+        if (opts?.auto && qr) lastCapturedSheetRef.current=qr.sid;
       }
     } finally {
       captureLockRef.current = false;
       setIsCapturing(false);
     }
-  }, [isCapturing, selectedExamId, batchMode, params.batchId, activeBatchId]);
+  }, [isCapturing, selectedExamId, batchMode, activeBatchId, pack, previewScan]);
 
   const handleNextSheet = useCallback(() => {
     if (autoNextTimerRef.current) clearTimeout(autoNextTimerRef.current);
@@ -233,28 +246,44 @@ export default function StaffOmrScannerScreen() {
 
   useEffect(() => {
     if (!selectedExamId) return;
-    omrService.startBatch({
-      omr_exam_id: selectedExamId,
-      name: `Batch ${new Date().toLocaleTimeString()}`,
-    }).then((res) => {
-      if (res.data?.id) setActiveBatchId(res.data.id);
-    }).catch(() => {});
-  }, [selectedExamId]);
+    let current = true;
+    detectedQrRef.current=null;
+    lastCapturedSheetRef.current='';
+    setPack(null);
+    setBatch(null);
+    setBatchCount(0);
+    setReviewCount(0);
+    setPackMessage('Checking offline availability…');
+    (async()=>{
+      const who=await omrService.queueIdentity();
+      const connected=await online();
+      const saved=await loadPack(selectedExamId,connected,who);
+      if(!current) return;
+      setPack(saved);
+      setPackMessage(saved ? `Offline ready · key v${saved.key.version} · ${saved.roster.length} named sheets` : 'Photo capture only · download key online');
+      if(params.examId===selectedExamId && params.batchId) setBatch({exam:selectedExamId,id:params.batchId});
+      else if(connected){
+        const res=await omrService.startBatch({omr_exam_id:selectedExamId,name:`Batch ${new Date().toLocaleTimeString()}`});
+        if(current && res.data?.id) setBatch({exam:selectedExamId,id:res.data.id});
+      }
+    })().catch(error=>{if(current) setPackMessage(error.message);});
+    return ()=>{current=false;};
+  }, [selectedExamId,params.examId,params.batchId]);
 
   useEffect(() => {
     if (autoCaptureTimerRef.current) clearTimeout(autoCaptureTimerRef.current);
     autoCaptureTimerRef.current = setInterval(() => {
       const qr = detectedQrRef.current;
-      if (!qr || isCapturing || showPreviewModal || !selectedExamId) return;
+      if (!qr || qr.eid !== selectedExamId || isCapturing || showPreviewModal || showPending || showExamPicker || !selectedExamId) return;
       if (lastCapturedSheetRef.current === qr.sid) return;
-      if (Date.now() - qr.at > 1200) return;
+      if (Date.now() - qr.last > 1200) return;
       if (Date.now() - qr.at < 700) return;
       handleCapture({ auto: true }).catch(() => {});
     }, 250);
     return () => {
       if (autoCaptureTimerRef.current) clearInterval(autoCaptureTimerRef.current);
     };
-  }, [handleCapture, isCapturing, selectedExamId, showPreviewModal]);
+  }, [handleCapture, isCapturing, selectedExamId, showPreviewModal, showPending, showExamPicker]);
 
   if (!permission) {
     return (
@@ -302,7 +331,7 @@ export default function StaffOmrScannerScreen() {
             <Ionicons name="close" size={22} color="#FFFFFF" />
           </Pressable>
 
-          <Pressable style={styles.examPickerChip} onPress={() => setShowExamPicker(true)}>
+          <Pressable disabled={isCapturing} style={styles.examPickerChip} onPress={() => setShowExamPicker(true)}>
             <Ionicons name="clipboard-outline" size={14} color="#38BDF8" />
             <Text style={styles.examPickerText} numberOfLines={1}>
               {exams.find((e) => e.id === selectedExamId)?.title || 'Select OMR Exam'}
@@ -310,12 +339,10 @@ export default function StaffOmrScannerScreen() {
           </Pressable>
 
           <View style={styles.topRightActions}>
-            {offlinePendingCount > 0 && (
-              <View style={styles.offlineBadge}>
-                <Ionicons name="cloud-offline" size={13} color="#F59E0B" />
-                <Text style={styles.offlineText}>{offlinePendingCount}</Text>
-              </View>
-            )}
+            <Pressable accessibilityLabel="Pending photos and offline exports" disabled={isCapturing} onPress={()=>setShowPending(true)} style={styles.offlineBadge}>
+              <Ionicons name="cloud-offline" size={16} color="#F59E0B" />
+              <Text style={styles.offlineText}>{offlinePendingCount}</Text>
+            </Pressable>
             <Pressable
               style={[styles.circleBtn, torch && styles.torchActive]}
               onPress={() => setTorch((prev) => !prev)}
@@ -350,7 +377,7 @@ export default function StaffOmrScannerScreen() {
             </View>
 
             {/* Alignment Guide Text */}
-            <Text style={styles.frameGuideText}>KEEP ALL 4 CORNER SQUARES VISIBLE</Text>
+            <Text style={styles.frameGuideText}>{packMessage} • Keep all four squares visible</Text>
           </View>
         </View>
 
@@ -385,7 +412,7 @@ export default function StaffOmrScannerScreen() {
           {/* Review Shortcut / Stats */}
           <Pressable
             style={styles.reviewShortcutBtn}
-            onPress={() => router.push('/staff/omr-review' as any)}
+            onPress={() => router.push({pathname:'/staff/omr-review',params:{examId:selectedExamId}} as any)}
           >
             <Ionicons name="stats-chart" size={18} color="#FFFFFF" />
             {reviewCount > 0 && (
@@ -397,6 +424,7 @@ export default function StaffOmrScannerScreen() {
         </View>
       </SafeAreaView>
 
+      {showPending && <PendingSheets examId={selectedExamId} close={()=>setShowPending(false)}/>}
       <Modal visible={showExamPicker} transparent animationType="fade" onRequestClose={() => setShowExamPicker(false)}>
         <View style={styles.modalBackdrop}>
           <View style={styles.modalCard}>
@@ -426,19 +454,19 @@ export default function StaffOmrScannerScreen() {
       </Modal>
 
       {/* Result Preview & Fast-Forward Modal */}
-      <Modal visible={showPreviewModal} transparent animationType="fade">
+      <Modal visible={showPreviewModal} transparent animationType="fade" onRequestClose={handleNextSheet}>
         <View style={styles.modalBackdrop}>
           <View style={styles.modalCard}>
             {/* Status Header */}
-            <View style={[styles.modalHeader, previewScan?.status === 'REVIEW_REQUIRED' ? styles.headerWarning : styles.headerSuccess]}>
+            <View style={[styles.modalHeader, previewScan?.status !== 'PROCESSED' ? styles.headerWarning : styles.headerSuccess]}>
               <Ionicons
-                name={previewScan?.status === 'REVIEW_REQUIRED' ? 'warning' : 'checkmark-circle'}
+                name={previewScan?.status !== 'PROCESSED' ? 'warning' : 'checkmark-circle'}
                 size={28}
                 color="#FFFFFF"
               />
               <View style={styles.modalHeaderTextWrap}>
                 <Text style={styles.modalHeaderTitle}>
-                  {previewScan?.status === 'REVIEW_REQUIRED' ? 'Review Required' : 'Evaluation Successful'}
+                  {previewScan?.status === 'DUPLICATE' ? 'Already scanned' : previewScan?.status === 'REVIEW_REQUIRED' ? 'Review Required' : 'Evaluation Successful'}
                 </Text>
                 <Text style={styles.modalHeaderSub}>
                   Sheet: {previewScan?.sheetId} • Roll: {previewScan?.detectedRollNumber || 'Unidentified'}
@@ -446,7 +474,8 @@ export default function StaffOmrScannerScreen() {
               </View>
             </View>
 
-            {/* Score & Summary Metrics */}
+            {previewScan?.status === 'DUPLICATE' ?
+              <Text style={{color:'#9A3412',padding:16}}>Check the original sheet. Only an unfinalized capture of this same student can be replaced.</Text> : <>
             <View style={styles.scoreRow}>
               <View style={styles.scoreBox}>
                 <Text style={styles.scoreValue}>
@@ -494,9 +523,10 @@ export default function StaffOmrScannerScreen() {
               </View>
             </View>
 
+            </>}
             {/* Action Buttons */}
             <View style={styles.modalActions}>
-              {previewScan?.status === 'DUPLICATE' && (
+              {previewScan?.status === 'DUPLICATE' && !!previewScan.sheetId && (
                 <TouchableOpacity
                   style={styles.reviewBtn}
                   onPress={() => handleCapture({ replaceExisting: true })}
@@ -512,7 +542,7 @@ export default function StaffOmrScannerScreen() {
                     setShowPreviewModal(false);
                     router.push({
                       pathname: '/staff/omr-review',
-                      params: { scanId: previewScan?.scanId },
+                      params: { scanId: previewScan?.scanId, examId:selectedExamId },
                     } as any);
                   }}
                 >

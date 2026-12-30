@@ -1,84 +1,208 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { View, Text, Pressable, ActivityIndicator, AppState, Platform } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { View, Text, Pressable, ActivityIndicator, AppState } from 'react-native';
 import NetInfo from '@react-native-community/netinfo';
+import { useIsFocused } from '@react-navigation/native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useAuth } from '../../src/hooks/useAuth';
 import { useTheme } from '../../src/hooks/useTheme';
 import LMSVideoModal from '../../src/components/lms/LMSVideoModal';
-import { resolveMedia, refreshMedia, setPendingMedia, enqueueMediaEvent, flushMediaEvents } from '../../src/features/media/client';
-import { tokenSchema, mediaError, type MediaPlaybackDescriptor, type MediaEvent } from '../../src/features/media/contracts';
+import {
+  resolveMedia,
+  refreshMedia,
+  setPendingMedia,
+  enqueueMediaEvent,
+  flushMediaEvents,
+} from '../../src/features/media/client';
+import { tokenSchema, mediaError, type MediaEvent } from '../../src/features/media/contracts';
+import { learnerScope, mediaVideo } from '../../src/features/media/lesson';
 import { recoveryDelay } from '../../src/features/media/playerState';
+
 export default function MediaLearning() {
-    const { token, scanContext } = useLocalSearchParams<{
-        token: string;
-        scanContext?: string;
-    }>(), { user, loading } = useAuth(), { theme, isDark } = useTheme(), router = useRouter(), [descriptor, setDescriptor] = useState<MediaPlaybackDescriptor | null>(null), [message, setMessage] = useState('Validating learning code…'), [error, setError] = useState(false), [retry, setRetry] = useState(0), lastFlush = useRef(0), last = useRef({ position: 0, watched: 0 }), session = useRef<MediaPlaybackDescriptor | null>(null);
-    session.current = descriptor;
-    const account = user?.userId || '';
-    useEffect(() => {
-        let cancelled = false;
-        if (loading)
-            return;
-        if (!tokenSchema.safeParse(token).success) {
-            setMessage(mediaError('INVALID_QR'));
-            setError(true);
-            return;
-        }
-        if (!user) {
-            void setPendingMedia(token).then(() => { if (!cancelled)
-                router.replace('/login'); });
-            return;
-        }
-        setError(false);
-        setMessage('Opening lesson…');
-        setDescriptor(null);
-        NetInfo.fetch().then(n => { if (!n.isConnected)
-            throw Error('offline'); return resolveMedia(token, scanContext === 'camera' ? 'camera' : 'deep-link'); }).then(d => { if (!cancelled) {
-            last.current = { position: d.progress.positionSeconds, watched: d.progress.watchedSeconds };
-            setDescriptor(d);
-            void enqueueMediaEvent(account, d, 'media_opened', last.current.position, last.current.watched).then(() => flushMediaEvents(account));
-        } }).catch(e => { if (!cancelled) {
-            setMessage(e.message === 'offline' ? "You're offline. Connect to continue this video." : mediaError(e.code));
-            setError(true);
-        } });
-        return () => { cancelled = true; };
-    }, [token, user?.userId, loading, retry]);
-    const telemetry = useCallback((event: MediaEvent, position: number, watched: number) => { const d = session.current; if (!d || !account)
-        return; last.current = { position, watched }; if (event === 'progress' && Date.now() - lastFlush.current < 15000)
-        return; lastFlush.current = Date.now(); void enqueueMediaEvent(account, d, event, position, watched).then(() => flushMediaEvents(account)).catch(() => { }); }, [account]);
-    const refresh = useCallback(async (forceAuthorization=true) => { const d = session.current; if (!d)
-        return; const next = await refreshMedia(d.sessionId); setDescriptor(previous=>!forceAuthorization&&previous?.sessionId===next.sessionId&&previous.playbackAuthorization.url&&Date.parse(previous.playbackAuthorization.expiresAt||'')>Date.now()+90000?{...next,playbackAuthorization:previous.playbackAuthorization}:next); }, []);
-    useEffect(() => { if (!descriptor)
-        return; let cancelled = false, timer: ReturnType<typeof setTimeout>; let attempt = 0; const renew = async () => { try {
-        const d = session.current;
-        if (!d || cancelled)
-            return;
-        await refresh(false);
-        if (!cancelled)
-            timer = setTimeout(renew, 60000);
+  const { token, scanContext } = useLocalSearchParams<{ token: string; scanContext?: string }>();
+  const { user, loading } = useAuth();
+  const focused = useIsFocused();
+  if (!tokenSchema.safeParse(token).success)
+    return (
+      <View style={{ padding: 24 }}>
+        <Text>Open Scan in SchoolIMS and scan the page again.</Text>
+      </View>
+    );
+  // A different scan or active learner always disposes the previous player and its event callbacks.
+  return !focused || loading ? null : (
+    <OpenPage key={token + ':' + learnerScope(user)} token={token} camera={scanContext === 'camera'} />
+  );
+}
+
+type Selection = Awaited<ReturnType<typeof resolveMedia>>;
+function OpenPage({ token, camera }: { token: string; camera: boolean }) {
+  const { user } = useAuth(),
+    { theme, isDark } = useTheme(),
+    router = useRouter();
+  const account = user?.userId || '';
+  const contextId = user?.portalContexts?.activeContextId ?? null;
+  const [selection, setSelection] = useState<Selection | null>(null);
+  const [error, setError] = useState(''),
+    [retry, setRetry] = useState(0);
+  const descriptor = selection && 'sessionId' in selection ? selection : null;
+  const lastFlush = useRef(0);
+  const close = () => (router.canGoBack() ? router.back() : router.replace('/Screen/lms'));
+  useEffect(() => {
+    let cancelled = false;
+    async function open() {
+      if (!tokenSchema.safeParse(token).success) {
+        setError(mediaError('INVALID_QR'));
+        return;
+      }
+      if (!account) {
+        await setPendingMedia(token);
+        if (!cancelled) router.replace('/login');
+        return;
+      }
+      const network = await NetInfo.fetch();
+      if (cancelled) return;
+      if (network.isConnected === false) {
+        setError("You're offline. Connect to continue this video.");
+        return;
+      }
+      const d = await resolveMedia(token, camera ? 'camera' : 'deep-link');
+      if (cancelled) return;
+      lastFlush.current = Date.now();
+      setSelection(d);
+      if ('sessionId' in d)
+        void enqueueMediaEvent(
+          account,
+          d,
+          'media_opened',
+          d.progress.positionSeconds,
+          d.progress.watchedSeconds,
+          contextId,
+        )
+          .then(() => flushMediaEvents(account))
+          .catch(() => {});
     }
-    catch (e) {
-        if (cancelled)
-            return;
-        if (['RESOURCE_REPLACED', 'RESOURCE_REVOKED', 'RESOURCE_UNAVAILABLE', 'NO_ACCESS', 'SESSION_EXPIRED', 'SESSION_NOT_FOUND', 'AUTH_REQUIRED'].includes((e as {
-            code?: string;
-        }).code || '')) {
-            setDescriptor(null);
-            setMessage(mediaError((e as {
-                code?: string;
-            }).code));
-            setError(true);
-            return;
+    void open().catch((e) => {
+      if (cancelled) return;
+      setError(mediaError(e.code));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [token, account, camera, retry, router, contextId]);
+
+  const telemetry = useCallback(
+    (event: MediaEvent, position: number, watched: number) => {
+      if (!descriptor || !account) return;
+      if (event === 'progress' && Date.now() - lastFlush.current < 15000) return;
+      lastFlush.current = Date.now();
+      void enqueueMediaEvent(account, descriptor, event, position, watched, contextId)
+        .then(() => flushMediaEvents(account))
+        .catch(() => {});
+    },
+    [descriptor, account, contextId],
+  );
+
+  const sessionId = descriptor?.sessionId;
+  const refresh = useCallback(
+    async (force = true) => {
+      if (!sessionId) return;
+      const next = await refreshMedia(sessionId);
+      setSelection((old) => {
+        if (
+          !old ||
+          !('sessionId' in old) ||
+          old.sessionId !== next.sessionId ||
+          old.sourceVersionId !== next.sourceVersionId
+        )
+          return old;
+        const auth = old.playbackAuthorization;
+        return !force && auth.url && Date.parse(auth.expiresAt || '') > Date.now() + 90000
+          ? { ...next, playbackAuthorization: auth }
+          : next;
+      });
+    },
+    [sessionId],
+  );
+  const expires = descriptor?.playbackAuthorization.expiresAt;
+  useEffect(() => {
+    if (!sessionId) return;
+    let cancelled = false,
+      timer: ReturnType<typeof setTimeout>,
+      attempt = 0;
+    async function renew() {
+      try {
+        await refresh(false);
+        attempt = 0;
+        if (!cancelled) timer = setTimeout(renew, 60000);
+      } catch (e) {
+        if (cancelled) return;
+        const { code, status } = e as { code?: string; status?: number };
+        if (status && [401, 403, 404, 409, 410].includes(status)) {
+          setSelection(null);
+          setError(mediaError(code));
+          return;
         }
-        setMessage('Connection interrupted. Reconnecting…');
         timer = setTimeout(renew, recoveryDelay(attempt++));
-    } }; timer = setTimeout(renew, descriptor.playbackAuthorization.expiresAt ? Math.min(60000, Math.max(1000, Date.parse(descriptor.playbackAuthorization.expiresAt) - Date.now() - 60000)) : 60000); return () => { cancelled = true; clearTimeout(timer); }; }, [descriptor?.sessionId, descriptor?.playbackAuthorization.expiresAt, refresh]);
-    useEffect(() => { const sub = AppState.addEventListener('change', state => { if (state !== 'active')
-        telemetry('playback_paused', last.current.position, last.current.watched);
-    else
-        void flushMediaEvents(account); }); const unsub = NetInfo.addEventListener(state => { if (state.isConnected)
-        void flushMediaEvents(account); }); return () => { sub.remove(); unsub(); }; }, [account, telemetry]);
-    const material = useMemo(() => descriptor ? { id: `media:${account}:${descriptor.sourceVersionId}`, title: descriptor.title, course_title: descriptor.metadata.curriculum?.[0] ? `${descriptor.metadata.curriculum[0].subject} · ${descriptor.metadata.curriculum[0].chapter}` : 'NEX MAXX Media', teacher_name: 'From your NEX MAXX Book', content_url: descriptor.playbackMode === 'youtube' ? `https://www.youtube.com/watch?v=${descriptor.playbackAuthorization.videoId}` : '', playback: descriptor } : null, [descriptor, account]);
-    const close = () => { telemetry('playback_paused', last.current.position, last.current.watched); setDescriptor(null); router.replace('/Screen/lms'); };
-    return <View style={{ flex: 1, padding: 24, justifyContent: 'center', backgroundColor: theme.colors.background }}>{!descriptor && <><Text style={{ fontSize: 24, fontWeight: '700', color: theme.colors.textPrimary, marginBottom: 16 }}>NEX MAXX Media</Text><Text accessibilityLiveRegion="polite" style={{ color: theme.colors.textSecondary, lineHeight: 24 }}>{message}</Text>{!error ? <ActivityIndicator style={{ margin: 24 }} color={theme.colors.primary}/> : <Pressable accessibilityRole="button" onPress={() => setRetry(retry + 1)} style={{ padding: 16, minHeight: 48 }}><Text style={{ color: theme.colors.primary }}>Retry</Text></Pressable>}<Pressable accessibilityRole="button" onPress={() => router.back()} style={{ padding: 16, minHeight: 48 }}><Text style={{ color: theme.colors.primary }}>Back</Text></Pressable></>}<LMSVideoModal visible={!!descriptor} material={material} theme={theme} isDark={isDark} onClose={close} onProgressUpdated={() => { }} onMediaEvent={telemetry} onRefreshAuthorization={refresh}/></View>;
+      }
+    }
+    timer = setTimeout(
+      renew,
+      expires ? Math.min(60000, Math.max(1000, Date.parse(expires) - Date.now() - 60000)) : 60000,
+    );
+    const flush = () => void flushMediaEvents(account).catch(() => {});
+    const sub = AppState.addEventListener('change', (s) => {
+      if (s === 'active') flush();
+    });
+    const unsub = NetInfo.addEventListener((n) => {
+      if (n.isConnected) flush();
+    });
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      sub.remove();
+      unsub();
+    };
+  }, [sessionId, expires, account, refresh]);
+
+  if (selection) {
+    const material = mediaVideo(selection, account);
+    return (
+      <LMSVideoModal
+        key={sessionId || material?.id}
+        visible
+        material={material}
+        theme={theme}
+        isDark={isDark}
+        onClose={close}
+        onProgressUpdated={() => {}}
+        onMediaEvent={telemetry}
+        onRefreshAuthorization={refresh}
+      />
+    );
+  }
+  return (
+    <View
+      style={{ flex: 1, padding: 24, justifyContent: 'center', backgroundColor: theme.colors.background }}
+    >
+      <Text accessibilityLiveRegion="polite" style={{ color: theme.colors.textPrimary, fontSize: 18 }}>
+        {error || 'Opening lesson…'}
+      </Text>
+      {!error ? (
+        <ActivityIndicator style={{ margin: 24 }} color={theme.colors.primary} />
+      ) : (
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => {
+            setError('');
+            setRetry((n) => n + 1);
+          }}
+          style={{ padding: 16 }}
+        >
+          <Text style={{ color: theme.colors.primary }}>Retry</Text>
+        </Pressable>
+      )}
+      <Pressable accessibilityRole="button" onPress={close} style={{ padding: 16 }}>
+        <Text style={{ color: theme.colors.primary }}>Back</Text>
+      </Pressable>
+    </View>
+  );
 }

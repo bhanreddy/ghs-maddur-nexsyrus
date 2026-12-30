@@ -297,3 +297,21 @@ export function getDashboardTokens(theme: SchoolTheme, isDark: boolean): Dashboa
     },
   };
 }
+
+/** Driver controls share the school palette. White on the go/stop fills
+ * stays legible even when a school uses a very light accent. */
+export function getDriverTokens(theme: SchoolTheme, dark: boolean) {
+  const { colors, radii, typography, shadows } = getDashboardTokens(theme, dark);
+  return {
+    dark, radii, sizes: typography.sizes, spacing: theme.spacing, shadow: shadows.card,
+    canvas: colors.canvas, surface: colors.surface, line: colors.surfaceBorder,
+    ink: colors.textPrimary, muted: colors.textMuted,
+    accent: theme.colors.primary, soft: dark ? accountsPalette.nightSelected : colors.brand.primarySoft,
+    selected: dark ? accountsPalette.nightSelected : accountsPalette.selected,
+    go: '#087653', stop: '#B4263E', white: '#FFFFFF',
+    good: dark ? '#71E5BD' : '#086346', goodSoft: dark ? '#143B35' : '#E1F5EC',
+    danger: dark ? '#FFA7B2' : '#AF213B', dangerSoft: dark ? '#462632' : '#FFEBEF',
+    warning: dark ? '#FFD896' : '#854605', warnSoft: dark ? '#423221' : '#FFF1D6',
+    busPaper: dark ? '#332A33' : '#FFF3DA', scrim: 'rgba(15, 10, 25, 0.48)',
+  };
+}

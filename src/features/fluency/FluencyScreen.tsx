@@ -9,7 +9,8 @@ import LogoLoader from '../../components/LogoLoader';
 import {showAlert} from '../../components/CustomAlert';
 import { useAuth } from '../../hooks/useAuth';
 import { useStudentQuery } from '../../hooks/useStudentQuery';
-import { useFeatureGuard } from '../../hooks/useFeatures';
+import { useRouter } from 'expo-router';
+import { useFeatureGuard, useFeatures } from '../../hooks/useFeatures';
 import { useTheme } from '../../hooks/useTheme';
 import { CONFIG } from './core/config';
 import { normalize, paginate } from './core/text';
@@ -17,6 +18,7 @@ import { tapReport } from './core/tap';
 import { sourceDrills } from './core/drills';
 import { TOPIC_DRAFTS } from './core/topics';
 import { createLocalStore, hasOfflineLease } from './application/localStore';
+import { readingQueue } from './application/readingQueue';
 import { fluencyClient } from './application/client';
 import type { Bootstrap, Draft, LocalState, Passage, SavedResult, Scope } from './application/contracts';
 import {createNativeSpeech} from './platform/nativeSpeech';
@@ -55,6 +57,9 @@ function MicrophoneFeedback({readLevel,running}:{readLevel:()=>number;running:bo
   return <Text style={{color:theme.colors.textSecondary,fontSize:14}}>{running?`Microphone signal: ${Math.round(level*100)}%`:'Microphone paused'}</Text>;
 }
 function Workspace({scope}:{scope:Scope}) {
+  const router=useRouter();
+  const {isRouteEnabled}=useFeatures();
+  const [voiceReady,setVoiceReady]=useState<boolean|null>(null);
   const {theme}=useTheme(),current=useRef<Scope|null>(scope);current.current=scope;
   const store=useMemo(()=>createLocalStore(AsyncStorage,scope,()=>current.current),[scope]);
   const client=useMemo(()=>fluencyClient(scope),[scope]);
@@ -187,9 +192,17 @@ function Workspace({scope}:{scope:Scope}) {
     }catch(error){await controller.dispose();capture.current=null;setAutomatic(false);throw error;}
   }
   async function finishAutomaticTimer(){if(capture.current&&live.current){pause();setError('Talk target reached. Finish to process your recording.');await capture.current.pause();}}
+  // QR receipts stay in SecureStore until sent. Only display server history in this workspace.
+  const [readingHistory,setReadingHistory]=useState<SavedResult[]>([]);
+  const history=[...readingHistory,...(local?.history??[])].sort((a,b)=>b.endedAt.localeCompare(a.endedAt));
   async function loadHistory(before?:{at:string;id:string}){
     const remote=await client.history(before);if(!live.current)return;
-    setHistoryCursor(remote.next);setLocal(await store.update(s=>({...s,history:[...new Map([...s.history,...remote.items.map(i=>i.result)].map(r=>[r.clientSessionId,r])).values()].sort((a,b)=>b.endedAt.localeCompare(a.endedAt)).slice(0,100)})));
+    const results=remote.items.map(i=>i.result);
+    const merge=(current:SavedResult[],next:SavedResult[])=>[...new Map([...current,...next].map(r=>[r.clientSessionId,r])).values()]
+      .sort((a,b)=>b.endedAt.localeCompare(a.endedAt)).slice(0,100);
+    setReadingHistory(prev=>merge(before?prev:[],results.filter(r=>r.capabilityProfile==='nexy-tap')));
+    setHistoryCursor(remote.next);
+    setLocal(await store.update(s=>({...s,history:merge(s.history,results.filter(r=>r.capabilityProfile!=='nexy-tap'))})));
   }
   async function loadTexts(before?:{at:string;id:string}){
     lease();const saved=await client.texts(before);if(!live.current)return;
@@ -203,12 +216,19 @@ function Workspace({scope}:{scope:Scope}) {
       {!!error&&<Text accessibilityRole="alert" style={{...textStyle,color:theme.colors.danger}}>{error}</Text>}
       {countdown!==null&&<Text accessibilityLiveRegion="assertive" style={{...textStyle,fontSize:48,lineHeight:60,fontWeight:'700'}}>{countdown}</Text>}
       {!bootstrap&&button('Retry access check',()=>void request(async()=>{const b=await client.bootstrap();if(b.studentId!==scope.childId||b.schoolId!==scope.schoolId||b.configVersion!==CONFIG.version||(b.configuration&&JSON.stringify(b.configuration)!==JSON.stringify(CONFIG)))throw new Error('Practice identity or configuration mismatch');setBootstrap(b);setLocal(await store.update(s=>({...s,bootstrap:b,consent:b.consent??null})));}))}
-      {!bootstrap&&button('Clear cached practice',()=>void confirmChange('Clear cached practice?','This removes saved practice and pending sync from this device.',async()=>{await store.clear();setLocal(null);setError('Device practice data cleared. Retry access to continue.');}))}
+      {!bootstrap&&button('Clear cached practice',()=>void confirmChange('Clear cached practice?','This removes saved practice and pending sync from this device.',async()=>{await readingQueue({...scope,child:scope.childId}).clear();await store.clear();setLocal(null);setError('Device practice data cleared. Retry access to continue.');}))}
       {bootstrap&&stage==='hub'&&<>
         <View style={card}><Text style={{...textStyle,fontWeight:'700'}}>Choose practice</Text>
           <View style={{flexDirection:'row',flexWrap:'wrap',gap:8}}>{(['textbook','my-text','talk','tap'] as const).map(m=>button(m==='my-text'?'My Text':m==='tap'?'Tap-along':m==='talk'?'Talk':'Textbook',()=>{setMode(m);setPassage(null);setSource('');setTextId(Crypto.randomUUID());setError('');},false,mode===m?'primary':'secondary'))}</View>
           <Text style={textStyle}>Parent Tap-along records parent-reported progress and timing. It does not measure reading accuracy or pronunciation.</Text>
         </View>
+        {mode==='textbook'&&isRouteEnabled('/learning/scan')&&<View style={card}>
+          <Text style={{...textStyle,fontWeight:'700'}}>Read with Nexy</Text>
+          <Text style={textStyle}>Scan your English workbook. Listen together and mark each phrase as your child reads aloud. The microphone stays off.</Text>
+          {button('Check offline English voice',()=>void request(async()=>setVoiceReady(!!(await androidAnswerVoice.available('en-IN')))))}
+          {voiceReady!==null&&<Text accessibilityLiveRegion="polite" style={textStyle}>{voiceReady?'An offline English voice is ready.':'Read together or use a recorded example if the book includes one. On Android, install English voice data in your text-to-speech settings, then check again.'}</Text>}
+          {button('Open Scan',()=>router.push('/learning/scan' as never))}
+        </View>}
         {mode==='textbook'&&<View style={card}><Text style={textStyle}>Select an assigned chapter</Text>
           {bootstrap.chapters.length?bootstrap.chapters.map(ch=>button(`${ch.subject} · ${ch.title}`,()=>void request(()=>chooseChapter(ch.id)))):<Text style={textStyle}>No assigned chapters were found. Use My Text or ask your school to publish passages.</Text>}
           {passages.map(p=>button(p.title,()=>{setPassage(p);setSource(p.text);} ))}
@@ -240,17 +260,17 @@ function Workspace({scope}:{scope:Scope}) {
         <View style={card}><Text style={textStyle}>Saved to account</Text>{button('Load account texts',()=>void request(()=>loadTexts()))}
           {accountTexts.map(t=><View key={t.id} style={{gap:8}}>{button(t.text_content.slice(0,50),()=>{setTextId(t.id);setSource(t.text_content);setMode('my-text');setPassage(null);})}
             {button('Delete account text',()=>void confirmChange('Delete account text?','This queues permanent deletion of this saved account passage.',async()=>{setLocal(await store.enqueue({id:Crypto.randomUUID(),kind:'delete-text',payload:{id:t.id}}));setAccountTexts(list=>list.filter(item=>item.id!==t.id));}))}</View>)}
-          {button('Revoke microphone consent and clear account results',()=>void confirmChange('Revoke consent and delete results?','This stops capture, revokes microphone consent and deletes account results for this child. You must be online.',async()=>{await capture.current?.dispose();await client.revokeConsent();setLocal(await store.update(s=>({...s,consent:null,history:[],queue:s.queue.filter(q=>q.kind!=='session')})));}))}
+          {button('Revoke microphone consent and clear account results',()=>void confirmChange('Revoke consent and delete results?','This stops capture, revokes microphone consent and deletes account results for this child. You must be online.',async()=>{await capture.current?.dispose();await client.revokeConsent();setReadingHistory([]);await readingQueue({...scope,child:scope.childId}).clear();setLocal(await store.update(s=>({...s,consent:null,history:[],queue:s.queue.filter(q=>q.kind!=='session')})));}))}
           {textCursor&&button('Load more account texts',()=>void request(()=>loadTexts(textCursor)))}
         </View>
-        <View style={card}><Text style={{...textStyle,fontWeight:'700'}}>Recent practice</Text>{!local?.history.length&&<Text style={textStyle}>No practice results yet.</Text>}
-          {local?.history.map(h=><View key={h.clientSessionId} style={{gap:8}}><Text style={textStyle}>{new Date(h.endedAt).toLocaleString()} · {h.mode==='tap'?`Parent progress ${h.metrics.parentProgress?.value??'unavailable'}%`:h.mode==='talk'?`Recognized word variety ${h.metrics.variety?.value??'unavailable'}`:`Recognized accuracy ${h.metrics.accuracy?.value??'unavailable'}%`}</Text>
-            {button('View report',()=>{setMarked([]);setReadingResult(null);setTips([]);setTranscriptTokens([]);setResult(h);setStage('result');})}{button('Delete result',()=>void confirmChange('Delete this result?','This removes the device result and queues account deletion. It cannot be recovered after sync.',async()=>{setLocal(await store.enqueue({id:Crypto.randomUUID(),kind:'delete-session',payload:{id:h.clientSessionId}}));}))}</View>)}
-          <Text style={textStyle}>{local?.queue.length??0} changes waiting to sync. Network errors keep them on this account.</Text>
-          {button('Sync pending changes',()=>void request(async()=>{setLocal(await store.sync(client.send));await loadHistory();}))}
+        <View style={card}><Text style={{...textStyle,fontWeight:'700'}}>Recent practice</Text>{!history.length&&<Text style={textStyle}>No practice results yet.</Text>}
+          {history.map(h=><View key={h.clientSessionId} style={{gap:8}}><Text style={textStyle}>{new Date(h.endedAt).toLocaleString()} · {h.mode==='tap'?h.capabilityProfile==='nexy-tap'?`Read with Nexy · ${h.metrics.reached?.value} of ${h.metrics.total?.value} phrases marked`:`Parent progress ${h.metrics.parentProgress?.value??'unavailable'}%`:h.mode==='talk'?`Recognized word variety ${h.metrics.variety?.value??'unavailable'}`:`Recognized accuracy ${h.metrics.accuracy?.value??'unavailable'}%`}</Text>
+            {button('View report',()=>{setMarked([]);setReadingResult(null);setTips([]);setTranscriptTokens([]);setResult(h);setStage('result');})}{button('Delete result',()=>void confirmChange('Delete this result?','This removes the device result and queues account deletion. It cannot be recovered after sync.',async()=>{setLocal(await store.enqueue({id:Crypto.randomUUID(),kind:'delete-session',payload:{id:h.clientSessionId}}));setReadingHistory(prev=>prev.filter(r=>r.clientSessionId!==h.clientSessionId));}))}</View>)}
+          <Text style={textStyle}>Sync to load private Read with Nexy history and send pending practice for this child.</Text>
+          {button('Sync pending changes',()=>void request(async()=>{const state=await readingQueue({...scope,child:scope.childId}).flush();if(state==='denied'){setReadingHistory([]);throw Error('Reading access changed. Check the selected child.');}setLocal(await store.sync(client.send));await loadHistory();if(state==='pending')setError('Some Read with Nexy results are waiting to sync.');}))}
           {historyCursor&&button('Load older account results',()=>void request(()=>loadHistory(historyCursor)))}
           <Text style={textStyle}>Clearing device data discards pending sync. Already-synced account data remains until you delete it.</Text>
-          {button('Clear device data',()=>void confirmChange('Clear device data?','Saved passages, results, drafts and pending sync for this child will be removed from this device.',async()=>{await store.clear();setLocal(null);setBootstrap(null);setSource('');setPassage(null);setError('Device data cleared. Recheck access to continue.');}))}
+          {button('Clear device data',()=>void confirmChange('Clear device data?','Saved passages, results, drafts and pending sync for this child will be removed from this device.',async()=>{await readingQueue({...scope,child:scope.childId}).clear();await store.clear();setReadingHistory([]);setLocal(null);setBootstrap(null);setSource('');setPassage(null);setError('Device data cleared. Recheck access to continue.');}))}
         </View>
       </>}
       {bootstrap&&stage==='reader'&&(activePage||mode==='talk')&&<View style={card}>
@@ -267,7 +287,7 @@ function Workspace({scope}:{scope:Scope}) {
         {button('Cancel practice',()=>void request(async()=>{pause();if(talkStop.current)clearTimeout(talkStop.current);await capture.current?.dispose();capture.current=null;setStage('hub');}))}
       </View>}
       {stage==='result'&&result&&<View style={card}><Text style={{...textStyle,fontSize:22,fontWeight:'700'}}>{result.mode==='tap'?'Parent Tap-along report':'Offline recognition report'}</Text>
-        {Object.entries(result.metrics).map(([name,m])=><Text key={name} style={textStyle}>{({parentProgress:'Parent-reported progress',readingElapsed:'Reading elapsed time',parentOmissions:'Parent-marked omissions',parentRepetitions:'Parent-marked repetitions',correct:'Clear recognized units',uncertain:'Uncertain units',substitutions:'Substituted units',deletions:'Interior missed units',insertions:'Inserted units (includes repetitions)',repetitions:'Repeated units',selfCorrections:'Sorry correction cues (text pattern)',attempted:'Attempted reference units',total:'Total reference units',spoken:'Recognized spoken units',accuracy:'Recognized-text accuracy',completion:'Attempted completion',wcpm:'Correct recognized units/min'} as Record<string,string>)[name]??name}: {m.value??`Unavailable (${m.reason})`} {m.unit} · {m.quality}</Text>)}
+        {Object.entries(result.metrics).map(([name,m])=><Text key={name} style={textStyle}>{(result.capabilityProfile==='nexy-tap' ? ({reached:'Phrases marked',total:'Phrases in your turn'} as Record<string,string>)[name] : undefined)??({parentProgress:'Parent-reported progress',readingElapsed:'Reading elapsed time',parentOmissions:'Parent-marked omissions',parentRepetitions:'Parent-marked repetitions',correct:'Clear recognized units',uncertain:'Uncertain units',substitutions:'Substituted units',deletions:'Interior missed units',insertions:'Inserted units (includes repetitions)',repetitions:'Repeated units',selfCorrections:'Sorry correction cues (text pattern)',attempted:'Attempted reference units',total:'Total reference units',spoken:'Recognized spoken units',accuracy:'Recognized-text accuracy',completion:'Attempted completion',wcpm:'Correct recognized units/min'} as Record<string,string>)[name]??name}: {m.value??`Unavailable (${m.reason})`} {m.unit} · {m.quality}</Text>)}
         <Text style={textStyle}>{result.mode==='tap'?'Accuracy, acoustic pauses and pronunciation: unavailable. These results are parent reported and are not exam evidence.':'Text matching estimates recognition accuracy. Missing acoustic components stay unavailable; pronunciation is unvalidated and excluded. Child-speech quality has not been calibrated. Results are not exam evidence.'}</Text>
         {readingResult&&tips.map(tip=><Text key={tip.ruleId} style={textStyle}>{tip.text} {tip.exercise}</Text>)}
         {readingResult&&<View style={{gap:8}}><Text style={{...textStyle,fontWeight:'700'}}>Word observations · Clear means recognized text match</Text>
@@ -276,7 +296,7 @@ function Workspace({scope}:{scope:Scope}) {
           </Text>)}
           <View style={styles.row}>{observationOffset>0&&button('Previous observations',()=>setObservationOffset(n=>Math.max(0,n-50)))}{observationOffset+50<readingResult.observations.length&&button('More observations',()=>setObservationOffset(n=>n+50))}</View>
         </View>}
-        {(()=>{const key=result.mode==='tap'?'parentProgress':result.mode==='talk'?'variety':'accuracy';const previous=result.contentId?local?.history.find(h=>h.clientSessionId!==result.clientSessionId&&h.endedAt<result.endedAt&&h.contentId===result.contentId&&h.contentVersion===result.contentVersion&&h.configVersion===result.configVersion&&h.grade===result.grade&&h.mode===result.mode&&h.capabilityProfile===result.capabilityProfile&&h.engineVersion===result.engineVersion&&h.modelVersion===result.modelVersion&&h.metrics[key]?.quality===result.metrics[key]?.quality):null;
+        {(()=>{const key=result.mode==='tap'?'parentProgress':result.mode==='talk'?'variety':'accuracy';const previous=result.contentId?history.find(h=>h.clientSessionId!==result.clientSessionId&&h.endedAt<result.endedAt&&h.contentId===result.contentId&&h.contentVersion===result.contentVersion&&h.configVersion===result.configVersion&&h.grade===result.grade&&h.mode===result.mode&&h.capabilityProfile===result.capabilityProfile&&h.engineVersion===result.engineVersion&&h.modelVersion===result.modelVersion&&h.metrics[key]?.quality===result.metrics[key]?.quality):null;
           const now=result.metrics[key]?.value,before=previous?.metrics[key]?.value;
           return now!=null&&before!=null?<Text style={textStyle}>Same-passage comparison: {result.mode==='tap'?'parent-reported progress':result.mode==='talk'?'recognized-word variety':'recognized-text accuracy'} changed by {Math.round((now-before)*100)/100} percentage points. Pronunciation improvement is not inferred.</Text>:<Text style={textStyle}>No compatible previous attempt is available for comparison.</Text>;})()}
         {sourceDrills(source,marked,CONFIG,result.mode==='tap'?'parent-marked':'recognized-text-observation').map(d=><View key={d.index}><Text style={textStyle}>Practise together: {d.word}</Text><Text style={textStyle}>{d.sentence}</Text>{button(`Listen to ${d.word}`,()=>void request(()=>listen(d.sentence)))}</View>)}

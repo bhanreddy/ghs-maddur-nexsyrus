@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { OpenTextbook } from '../../src/features/textbook/OpenTextbook';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -11,9 +12,9 @@ import {
   TextInput,
   Alert
 } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useAuth } from '../../src/hooks/useAuth';
 import NetInfo from '@react-native-community/netinfo';
-import { Ionicons, MaterialIcons, FontAwesome5 } from '@expo/vector-icons';
+import { Ionicons } from '@expo/vector-icons';
 import StaffHeader from '../../src/components/StaffHeader';
 import { AcademicPlannerService } from '../../src/services/academicPlannerService';
 import { academicProgressQueue } from '../../src/services/academicProgressQueue';
@@ -31,6 +32,7 @@ type TabSection =
   | 'RECOVERY';
 
 interface Assignment {
+  classSectionId: string;
   classId: string;
   className: string;
   sectionId: string;
@@ -43,7 +45,15 @@ interface Assignment {
 }
 
 export default function StaffAcademicsScreen() {
-  const router = useRouter();
+  const { user, schoolId, role } = useAuth();
+  return <AcademicWorkspace key={`${schoolId}:${user?.userId || user?.id}:${role}`} />;
+}
+
+const percent = (value?: number | null) => value == null ? 'No data' : `${value}%`;
+function AcademicWorkspace() {
+  const request = useRef(0);
+  const [loadError, setLoadError] = useState('');
+
   const { isDark } = useTheme();
   const styles = useMemo(() => getStyles(isDark), [isDark]);
 
@@ -65,7 +75,6 @@ export default function StaffAcademicsScreen() {
   // Teacher notes modal
   const [noteModalVisible, setNoteModalVisible] = useState(false);
   const [noteText, setNoteText] = useState('');
-  const [pendingAction, setPendingAction] = useState<string | null>(null);
 
   // Offline status
   const [isOffline, setIsOffline] = useState(false);
@@ -73,99 +82,88 @@ export default function StaffAcademicsScreen() {
   // Check network connectivity
   useEffect(() => {
     const unsubscribe = NetInfo.addEventListener((state) => {
-      setIsOffline(!state.isConnected);
+      setIsOffline(state.isConnected === false);
+      if (state.isConnected) void academicProgressQueue.flush().catch(() => {
+        setLoadError('Pending progress could not be synced. Reconnect and retry.');
+      });
     });
     return () => unsubscribe();
   }, []);
 
-  // 1. Initial Load: Context & Assignments
-  const loadContext = useCallback(async () => {
+  const loadWorkspaceData = useCallback(async (assn: Assignment) => {
+    const token = ++request.current;
+    setOverview(null);
+    setRecovery(null);
+    setCurriculum(null);
+    setLoadError('');
+    setNoteModalVisible(false);
+    setNoteText('');
+    const scope = { classId: assn.classId, sectionId: assn.sectionId, subjectId: assn.subjectId };
+    const [ov, curr, rec] = await Promise.allSettled([
+      AcademicPlannerService.getStaffOverview(scope),
+      assn.curriculumId ? AcademicPlannerService.getEffectiveCurriculum({ ...scope, curriculumId: assn.curriculumId }) : null,
+      assn.academicPlanId ? AcademicPlannerService.getPlanRecovery(assn.academicPlanId) : null,
+    ]);
+    if (token !== request.current) return;
+    if (ov.status === 'fulfilled') setOverview(ov.value);
+    if (curr.status === 'fulfilled') setCurriculum(curr.value);
+    if (rec.status === 'fulfilled') setRecovery(rec.value);
+    if ([ov, curr, rec].some(r => r.status === 'rejected')) setLoadError('Some records could not be loaded. Pull down to retry.');
+  }, []);
+
+  const loadContext = useCallback(async (preferred?: Assignment | null) => {
+    const token = ++request.current;
+    setLoading(true);
+    setContext(null);
+    setAssignments([]);
+    setSelectedAssignment(null);
+    setCurriculum(null);
+    setOverview(null);
+    setRecovery(null);
     try {
-      setLoading(true);
-      await academicProgressQueue.flush();
-      const res = await AcademicPlannerService.getStaffContext();
-      if (res) {
-        setContext(res);
-        const assns: Assignment[] = res.assignments || [];
-        setAssignments(assns);
-        // Default to Grade 5-A Mathematics if present, else first
-        const defaultAssn =
-          assns.find((a) => a.className === '5' && a.subjectName === 'Mathematics') ||
-          assns[0] ||
-          null;
-        setSelectedAssignment(defaultAssn);
-        if (defaultAssn) {
-          await loadWorkspaceData(defaultAssn);
-        }
+      const network = await NetInfo.fetch?.();
+      if (network?.isConnected === false || network?.isInternetReachable === false) {
+        setLoadError('Offline. Open a downloaded textbook to continue.');
+        return;
       }
-    } catch (err: any) {
-      console.error('Failed to load staff context:', err);
+      const res = await AcademicPlannerService.getStaffContext();
+      if (token !== request.current) return;
+      const rows: Assignment[] = res?.assignments ?? [];
+      const selection = rows.find(row => row.classSectionId === preferred?.classSectionId && row.subjectId === preferred?.subjectId) ?? rows[0];
+      setContext(res);
+      setAssignments(rows);
+      setSelectedAssignment(selection ?? null);
+      if (selection) await loadWorkspaceData(selection);
+      else setLoadError('No active teaching assignments.');
+    } catch {
+      setLoadError('Academic assignments are unavailable. Pull down to retry.');
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [loadWorkspaceData]);
 
-  // 2. Load all workspace data for active assignment
-  const loadWorkspaceData = useCallback(async (assn: Assignment) => {
-    try {
-      const [ovRes, currRes] = await Promise.all([
-        AcademicPlannerService.getStaffOverview({
-          classId: assn.classId,
-          sectionId: assn.sectionId,
-          subjectId: assn.subjectId,
-          date: '2026-09-24'
-        }),
-        AcademicPlannerService.getEffectiveCurriculum({
-          curriculumId: assn.curriculumId || undefined,
-          curriculumVersionId: assn.curriculumVersionId || undefined,
-          classId: assn.classId,
-          sectionId: assn.sectionId,
-          subjectId: assn.subjectId
-        })
-      ]);
-
-      setOverview(ovRes);
-      setCurriculum(currRes);
-
-      if (assn.academicPlanId || ovRes?.academicContext?.planId) {
-        const planId = assn.academicPlanId || ovRes?.academicContext?.planId;
-        const recRes = await AcademicPlannerService.getPlanRecovery(planId).catch(() => null);
-        setRecovery(recRes);
-      }
-    } catch (err: any) {
-      console.error('Failed to load workspace data:', err);
-    }
-  }, []);
-
-  useEffect(() => {
-    loadContext();
-  }, [loadContext]);
-
-  // Handle refresh
+  useEffect(() => { void loadContext(); }, [loadContext]);
   const onRefresh = async () => {
     setRefreshing(true);
-    if (selectedAssignment) {
-      await loadWorkspaceData(selectedAssignment);
-    } else {
-      await loadContext();
-    }
-    setRefreshing(false);
+    try {
+      await loadContext(selectedAssignment);
+    } finally { setRefreshing(false); }
   };
 
-  // Switch context handler
   const handleSelectAssignment = (assn: Assignment) => {
+    if (actionBusy) return;
     Haptics.selectionAsync();
     setSelectedAssignment(assn);
     setContextModalVisible(false);
-    loadWorkspaceData(assn);
+    void loadWorkspaceData(assn);
   };
 
   // Execution Action Handler
   const handleExecuteAction = async (action: 'COMPLETED' | 'PARTIALLY_COMPLETED' | 'CONTINUE_NEXT_PERIOD' | 'SKIPPED', note?: string) => {
-    const planId = overview?.academicContext?.planId || selectedAssignment?.academicPlanId;
+    const planId = overview?.today?.planId;
     const planItemId = overview?.whatAmITeachingToday?.planItemId || overview?.today?.planItemId;
 
-    if (!planId || !planItemId) {
+    if (actionBusy || !context?.permissions?.progressRecord || !overview?.today?.canComplete || !planId || !planItemId) {
       Alert.alert('No Scheduled Lesson', 'No active scheduled lesson item was found to execute.');
       return;
     }
@@ -175,7 +173,7 @@ export default function StaffAcademicsScreen() {
 
     const payload = {
       planId,
-      planItemId,
+      planItemId, notes: note,
       action: action === 'COMPLETED' ? ('MARK_COMPLETED' as const) : action,
     };
 
@@ -203,7 +201,6 @@ export default function StaffAcademicsScreen() {
       setActionBusy(false);
       setNoteModalVisible(false);
       setNoteText('');
-      setPendingAction(null);
     }
   };
 
@@ -230,6 +227,7 @@ export default function StaffAcademicsScreen() {
 
   const today = overview?.whatAmITeachingToday || overview?.today;
   const progress = overview?.amIAheadOrBehind || overview?.academicProgress;
+  const canRecord = !!(today?.canComplete && today.planId && today.planItemId && context?.permissions?.progressRecord);
   const schedule = overview?.thisWeekSchedule || overview?.thisWeek || [];
   const next = overview?.whatShouldHappenNext;
   const recoveryAlert = overview?.recoveryAlert || next?.recoveryAlert;
@@ -256,8 +254,7 @@ export default function StaffAcademicsScreen() {
           <View style={styles.contextInfo}>
             <Text style={styles.contextKicker}>ACADEMIC SCOPE</Text>
             <Text style={styles.contextValue}>
-              Grade {selectedAssignment?.className || '5'}-{selectedAssignment?.sectionName || 'A'} •{' '}
-              {selectedAssignment?.subjectName || 'Mathematics'} • Term 1
+              {selectedAssignment ? `${selectedAssignment.className}-${selectedAssignment.sectionName} · ${selectedAssignment.subjectName}` : 'No assignment'}
             </Text>
           </View>
           <View style={styles.contextSwitchBadge}>
@@ -305,6 +302,8 @@ export default function StaffAcademicsScreen() {
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
       >
         {/* ══════════════════════════════════════════════════════════════ */}
+        <OpenTextbook section={selectedAssignment?.classSectionId} subject={selectedAssignment?.subjectId} />
+        {!!loadError && <Text accessibilityRole="alert" style={styles.mutedText}>{loadError}</Text>}
         {/* 1. OVERVIEW SECTION (4 Core Questions)                        */}
         {/* ══════════════════════════════════════════════════════════════ */}
         {activeTab === 'OVERVIEW' && (
@@ -316,23 +315,23 @@ export default function StaffAcademicsScreen() {
                 <Text style={styles.cardTitle}>1. What should I teach?</Text>
               </View>
               <Text style={styles.scopePath}>
-                {overview?.whatShouldITeach?.className || 'Grade 5'} • Section{' '}
-                {overview?.whatShouldITeach?.sectionName || 'A'} •{' '}
-                {overview?.whatShouldITeach?.subjectName || 'Mathematics'}
+                {overview?.whatShouldITeach?.className ?? 'No data'} • Section{' '}
+                {overview?.whatShouldITeach?.sectionName ?? 'No data'} •{' '}
+                {overview?.whatShouldITeach?.subjectName ?? 'No data'}
               </Text>
               <View style={styles.curriculumHierarchyBadge}>
                 <Text style={styles.unitHighlight}>
-                  {overview?.whatShouldITeach?.unitTitle || 'Unit 2 — Fractions'}
+                  {overview?.whatShouldITeach?.unitTitle ?? 'No data'}
                 </Text>
                 <Ionicons name="arrow-forward" size={14} color="#64748B" />
                 <Text style={styles.chapterHighlight}>
-                  {overview?.whatShouldITeach?.chapterTitle || 'Chapter 3 — Understanding Fractions'}
+                  {overview?.whatShouldITeach?.chapterTitle ?? 'No data'}
                 </Text>
               </View>
               <Text style={styles.lessonFocus}>
                 Current Unit Focus:{' '}
                 <Text style={styles.boldText}>
-                  {today?.lessonTitle || 'Comparing Fractions'}
+                  {today?.lessonTitle ?? 'No data'}
                 </Text>
               </Text>
             </View>
@@ -343,22 +342,21 @@ export default function StaffAcademicsScreen() {
                 <Ionicons name="time-outline" size={20} color="#059669" />
                 <Text style={styles.cardTitle}>2. What am I teaching today?</Text>
                 <View style={styles.periodBadge}>
-                  <Text style={styles.periodBadgeText}>Period {today?.period || 2}</Text>
+                  <Text style={styles.periodBadgeText}>Period {today?.period ?? '—'}</Text>
                 </View>
               </View>
-              <Text style={styles.todayTime}>{today?.time || '09:45 – 10:25'}</Text>
-              <Text style={styles.todayTopicTitle}>{today?.title || 'Comparing Fractions'}</Text>
+              <Text style={styles.todayTime}>{today?.time ?? 'No data'}</Text>
+              <Text style={styles.todayTopicTitle}>{today?.title ?? 'No data'}</Text>
               <Text style={styles.todayObjective}>
                 🎯 <Text style={styles.boldText}>Objective:</Text>{' '}
-                {today?.primaryObjective ||
-                  'Compare fractions with equal and unequal denominators using visual models'}
+                {today?.primaryObjective ?? 'No data'}
               </Text>
               <View style={styles.modeRow}>
                 <View style={styles.modeBadge}>
-                  <Text style={styles.modeText}>{today?.teachingMode || 'Interactive Direct Instruction'}</Text>
+                  <Text style={styles.modeText}>{today?.teachingMode ?? 'No data'}</Text>
                 </View>
                 <TouchableOpacity
-                  style={styles.jumpButton}
+                  disabled={!today?.planItemId} style={[styles.jumpButton, !today?.planItemId && { opacity: 0.45 }]}
                   onPress={() => setActiveTab('TODAY')}
                 >
                   <Text style={styles.jumpButtonText}>Open Lesson →</Text>
@@ -374,7 +372,7 @@ export default function StaffAcademicsScreen() {
                 <View
                   style={[
                     styles.healthBadge,
-                    progress?.status === 'BEHIND' ? styles.healthBehind : styles.healthOnTrack,
+                    progress?.status === 'BEHIND' ? styles.healthBehind : progress?.status === 'ON_TRACK' ? styles.healthOnTrack : styles.badgePending,
                   ]}
                 >
                   <Text
@@ -382,10 +380,10 @@ export default function StaffAcademicsScreen() {
                       styles.healthBadgeText,
                       progress?.status === 'BEHIND'
                         ? styles.healthBehindText
-                        : styles.healthOnTrackText,
+                        : progress?.status === 'ON_TRACK' ? styles.healthOnTrackText : styles.badgePendingText,
                     ]}
                   >
-                    {progress?.status || 'BEHIND'}
+                    {progress?.status ?? 'UNKNOWN'}
                   </Text>
                 </View>
               </View>
@@ -393,22 +391,22 @@ export default function StaffAcademicsScreen() {
               <View style={styles.progressStatsGrid}>
                 <View style={styles.progressStatBox}>
                   <Text style={styles.statLabel}>Planned</Text>
-                  <Text style={styles.statValue}>{progress?.plannedCoveragePercentage || 48}%</Text>
+                  <Text style={styles.statValue}>{percent(progress?.plannedCoveragePercentage)}</Text>
                 </View>
                 <View style={styles.progressStatBox}>
                   <Text style={styles.statLabel}>Actual</Text>
-                  <Text style={styles.statValue}>{progress?.actualCoveragePercentage || 43}%</Text>
+                  <Text style={styles.statValue}>{percent(progress?.actualCoveragePercentage)}</Text>
                 </View>
                 <View style={styles.progressStatBox}>
                   <Text style={styles.statLabel}>Difference</Text>
                   <Text style={[styles.statValue, { color: '#DC2626' }]}>
-                    {progress?.differencePercentage || -5}%
+                    {percent(progress?.differencePercentage)}
                   </Text>
                 </View>
                 <View style={styles.progressStatBox}>
                   <Text style={styles.statLabel}>Recovery</Text>
                   <Text style={[styles.statValue, { color: '#D97706' }]}>
-                    +{progress?.requiredRecoveryPeriods || 2} periods
+                    {progress?.requiredRecoveryPeriods == null ? 'No data' : `${progress.requiredRecoveryPeriods} periods`}
                   </Text>
                 </View>
               </View>
@@ -457,6 +455,7 @@ export default function StaffAcademicsScreen() {
                 <Ionicons name="arrow-forward-circle-outline" size={20} color="#D97706" />
                 <Text style={styles.cardTitle}>4. What should happen next?</Text>
               </View>
+              {!next?.upcomingCheckpoints?.length && <Text style={styles.mutedText}>No scheduled checks.</Text>}
               {next?.upcomingCheckpoints?.map((cp: any, idx: number) => (
                 <View key={idx} style={styles.nextItemRow}>
                   <Ionicons name="calendar-outline" size={16} color="#4F46E5" />
@@ -479,10 +478,10 @@ export default function StaffAcademicsScreen() {
                   <Ionicons name="alert-circle" size={20} color="#DC2626" />
                   <View style={{ flex: 1, marginLeft: 8 }}>
                     <Text style={styles.recoveryAlertTitle}>
-                      Catch-up Recommended: {recoveryAlert.recoveryRecommendation}
+                      {recoveryAlert.deviationText}
                     </Text>
                     <Text style={styles.recoveryAlertDesc}>
-                      Forecast delay: {recoveryAlert.currentCompletion} vs Target{' '}
+                      Forecast {recoveryAlert.currentCompletion ?? 'No data'} vs Target{' '}
                       {recoveryAlert.requiredCompletion}
                     </Text>
                   </View>
@@ -502,22 +501,21 @@ export default function StaffAcademicsScreen() {
               <View style={styles.cardHeader}>
                 <View>
                   <Text style={styles.kicker}>DAILY LESSON EXECUTION</Text>
-                  <Text style={styles.todayCardTitle}>{today?.title || 'Comparing Fractions'}</Text>
+                  <Text style={styles.todayCardTitle}>{today?.title ?? 'No data'}</Text>
                 </View>
                 <View style={styles.periodBadge}>
-                  <Text style={styles.periodBadgeText}>Period {today?.period || 2}</Text>
+                  <Text style={styles.periodBadgeText}>Period {today?.period ?? '—'}</Text>
                 </View>
               </View>
               <Text style={styles.timeLocationText}>
-                🕒 {today?.time || '09:45 – 10:25'} • 📍 Room 102 • 👤 Arun Kura
+                {[today?.time, today?.room, context?.staffName].filter(Boolean).join(' · ')}
               </Text>
 
               <Text style={styles.subHeader}>Primary Learning Objective</Text>
               <View style={styles.objectiveBox}>
                 <Ionicons name="checkmark-done" size={18} color="#059669" />
                 <Text style={styles.objectiveText}>
-                  {today?.primaryObjective ||
-                    'Compare fractions with equal and unequal denominators using visual and numerical models'}
+                  {today?.primaryObjective ?? 'No data'}
                 </Text>
               </View>
 
@@ -529,7 +527,7 @@ export default function StaffAcademicsScreen() {
                 </View>
               ))}
 
-              <Text style={styles.subHeader}>3-Part Pedagogical Lesson Plan</Text>
+              <Text style={styles.subHeader}>Lesson activities</Text>
               {today?.activities?.map((act: any, idx: number) => (
                 <View key={idx} style={styles.activityCard}>
                   <View style={styles.actHeader}>
@@ -544,16 +542,16 @@ export default function StaffAcademicsScreen() {
 
               {today?.assessment && (
                 <>
-                  <Text style={styles.subHeader}>Formative Checkpoint</Text>
+                  <Text style={styles.subHeader}>Assessment</Text>
                   <View style={styles.checkpointCard}>
                     <View style={styles.checkpointHeader}>
                       <Text style={styles.checkpointTitle}>{today.assessment.title}</Text>
                       <View style={styles.targetBadge}>
-                        <Text style={styles.targetBadgeText}>{today.assessment.targetMastery}</Text>
+                        <Text style={styles.targetBadgeText}>{today.assessment.type}</Text>
                       </View>
                     </View>
                     <Text style={styles.checkpointMeta}>
-                      Format: Independent Classroom Quick Check • Total Marks: {today.assessment.totalMarks} • Passing: {today.assessment.passingMarks}
+                      Total marks {today.assessment.totalMarks ?? '—'} · Passing {today.assessment.passingMarks ?? '—'}
                     </Text>
                   </View>
                 </>
@@ -563,7 +561,7 @@ export default function StaffAcademicsScreen() {
               <View style={styles.actionBar}>
                 <TouchableOpacity
                   style={[styles.actionBtn, { backgroundColor: '#059669' }]}
-                  disabled={actionBusy}
+                  disabled={actionBusy || !canRecord}
                   onPress={() => handleExecuteAction('COMPLETED')}
                 >
                   <Ionicons name="checkmark-circle" size={18} color="#FFF" />
@@ -572,7 +570,7 @@ export default function StaffAcademicsScreen() {
 
                 <TouchableOpacity
                   style={[styles.actionBtn, { backgroundColor: '#D97706' }]}
-                  disabled={actionBusy}
+                  disabled={actionBusy || !canRecord}
                   onPress={() => handleExecuteAction('PARTIALLY_COMPLETED')}
                 >
                   <Ionicons name="hourglass-outline" size={18} color="#FFF" />
@@ -581,7 +579,7 @@ export default function StaffAcademicsScreen() {
 
                 <TouchableOpacity
                   style={[styles.actionBtn, { backgroundColor: '#4F46E5' }]}
-                  disabled={actionBusy}
+                  disabled={actionBusy || !canRecord}
                   onPress={() => handleExecuteAction('CONTINUE_NEXT_PERIOD')}
                 >
                   <Ionicons name="play-forward-outline" size={18} color="#FFF" />
@@ -590,9 +588,8 @@ export default function StaffAcademicsScreen() {
 
                 <TouchableOpacity
                   style={[styles.actionBtn, { backgroundColor: '#64748B' }]}
-                  disabled={actionBusy}
+                  disabled={actionBusy || !canRecord}
                   onPress={() => {
-                    setPendingAction('SKIPPED');
                     setNoteModalVisible(true);
                   }}
                 >
@@ -601,16 +598,7 @@ export default function StaffAcademicsScreen() {
                 </TouchableOpacity>
               </View>
 
-              <TouchableOpacity
-                style={styles.noteButton}
-                onPress={() => {
-                  setPendingAction(null);
-                  setNoteModalVisible(true);
-                }}
-              >
-                <Ionicons name="create-outline" size={16} color="#4F46E5" />
-                <Text style={styles.noteButtonText}>Add Live Teacher Note / Misconceptions</Text>
-              </TouchableOpacity>
+              {!canRecord && <Text style={styles.mutedText}>No lesson available to record.</Text>}
             </View>
           </View>
         )}
@@ -622,7 +610,7 @@ export default function StaffAcademicsScreen() {
           <View style={styles.sectionContainer}>
             <View style={styles.card}>
               <Text style={styles.kicker}>TIMELINE & SCHEDULE</Text>
-              <Text style={styles.cardTitle}>Academic Schedule: Term 1</Text>
+              <Text style={styles.cardTitle}>Academic schedule</Text>
               <Text style={styles.mutedText}>
                 Scheduled topic timeline, planned dates, and period allocations.
               </Text>
@@ -635,7 +623,7 @@ export default function StaffAcademicsScreen() {
                       <Text style={styles.planChapterTitle}>{ch.title}</Text>
                       {ch.lessons?.map((les: any) => {
                         const isDone = les.executionStatus === 'COMPLETED';
-                        const isCurrent = les.sequence === 16;
+                        const isCurrent = les.id === today?.topicId;
                         return (
                           <View
                             key={les.id}
@@ -670,7 +658,7 @@ export default function StaffAcademicsScreen() {
                                     : styles.badgePendingText,
                                 ]}
                               >
-                                {isDone ? 'Completed' : isCurrent ? 'Today' : 'Scheduled'}
+                                {isDone ? 'Completed' : isCurrent ? 'Today' : les.executionStatus ?? 'No data'}
                               </Text>
                             </View>
                           </View>
@@ -692,15 +680,15 @@ export default function StaffAcademicsScreen() {
             <View style={styles.card}>
               <View style={styles.cardHeader}>
                 <View>
-                  <Text style={styles.kicker}>PUBLISHED MASTER CURRICULUM</Text>
-                  <Text style={styles.cardTitle}>NCF 2023 Grade 5 Mathematics</Text>
+                  <Text style={styles.kicker}>CURRICULUM</Text>
+                  <Text style={styles.cardTitle}>{curriculum?.name ?? 'No assigned curriculum'}</Text>
                 </View>
                 <View style={styles.versionBadge}>
-                  <Text style={styles.versionBadgeText}>v1.0 PUBLISHED</Text>
+                  <Text style={styles.versionBadgeText}>{[curriculum?.version?.number, curriculum?.version?.status].filter(Boolean).join(' ')}</Text>
                 </View>
               </View>
               <Text style={styles.mutedText}>
-                Immutable official syllabus. Execution data is isolated and does not alter master standards.
+                {curriculum?.academicYear ?? 'No data'}
               </Text>
 
               {curriculum?.units?.map((u: any) => (
@@ -763,229 +751,36 @@ export default function StaffAcademicsScreen() {
         {/* 5. LESSON WORKSPACE SECTION                                   */}
         {/* ══════════════════════════════════════════════════════════════ */}
         {activeTab === 'WORKSPACE' && (
-          <View style={styles.sectionContainer}>
-            <View style={styles.card}>
-              <Text style={styles.kicker}>PEDAGOGICAL WORKSPACE</Text>
-              <Text style={styles.cardTitle}>Lesson 16: Comparing Fractions</Text>
-
-              <View style={styles.alertBanner}>
-                <Ionicons name="warning" size={20} color="#D97706" />
-                <View style={{ flex: 1, marginLeft: 8 }}>
-                  <Text style={styles.alertBannerTitle}>Common Student Misconception</Text>
-                  <Text style={styles.alertBannerText}>
-                    Students often believe 1/4 &gt; 1/3 because 4 &gt; 3. Use visual strips to anchor unit fraction sizes before proceeding to unequal denominators.
-                  </Text>
-                </View>
-              </View>
-
-              <Text style={styles.subHeader}>Direct Instruction Guide</Text>
-              <View style={styles.guideBox}>
-                <Text style={styles.guideStep}>
-                  1. <Text style={styles.boldText}>Anchor:</Text> When denominators match (e.g. 3/8 vs 5/8), parts are identical in size. Direct comparison of numerators works immediately.
-                </Text>
-                <Text style={styles.guideStep}>
-                  2. <Text style={styles.boldText}>Conflict:</Text> Present 2/3 vs 3/4. Ask: "Can we just look at numerators or denominators?" Let students see the ambiguity.
-                </Text>
-                <Text style={styles.guideStep}>
-                  3. <Text style={styles.boldText}>Resolution:</Text> Partition grids into 12 parts to generate equivalent fractions 8/12 and 9/12.
-                </Text>
-              </View>
-
-              <Text style={styles.subHeader}>Board Work Structure</Text>
-              <View style={styles.boardWorkBox}>
-                <Text style={styles.boardText}>
-                  [Left: Fraction Strips 1/3 vs 1/4] | [Center: Area Grid 12 blocks] | [Right: Practice: 2/5 vs 3/10]
-                </Text>
-              </View>
-
-              <Text style={styles.subHeader}>Live Doubts & Teacher Observations</Text>
-              <TextInput
-                style={styles.liveNoteInput}
-                placeholder="Log students requiring remediation during next Tuesday remedial block..."
-                placeholderTextColor="#94A3B8"
-                multiline
-                numberOfLines={3}
-                value={noteText}
-                onChangeText={setNoteText}
-              />
-              <TouchableOpacity
-                style={styles.saveObservationBtn}
-                onPress={() => {
-                  Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-                  Alert.alert('Saved', 'Teacher observation saved to academic diary.');
-                }}
-              >
-                <Text style={styles.saveObservationText}>Save Observation</Text>
-              </TouchableOpacity>
-            </View>
+          <View style={styles.card}>
+            <Text style={styles.cardTitle}>{today?.lessonTitle ?? 'No scheduled lesson'}</Text>
+            <Text style={styles.subHeader}>Teacher notes</Text>
+            <Text style={styles.guideStep}>{today?.teacherNotes ?? 'No notes for this lesson.'}</Text>
+            {today?.learningObjectives?.map((objective: string) => <Text key={objective} style={styles.guideStep}>{objective}</Text>)}
           </View>
         )}
-
-        {/* ══════════════════════════════════════════════════════════════ */}
-        {/* 6. ASSESSMENTS SECTION                                        */}
-        {/* ══════════════════════════════════════════════════════════════ */}
         {activeTab === 'ASSESSMENTS' && (
-          <View style={styles.sectionContainer}>
-            <View style={styles.card}>
-              <Text style={styles.kicker}>CURRICULUM MAPPED ASSESSMENTS</Text>
-              <Text style={styles.cardTitle}>Assessments for Unit 2: Fractions</Text>
-
-              <View style={styles.assessItemCard}>
-                <View style={styles.assessBadgeRow}>
-                  <View style={[styles.typeBadge, { backgroundColor: '#EEF2FF' }]}>
-                    <Text style={[styles.typeBadgeText, { color: '#4F46E5' }]}>FORMATIVE</Text>
-                  </View>
-                  <Text style={styles.assessDate}>Today (24 Sep)</Text>
-                </View>
-                <Text style={styles.assessTitle}>Formative Checkpoint: Comparing Fractions</Text>
-                <Text style={styles.assessDetails}>
-                  Mapped to Lesson 16 • 10 Marks • Passing: 6 • Benchmark: 80% Class Mastery
-                </Text>
-                <Text style={styles.assessOutcomes}>
-                  Evaluates LO-MATH-G5-01 & LO-MATH-G5-02
-                </Text>
-              </View>
-
-              <View style={styles.assessItemCard}>
-                <View style={styles.assessBadgeRow}>
-                  <View style={[styles.typeBadge, { backgroundColor: '#FEF3C7' }]}>
-                    <Text style={[styles.typeBadgeText, { color: '#D97706' }]}>SUMMATIVE</Text>
-                  </View>
-                  <Text style={styles.assessDate}>12 Oct 2026</Text>
-                </View>
-                <Text style={styles.assessTitle}>Unit Assessment — Fractions</Text>
-                <Text style={styles.assessDetails}>
-                  End-of-unit comprehensive evaluation • 25 Marks • Passing: 15
-                </Text>
-              </View>
-            </View>
+          <View style={styles.card}>
+            <Text style={styles.cardTitle}>Assessments</Text>
+            {!next?.upcomingCheckpoints?.length && <Text style={styles.mutedText}>No assessments available.</Text>}
+            {next?.upcomingCheckpoints?.map((item: any) => <Text key={item.id} style={styles.assessTitle}>{item.title}</Text>)}
           </View>
         )}
-
-        {/* ══════════════════════════════════════════════════════════════ */}
-        {/* 7. PROGRESS SECTION                                           */}
-        {/* ══════════════════════════════════════════════════════════════ */}
         {activeTab === 'PROGRESS' && (
-          <View style={styles.sectionContainer}>
-            <View style={styles.card}>
-              <Text style={styles.kicker}>AUTHORITATIVE METRICS</Text>
-              <Text style={styles.cardTitle}>Syllabus Pacing & Health</Text>
-
-              <View style={styles.coverageRow}>
-                <View style={styles.coverageColumn}>
-                  <Text style={styles.coverageLabel}>Planned Coverage</Text>
-                  <Text style={styles.coveragePct}>{progress?.plannedCoveragePercentage || 48}%</Text>
-                </View>
-                <View style={styles.coverageDivider} />
-                <View style={styles.coverageColumn}>
-                  <Text style={styles.coverageLabel}>Actual Coverage</Text>
-                  <Text style={styles.coveragePct}>{progress?.actualCoveragePercentage || 43}%</Text>
-                </View>
-                <View style={styles.coverageDivider} />
-                <View style={styles.coverageColumn}>
-                  <Text style={styles.coverageLabel}>Variance</Text>
-                  <Text style={[styles.coveragePct, { color: '#DC2626' }]}>
-                    {progress?.differencePercentage || -5}%
-                  </Text>
-                </View>
-              </View>
-
-              <View style={styles.progressBarWrapper}>
-                <View
-                  style={[
-                    styles.progressBarFill,
-                    { width: `${progress?.actualCoveragePercentage || 43}%` },
-                  ]}
-                />
-              </View>
-
-              <Text style={styles.subHeader}>Executed Lessons Log</Text>
-              <View style={styles.logRow}>
-                <Ionicons name="checkmark-circle" size={16} color="#059669" />
-                <Text style={styles.logText}>Lesson 15: Benchmark Values (Tue 22 Sep)</Text>
-              </View>
-              <View style={styles.logRow}>
-                <Ionicons name="checkmark-circle" size={16} color="#059669" />
-                <Text style={styles.logText}>Lesson 14: Part of a Whole (Mon 21 Sep)</Text>
-              </View>
-              <View style={styles.logRow}>
-                <Ionicons name="checkmark-circle" size={16} color="#059669" />
-                <Text style={styles.logText}>Lessons 1–13: Unit 1 Whole Numbers (Completed)</Text>
-              </View>
-            </View>
+          <View style={styles.card}>
+            <Text style={styles.cardTitle}>Coverage</Text>
+            <Text style={styles.guideStep}>Planned {percent(progress?.plannedCoveragePercentage)}</Text>
+            <Text style={styles.guideStep}>Actual {percent(progress?.actualCoveragePercentage)}</Text>
+            {schedule.filter((item: any) => item.status === 'COMPLETED').map((item: any) =>
+              <Text key={item.date} style={styles.guideStep}>{item.date} · {item.label}</Text>)}
           </View>
         )}
-
-        {/* ══════════════════════════════════════════════════════════════ */}
-        {/* 8. RECOVERY SECTION                                           */}
-        {/* ══════════════════════════════════════════════════════════════ */}
         {activeTab === 'RECOVERY' && (
-          <View style={styles.sectionContainer}>
-            <View style={styles.card}>
-              <View style={styles.cardHeader}>
-                <View>
-                  <Text style={styles.kicker}>CATCH-UP & RECOVERY ENGINE</Text>
-                  <Text style={styles.cardTitle}>Recovery Plan for Grade 5-A</Text>
-                </View>
-                <View style={styles.healthBehind}>
-                  <Text style={styles.healthBehindText}>BEHIND (-5%)</Text>
-                </View>
-              </View>
-
-              <Text style={styles.subHeader}>Root-Cause Delay Analysis</Text>
-              {recovery?.causes?.map((c: any, idx: number) => (
-                <View key={idx} style={styles.causeRow}>
-                  <Ionicons name="information-circle" size={16} color="#DC2626" />
-                  <Text style={styles.causeText}>{c.description}</Text>
-                  <View style={styles.impactBadge}>
-                    <Text style={styles.impactText}>-{c.impactPeriods} P</Text>
-                  </View>
-                </View>
-              ))}
-
-              <Text style={styles.subHeader}>Completion Forecast</Text>
-              <View style={styles.forecastBox}>
-                <View style={styles.forecastRow}>
-                  <Text style={styles.forecastLabel}>Original Target Completion:</Text>
-                  <Text style={styles.forecastVal}>12 Oct 2026</Text>
-                </View>
-                <View style={styles.forecastRow}>
-                  <Text style={styles.forecastLabel}>Projected Delay Completion:</Text>
-                  <Text style={[styles.forecastVal, { color: '#DC2626' }]}>18 Oct 2026</Text>
-                </View>
-                <View style={styles.forecastRow}>
-                  <Text style={styles.forecastLabel}>Slippage:</Text>
-                  <Text style={[styles.forecastVal, { color: '#DC2626' }]}>+6 days (2 periods)</Text>
-                </View>
-              </View>
-
-              <Text style={styles.subHeader}>Available Candidate Recovery Slots</Text>
-              {recovery?.candidateRecoverySlots?.map((s: any, idx: number) => (
-                <View key={idx} style={styles.slotCard}>
-                  <View style={styles.slotHeader}>
-                    <Text style={styles.slotTitle}>{s.recommendation}</Text>
-                    <View style={styles.slotTypeBadge}>
-                      <Text style={styles.slotTypeText}>{s.slotType}</Text>
-                    </View>
-                  </View>
-                  <Text style={styles.slotMeta}>
-                    {s.dayOfWeek} • Period {s.period} ({s.time})
-                  </Text>
-                  <TouchableOpacity
-                    style={styles.claimSlotBtn}
-                    onPress={() => {
-                      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-                      Alert.alert(
-                        'Recovery Slot Booked',
-                        `Successfully claimed ${s.recommendation} for Grade 5-A Mathematics catch-up.`
-                      );
-                    }}
-                  >
-                    <Text style={styles.claimSlotText}>Schedule Catch-Up Period</Text>
-                  </TouchableOpacity>
-                </View>
-              ))}
-            </View>
+          <View style={styles.card}>
+            <Text style={styles.cardTitle}>Recovery</Text>
+            <Text style={styles.guideStep}>{recoveryAlert?.deviationText ?? recovery?.status ?? 'No data'}</Text>
+            <Text style={styles.guideStep}>Projected completion {recovery?.forecast?.currentProjectedCompletion?.slice(0,10) ?? 'No data'}</Text>
+            <Text style={styles.guideStep}>Target {recovery?.forecast?.targetRequiredCompletion?.slice(0,10) ?? 'No data'}</Text>
+            <Text style={styles.guideStep}>Recovery periods {recovery?.requiredRecoveryPeriods ?? 'No data'}</Text>
           </View>
         )}
       </ScrollView>
@@ -1033,7 +828,7 @@ export default function StaffAcademicsScreen() {
           <View style={styles.modalContent}>
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>
-                {pendingAction ? 'Reason for Skipping' : 'Add Teacher Observation'}
+                Reason for skipping
               </Text>
               <TouchableOpacity onPress={() => setNoteModalVisible(false)}>
                 <Ionicons name="close" size={24} color="#64748B" />
@@ -1050,15 +845,8 @@ export default function StaffAcademicsScreen() {
             />
             <TouchableOpacity
               style={styles.modalSubmitBtn}
-              onPress={() => {
-                if (pendingAction === 'SKIPPED') {
-                  handleExecuteAction('SKIPPED', noteText);
-                } else {
-                  Alert.alert('Saved', 'Teacher observation saved.');
-                  setNoteModalVisible(false);
-                  setNoteText('');
-                }
-              }}
+              disabled={!canRecord || actionBusy || !noteText.trim()}
+              onPress={() => handleExecuteAction('SKIPPED', noteText.trim())}
             >
               <Text style={styles.modalSubmitText}>Submit</Text>
             </TouchableOpacity>

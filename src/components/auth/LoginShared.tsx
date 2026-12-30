@@ -454,6 +454,7 @@ const makeHeaderStyles = (C: LoginTheme) =>
 // ─── SignInButton ─────────────────────────────────────────────────────────────
 
 interface SignInButtonProps {
+  colors?: readonly [string, string, ...string[]];
   onPress: () => void;
   loading?: boolean;
   label?: string;
@@ -463,6 +464,7 @@ export const SignInButton: React.FC<SignInButtonProps> = ({
   onPress,
   loading,
   label = 'Sign In',
+  colors,
 }) => {
   const C = useLoginTheme();
 
@@ -475,11 +477,11 @@ export const SignInButton: React.FC<SignInButtonProps> = ({
         borderRadius: 16,
         overflow: 'hidden',
         ...C.shadow.md,
-        shadowColor: C.accentDeep,
+        shadowColor: colors?.[colors.length - 1] ?? C.accentDeep,
       }}
     >
       <LinearGradient
-        colors={[C.accent, C.accentDark]}
+        colors={colors ?? [C.accent, C.accentDark]}
         start={{ x: 0, y: 0 }}
         end={{ x: 1, y: 1 }}
         style={btnStyles.gradient}

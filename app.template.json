@@ -63,7 +63,7 @@
             {
               "scheme": "https",
               "host": "learn.nexsyrus.com",
-              "pathPrefix": "/q/"
+              "pathPrefix": "/q/qr_"
             }
           ],
           "category": [
@@ -83,6 +83,7 @@
     "plugins": [
       "expo-router",
       "./plugins/withMaxxFluency.js",
+      "./plugins/withSmartQrAppAttest.js",
       [
         "expo-splash-screen",
         {

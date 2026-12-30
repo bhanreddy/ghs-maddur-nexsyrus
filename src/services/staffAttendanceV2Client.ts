@@ -194,9 +194,17 @@ export const staffAttendanceV2Client = {
 
     // Check device registration state
     const today = await this.getTodayStatus(options);
+    if (today.blocking_reasons?.includes('DEVICE_OWNED_BY_ANOTHER_STAFF')) {
+      throw new APIError('Use your own phone to mark attendance.', 403, undefined, undefined, 'DEVICE_OWNED_BY_ANOTHER_STAFF');
+    }
     const stored = await staffBiometricService.getStoredRegistration();
     options.assertIdentity?.();
     if (!stored.staffId || !stored.personId || !stored.registrationId) throw new APIError('Register this phone to enable attendance.', 403, undefined, undefined, 'DEVICE_NOT_APPROVED');
+    // The local record belongs to the phone. Only its owner may reconcile a
+    // saved punch, including after revocation, when the registration ID still matches.
+    if (today.device_registration_id !== stored.registrationId) {
+      throw new APIError('Use your approved phone to mark attendance.', 403, undefined, undefined, 'DEVICE_NOT_APPROVED');
+    }
     const pendingIdentity: AttendancePendingIdentity = { schoolId: Number(SCHOOL_ID), personId: stored.personId, staffId: stored.staffId, registrationId: stored.registrationId };
     const pending = await attendancePendingRequest.read(pendingIdentity);
     if (pending) {
@@ -217,12 +225,12 @@ export const staffAttendanceV2Client = {
         throw new APIError('Your previous request was not recorded and has expired. Start a new punch with a fresh location.', 409, undefined, undefined, 'CHALLENGE_EXPIRED');
       }
       if (!stored.keyAlias || stored.status !== 'approved' || today.device_registration_status !== 'approved' ||
-        today.device_registration_id !== stored.registrationId || pending.payload.registration_id !== stored.registrationId) {
+        pending.payload.registration_id !== stored.registrationId) {
         throw new APIError('The original request is still being reconciled. Keep this phone’s data and contact your school administrator.', 403, undefined, undefined, 'DEVICE_NOT_APPROVED');
       }
       return this.submitPendingRequest(pendingIdentity, pending, onProgress, options);
     }
-    if (!stored.keyAlias || stored.status !== 'approved' || today.device_registration_status !== 'approved' || today.device_registration_id !== stored.registrationId) {
+    if (!stored.keyAlias || stored.status !== 'approved' || today.device_registration_status !== 'approved') {
       throw new APIError('This phone needs administrator approval before attendance can be marked.', 403, undefined, undefined, 'DEVICE_NOT_APPROVED');
     }
     if (today.enforcement_mode === 'disabled') {

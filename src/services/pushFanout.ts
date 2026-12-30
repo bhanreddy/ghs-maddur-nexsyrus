@@ -240,7 +240,7 @@ export async function registerAllVaultedAccountsForPush(fcmToken: string): Promi
 // attaches the ACTIVE account's bearer + auto-injects school_id. To unregister a
 // *backgrounded* account we must authenticate as THAT account — so we build the
 // requests by hand with that account's own token, replicating exactly what
-// apiClient does for school_id (inject the compile-time SCHOOL_ID into the POST
+// apiClient does for school_id (inject the vaulted school into the POST
 // body) and for the host (reusing apiClient's exported getApiBaseUrl()).
 //
 // PROOF OBLIGATION (invariant 2): nothing below calls a supabase.auth.* method,
@@ -291,7 +291,7 @@ export async function unregisterVaultedAccountStandalone(account: VaultAccount):
   // (b) Raw fetch to the backend /notifications/unregister as THIS account.
   //     - Authorization: this account's bearer (so the route's req.user.id, and
   //       therefore the DELETE WHERE user_id = ..., resolves to THIS account).
-  //     - Body school_id: the compile-time SCHOOL_ID, exactly as apiClient injects
+  //     - Body school_id: the vaulted school, exactly as apiClient injects
   //       (the route's requireSchoolId reads it from req.body).
   //     - fcm_token: the device's currently cached token (same source as notificationManager).
   try {
@@ -305,7 +305,7 @@ export async function unregisterVaultedAccountStandalone(account: VaultAccount):
           'Content-Type': 'application/json',
           Authorization: `Bearer ${accessToken}`,
         },
-        body: JSON.stringify({ school_id: String(SCHOOL_ID), fcm_token: fcmToken }),
+        body: JSON.stringify({ school_id: String(account.validatedUser.schoolId || SCHOOL_ID), fcm_token: fcmToken }),
       });
       if (!resp.ok) {
         console.warn(

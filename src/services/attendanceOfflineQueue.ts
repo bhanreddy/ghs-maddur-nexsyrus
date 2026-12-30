@@ -12,7 +12,6 @@ export interface QueuedAttendanceSubmission {
   lastError?: string;
 }
 
-const QUEUE_PREFIX = `@app_${SCHOOL_ID}_attendance_queue_`;
 
 // A refresh and reconnect can flush together. Serialize mutations per teacher
 // so an in-flight flush cannot erase a newly queued submission.
@@ -27,7 +26,7 @@ function serialize<T>(teacherId: string, operation: () => Promise<T>): Promise<T
 }
 
 export function attendanceQueueKey(teacherId: string): string {
-  return `${QUEUE_PREFIX}${teacherId || 'global'}`;
+  return `@app_${SCHOOL_ID}_attendance_queue_${teacherId || 'global'}`;
 }
 
 export const attendanceOfflineQueue = {

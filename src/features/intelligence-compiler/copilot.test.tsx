@@ -22,6 +22,8 @@ let mockInternetConnected = true;
 
 jest.mock('expo-router', () => ({ Link: 'ReportLink', useFocusEffect: jest.fn(), useRouter: () => ({ canGoBack: () => true }) }));
 jest.mock('react-native-safe-area-context', () => ({ SafeAreaView: 'SafeAreaView' }));
+jest.mock('react-native-keyboard-controller', () => ({ KeyboardAvoidingView: 'View' }));
+jest.mock('react-native-reanimated', () => ({ ...require('react-native-reanimated/mock'), useReducedMotion: () => false }));
 jest.mock('@expo/vector-icons', () => ({ Ionicons: 'Ionicons' }));
 jest.mock('../../components/ClayIconButton', () => 'ClayIconButton');
 jest.mock('../../hooks/useAuth', () => ({
@@ -78,11 +80,13 @@ async function mountTeluguVoice() {
   jest.mocked(startTeluguVoice).mockReturnValue({ finish: jest.fn(), cancel: jest.fn() });
   const consent = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
   await act(async () => { tree = create(<CopilotRoute />); });
+  act(() => action('Voice settings').onPress());
   await act(async () => { action('తెలుగు').onPress(); });
   act(() => action(telugu('Enable online Telugu')).onPress());
   expect(startTeluguVoice).not.toHaveBeenCalled();
   expect(consent).toHaveBeenCalledWith(telugu('Online Telugu microphone'), expect.stringContaining('Sarvam'), expect.any(Array));
   act(() => consent.mock.calls[0][2]?.[1].onPress?.());
+  act(() => action(telugu('Voice settings')).onPress());
   consent.mockRestore();
 }
 
@@ -111,9 +115,45 @@ test.each(['offline', 'budget', 'provider'])('Telugu voice leaves the device opt
   else act(() => jest.mocked(startTeluguVoice).mock.calls[0][2]({ error: failure === 'budget'
     ? Object.assign(new APIError('limit'), { code: 'VOICE_BUDGET_EXHAUSTED' }) : new Error('timeout') }));
   expect(ask).not.toHaveBeenCalled();
+  act(() => action(telugu('Voice settings')).onPress());
   act(() => action(telugu('Use device microphone')).onPress());
+  act(() => action(telugu('Voice settings')).onPress());
   await act(async () => { await action(telugu('Start microphone')).onPress(); });
-  expect(recognition.start).toHaveBeenCalledWith('te-IN', expect.any(Function), expect.any(Function), expect.any(Array));
+  expect(recognition.start).toHaveBeenCalledWith('te-IN', expect.any(Function), expect.any(Function), expect.any(Array), expect.any(Function));
+});
+
+test('the voice bubble follows capture, transcribing and review, and cancellation keeps the typed draft', async () => {
+  const finish = jest.fn();
+  const cancel = jest.fn();
+  jest.mocked(recognition.available).mockResolvedValue(true);
+  jest.mocked(recognition.start).mockReturnValue(Object.assign(cancel, { finish }));
+  await act(async () => { tree = create(<CopilotRoute />); });
+  const visible = (value: string) => tree.root.findAllByProps({ children: value }).length > 0;
+  const input = () => tree.root.findByType(TextInput).props;
+  act(() => input().onChangeText('Keep this question'));
+  await act(async () => { await action('Start microphone').onPress(); });
+  expect(visible('Starting microphone…')).toBe(true);
+  const [, update, end, , listening] = jest.mocked(recognition.start).mock.calls[0];
+  act(() => listening?.());
+  act(() => update('Who missed school'));
+  expect(visible('Listening…')).toBe(true);
+  expect(visible('Who missed school')).toBe(true);
+  act(() => action('Stop microphone').onPress());
+  expect(finish).toHaveBeenCalledTimes(1);
+  expect(visible('Transcribing…')).toBe(true);
+  act(() => action('Cancel transcription').onPress());
+  act(() => end(false));
+  expect(cancel).toHaveBeenCalledTimes(1);
+  expect(input().value).toBe('Keep this question');
+  expect(input().editable).toBe(true);
+  expect(ask).not.toHaveBeenCalled();
+  await act(async () => { await action('Start microphone').onPress(); });
+  const [, final, complete] = jest.mocked(recognition.start).mock.calls[1];
+  act(() => { final('Who missed school in grade 7 yesterday?'); complete(false); });
+  expect(visible('Review your transcript')).toBe(true);
+  expect(input().value).toBe('Who missed school in grade 7 yesterday?');
+  expect(action('Send question').disabled).toBe(false);
+  expect(ask).not.toHaveBeenCalled();
 });
 
 test('principal submits a typed question and can inspect the answer source', async () => {
@@ -139,8 +179,9 @@ test('principal submits a typed question and can inspect the answer source', asy
   expect(synthesis.available).not.toHaveBeenCalled();
   expect(synthesis.speak).not.toHaveBeenCalled();
   expect(tree.root.findAllByProps({ children: '1 student was marked absent.' }).length).toBeGreaterThan(0);
-  const source = tree.root.findAll((node: { props: { accessibilityState?: { expanded?: boolean }; onPress?: () => void } }) =>
-    node.props.accessibilityState?.expanded === false && !('disabled' in node.props.accessibilityState) && typeof node.props.onPress === 'function')[0];
+  const source = tree.root.findAll((node: { props: { accessibilityLabel?: string; accessibilityState?: { expanded?: boolean }; onPress?: () => void } }) =>
+    node.props.accessibilityState?.expanded === false && !('disabled' in node.props.accessibilityState)
+      && !node.props.accessibilityLabel && typeof node.props.onPress === 'function')[0];
   expect(source).toBeDefined();
   act(() => source.props.onPress());
   expect(tree.root.findAllByProps({ children: 'Daily marks with absent status' }).length).toBeGreaterThan(0);
@@ -269,8 +310,9 @@ test('fee totals render exact decimal strings and fee provenance', async () => {
     .find((node: { props: { onPress?: () => void } }) => typeof node.props.onPress === 'function');
   await act(async () => { await send.props.onPress(); });
   expect(tree.root.findAllByProps({ children: 'Posted fee collections total INR 160.70.' }).length).toBeGreaterThan(0);
-  const source = tree.root.findAll((node: { props: { accessibilityState?: { expanded?: boolean }; onPress?: () => void } }) =>
-    node.props.accessibilityState?.expanded === false && !('disabled' in node.props.accessibilityState) && typeof node.props.onPress === 'function')[0];
+  const source = tree.root.findAll((node: { props: { accessibilityLabel?: string; accessibilityState?: { expanded?: boolean }; onPress?: () => void } }) =>
+    node.props.accessibilityState?.expanded === false && !('disabled' in node.props.accessibilityState)
+      && !node.props.accessibilityLabel && typeof node.props.onPress === 'function')[0];
   act(() => source.props.onPress());
   expect(tree.root.findAllByProps({ children: 'Posted tuition, transport and arrears entries under the existing collection rules' }).length).toBeGreaterThan(0);
 });
@@ -527,10 +569,12 @@ test.each([
 ])('localizes controls and response errors after switching to %s', async (language, sendLabel, errorText, reportsLabel) => {
   ask.mockRejectedValue(new Error('Invalid wire reply'));
   await act(async () => { tree = create(<CopilotRoute />); });
+  act(() => action('Voice settings').onPress());
   const languageText = tree.root.findAllByType(Text).find((node: { props: { children: string } }) => node.props.children === language);
   let button = languageText.parent;
   while (button && typeof button.props.onPress !== 'function') button = button.parent;
   await act(async () => { button.props.onPress(); });
+  act(() => action(translate('Voice settings', language === 'తెలుగు' ? 'te-IN' : 'hi-IN')).onPress());
   expect(tree.root.findAllByProps({ accessibilityLabel: reportsLabel }).length).toBeGreaterThan(0);
   act(() => tree.root.findByType(TextInput).props.onChangeText('Count absent yesterday'));
   const send = tree.root.findAllByProps({ accessibilityLabel: sendLabel })
