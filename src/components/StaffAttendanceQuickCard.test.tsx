@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-require-imports */
 import React from 'react';
+import { Text } from 'react-native';
 import StaffAttendanceQuickCard from './StaffAttendanceQuickCard';
 import { staffAttendanceV2Client } from '../services/staffAttendanceV2Client';
 const { create, act } = require('react-test-renderer');
@@ -10,6 +11,18 @@ jest.mock('../services/staffAttendanceV2Client', () => ({ staffAttendanceV2Clien
 let tree: any;
 beforeEach(() => { jest.clearAllMocks(); });
 afterEach(() => { act(() => tree?.unmount()); });
+it.each([
+  [undefined, '8:30 AM', '4:45 PM'],
+  ['Asia/Kolkata', '8:30 AM', '4:45 PM'],
+  ['Asia/Dubai', '7:00 AM', '3:15 PM'],
+])('uses school time for dashboard punches, defaulting to IST (zone %s)', async (school_timezone, start, end) => {
+  jest.mocked(staffAttendanceV2Client.getTodayStatus).mockResolvedValue({
+    school_timezone, check_in_at: '2026-11-17T03:00:00Z', check_out_at: '2026-11-17T16:45:00+05:30',
+  } as any);
+  await act(async () => { tree = create(<StaffAttendanceQuickCard isDark={false} />); });
+  const labels = tree.root.findAllByType(Text).map((node: any) => node.props.children);
+  expect(labels).toEqual(expect.arrayContaining([start, end]));
+});
 it('offers attendance records instead of registration on another staff member’s phone', async () => {
   jest.mocked(staffAttendanceV2Client.getTodayStatus).mockResolvedValue({
     device_registration_status: 'none', blocking_reasons: ['DEVICE_OWNED_BY_ANOTHER_STAFF'],

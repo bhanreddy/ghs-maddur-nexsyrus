@@ -17,7 +17,8 @@ import AdminHeader from '../../src/components/AdminHeader';
 import PremiumButton from '../../src/components/PremiumButton';
 import { api, APIError } from '../../src/services/apiClient';
 import type { ValidatedUser } from '../../src/types/auth';
-import AppDatePicker, { toYMD } from '../../src/components/AppDatePicker';
+import AppDatePicker from '../../src/components/AppDatePicker';
+import { formatAttendanceTime, IST, todayInIST } from '../../src/utils/staffAttendanceTime';
 import StaffAttendanceCorrectionModal from '../../src/components/admin/StaffAttendanceCorrectionModal';
 import StaffDeviceManagementModal from '../../src/components/admin/StaffDeviceManagementModal';
 import CampusGeofenceModal from '../../src/components/admin/CampusGeofenceModal';
@@ -74,6 +75,8 @@ const StaffCard = memo(function StaffCard({ staff, isDark, compact, onSelectStat
   const colors = (isDark ? darkTheme : lightTheme).colors;
   const status = staff.status || 'absent';
   const meta = STATUS_META[status as keyof typeof STATUS_META] || STATUS_META.absent;
+  const checkIn = formatAttendanceTime(staff.check_in_time, IST, '24h');
+  const checkOut = formatAttendanceTime(staff.check_out_time, IST, '24h');
   const initials = (staff.staff_name || '?').trim().split(/\s+/).slice(0, 2).map((w: string) => w[0]).join('').toUpperCase();
   const selectStatus = useCallback((value: string) => onSelectStatus(staff.staff_id, value), [onSelectStatus, staff.staff_id]);
   const edit = (
@@ -98,8 +101,8 @@ const StaffCard = memo(function StaffCard({ staff, isDark, compact, onSelectStat
           <Text style={[styles.staffRole, { color: colors.textSecondary }]} numberOfLines={compact ? 2 : 1}>
             {staff.designation || 'Staff'}{staff.verification_source ? ` · ${SOURCE_LABELS[staff.verification_source] || staff.verification_source.replace(/_/g, ' ')}` : ''}
           </Text>
-          {!!(staff.check_in_time || staff.check_out_time) && <Text style={[styles.punchTime, { color: colors.textSecondary }]}>
-            {staff.check_in_time ? 'IN: ' + staff.check_in_time.slice(11, 16) : ''}{staff.check_in_time && staff.check_out_time ? '  ·  ' : ''}{staff.check_out_time ? 'OUT: ' + staff.check_out_time.slice(11, 16) : ''}
+          {!!(checkIn || checkOut) && <Text style={[styles.punchTime, { color: colors.textSecondary }]}>
+            {[checkIn && `IN: ${checkIn}`, checkOut && `OUT: ${checkOut}`].filter(Boolean).join('  ·  ')} IST
           </Text>}
         </View>
         {compact && edit}
@@ -172,7 +175,7 @@ export default function AdminAttendanceScreen() {
   const [isSaving, setIsSaving] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
 
-  const todayYMD = toYMD(new Date());
+  const todayYMD = todayInIST();
   const [selectedDate, setSelectedDate] = useState(todayYMD);
   const [deptFilter, setDeptFilter] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<string | null>(null);

@@ -19,6 +19,7 @@ import { useTheme } from '../hooks/useTheme';
 import { clayInset } from '../theme/clayStyles';
 import { clayTokens } from '../styles/clayTokens';
 import * as Haptics from '../utils/haptics';
+import { formatAttendanceTime, IST } from '../utils/staffAttendanceTime';
 
 const BRAND = clayTokens.colors.brand;
 const IS_WEB = Platform.OS === 'web';
@@ -87,21 +88,9 @@ export default function StaffAttendanceQuickCard({ isDark }: Props) {
   const muted = theme.colors.textSecondary;
   const iconWell = isDark ? 'rgba(108,99,255,0.20)' : BRAND.violetSoft;
 
-  const formatTime = (ts?: string | null) => {
-    if (!ts) return null;
-    try {
-      return new Date(ts).toLocaleTimeString('en-US', {
-        hour: 'numeric',
-        minute: '2-digit',
-        hour12: true,
-      });
-    } catch {
-      return null;
-    }
-  };
-
-  const checkInTimeStr = formatTime(status?.check_in_at);
-  const checkOutTimeStr = formatTime(status?.check_out_at);
+  const zone = status?.school_timezone || IST;
+  const checkInTimeStr = formatAttendanceTime(status?.check_in_at, zone);
+  const checkOutTimeStr = formatAttendanceTime(status?.check_out_at, zone);
   const campusRaw =
     typeof status?.campus === 'object' && status?.campus?.name
       ? status.campus.name

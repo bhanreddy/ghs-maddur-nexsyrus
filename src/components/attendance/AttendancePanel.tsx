@@ -9,6 +9,7 @@ import { useSelfAttendance } from '../../hooks/useSelfAttendance';
 import { api } from '../../services/apiClient';
 import AttendanceActionButton from './AttendanceActionButton';
 import type { AttendanceLocationState } from '../../services/attendanceLocation';
+import { formatAttendanceTime, IST, todayInIST } from '../../utils/staffAttendanceTime';
 
 const LOCATION_COPY: Record<AttendanceLocationState, [string, string]> = {
   idle: ['Ready to verify location', 'Your location is checked when you swipe.'],
@@ -27,8 +28,6 @@ const LOCATION_COPY: Record<AttendanceLocationState, [string, string]> = {
 };
 interface HistoryRow { id: string; attendance_date: string; status: string; check_in_time?: string; check_out_time?: string; is_verified?: boolean }
 const rowKey = (row: HistoryRow) => row.id;
-const formatTime = (value: string | null | undefined, zone: string) => value
-  ? new Date(value).toLocaleTimeString('en-IN', { timeZone: zone, hour: 'numeric', minute: '2-digit' }) : '—';
 const statusName = (value: string) => value.replaceAll('_', ' ').replace(/^./, char => char.toUpperCase());
 
 function QuietButton({ label, onPress, disabled = false, icon, iconOnly = false }: {
@@ -49,7 +48,7 @@ function QuietButton({ label, onPress, disabled = false, icon, iconOnly = false 
   </Pressable>;
 }
 
-function SchoolClock({ zone = 'Asia/Kolkata', serverTime }: { zone?: string; serverTime?: string }) {
+function SchoolClock({ zone, serverTime }: { zone: string; serverTime?: string }) {
   const { theme } = useTheme();
   const [now, setNow] = useState(new Date());
   useEffect(() => {
@@ -71,7 +70,7 @@ const HistoryItem = memo(function HistoryItem({ item, zone }: { item: HistoryRow
       <Text style={{ color: c.textPrimary, fontSize: t.fontSizeMD, fontWeight: '600' }}>{new Date(`${item.attendance_date.slice(0, 10)}T12:00:00Z`).toLocaleDateString('en-IN', { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short' })}</Text>
       <Text style={{ color: c.textSecondary, fontSize: t.fontSizeSM }}>{statusName(item.status)}</Text>
     </View>
-    <Text style={{ color: c.textSecondary, fontSize: t.fontSizeSM }}>In {formatTime(item.check_in_time, zone)}  ·  Out {formatTime(item.check_out_time, zone)}</Text>
+    <Text style={{ color: c.textSecondary, fontSize: t.fontSizeSM }}>In {formatAttendanceTime(item.check_in_time, zone) || '—'}  ·  Out {formatAttendanceTime(item.check_out_time, zone) || '—'}</Text>
   </View>;
 });
 
@@ -93,7 +92,7 @@ export default function AttendancePanel({ embedded = false, isViewingAsAdmin = f
   const identity = `${user?.schoolId}:${user?.userId}:${user?.portalContexts?.activeContextId}`;
   const historyIdentity = useRef(identity);
   historyIdentity.current = identity;
-  const dateParts = (state.status?.attendance_date || new Date().toISOString().slice(0, 10)).split('-');
+  const dateParts = (state.status?.attendance_date || todayInIST()).split('-');
   const month = new Date(Date.UTC(Number(dateParts[0]), Number(dateParts[1]) - 1 + monthOffset, 1));
   const fromDate = month.toISOString().slice(0, 10);
   const toDate = new Date(Date.UTC(month.getUTCFullYear(), month.getUTCMonth() + 1, 0)).toISOString().slice(0, 10);
@@ -115,7 +114,7 @@ export default function AttendancePanel({ embedded = false, isViewingAsAdmin = f
     try { await Promise.all([refresh(), loadHistory()]); }
     finally { setRefreshing(false); }
   }, [refresh, loadHistory]);
-  const zone = state.status?.school_timezone || 'Asia/Kolkata';
+  const zone = state.status?.school_timezone || IST;
   const renderHistory = useCallback(({ item }: { item: HistoryRow }) => <HistoryItem item={item} zone={zone} />, [zone]);
   const c = theme.colors, t = theme.typography, s = theme.spacing, shape = theme.shape;
   const card = { backgroundColor: c.surface, padding: s.lg + s.xs, borderRadius: shape.borderRadiusXL, borderWidth: 1, borderColor: c.borderLight, gap: s.md } as const;
@@ -210,7 +209,7 @@ export default function AttendancePanel({ embedded = false, isViewingAsAdmin = f
                 <Ionicons name={isIn ? 'log-in-outline' : 'log-out-outline'} size={16} color={c.primary} />
                 <Text style={caption}>{isIn ? 'Check in' : 'Check out'}</Text>
               </View>
-              <Text style={{ ...title, fontSize: t.fontSizeXL, fontVariant: ['tabular-nums'] }}>{formatTime(time, zone)}</Text>
+              <Text style={{ ...title, fontSize: t.fontSizeXL, fontVariant: ['tabular-nums'] }}>{formatAttendanceTime(time, zone) || '—'}</Text>
               <Text style={caption}>{time ? 'Recorded' : 'Not recorded'}</Text>
               {windows && <Text style={[caption, { fontSize: t.fontSizeXS }]}>{(isIn ? windows.check_in_start : windows.check_out_start).slice(0, 5)}–{(isIn ? windows.check_in_end : windows.check_out_end).slice(0, 5)}</Text>}
             </View>;

@@ -19,7 +19,7 @@ jest.mock('../services/apiClient', () => ({ api: { get: jest.fn(), post: jest.fn
 jest.mock('../utils/crossPlatformAlert', () => ({ alertCompat: jest.fn() }));
 jest.mock('../components/AdminHeader', () => ({ __esModule: true, default: () => null }));
 jest.mock('../components/LogoLoader', () => ({ __esModule: true, default: () => null }));
-jest.mock('../components/AppDatePicker', () => ({ __esModule: true, default: () => null, toYMD: () => '2026-11-17' }));
+jest.mock('../components/AppDatePicker', () => ({ __esModule: true, default: () => null }));
 jest.mock('../components/admin/StaffAttendanceCorrectionModal', () => ({ __esModule: true, default: () => null }));
 jest.mock('../components/admin/StaffDeviceManagementModal', () => ({ __esModule: true, default: () => null }));
 jest.mock('../components/admin/CampusGeofenceModal', () => ({ __esModule: true, default: () => null }));
@@ -41,11 +41,21 @@ async function press(label: string) { await act(async () => { await button(label
 
 beforeEach(() => {
   jest.clearAllMocks();
+  jest.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-11-16T18:30:00Z')); // Midnight in India
   Dimensions.set({ window: { width: 390, height: 844, scale: 1, fontScale: 1 } });
   jest.mocked(api.get).mockResolvedValue([{ ...staff }]);
   jest.mocked(api.post).mockResolvedValue({ count: 1 });
 });
-afterEach(() => { act(() => tree?.unmount()); });
+afterEach(() => { act(() => tree?.unmount()); jest.restoreAllMocks(); });
+
+it('opens the IST day and shows both geofenced punches in IST', async () => {
+  jest.mocked(api.get).mockResolvedValueOnce([{ ...staff, status: 'present', verification_source: 'mobile_v2',
+    check_in_time: '2026-11-17T03:00:00.000Z', check_out_time: '2026-11-17T11:15:00.000Z' }]);
+  await render();
+  expect(api.get).toHaveBeenCalledWith('/attendance/staff', { date: '2026-11-17' });
+  expect(tree.root.findByType(AppDatePicker).props.maximumDate).toBe('2026-11-17');
+  expect(screenText()).toContain('IN: 08:30  ·  OUT: 16:45 IST');
+});
 
 it.each([['Mark Present', 'present'], ['Mark Half-Day', 'half_day']])('keeps the legacy %s save independent of the geofenced punch protocol', async (label, status) => {
   await render(); await press(label); await press('Save Attendance');
@@ -64,7 +74,7 @@ it('reloads the authoritative correction source and retained punch times after a
     .mockResolvedValueOnce([{ ...staff, status: 'half_day', verification_source: 'admin_correction', check_in_time: '2026-11-17T08:30:00.000Z' }]);
   await render(); await press('Mark Half-Day'); await press('Save Attendance');
   const text = tree.root.findAllByType(Text).map((node: any) => content(node.props.children)).join(' ');
-  expect(text).toContain('Admin correction'); expect(text).toContain('IN: 08:30');
+  expect(text).toContain('Admin correction'); expect(text).toContain('IN: 14:00 IST');
   expect(text).not.toContain('Verified on mobile');
 });
 

@@ -33,6 +33,8 @@ import { LinearGradient } from 'expo-linear-gradient';
 import Svg, { Circle } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
 import { useRouter, useLocalSearchParams, Redirect } from 'expo-router';
+import { endOfMonth, format, parseISO, startOfMonth } from 'date-fns';
+import { formatAttendanceTime, todayInIST } from '../../src/utils/staffAttendanceTime';
 import StaffTodayAttendanceCard from '../../src/components/StaffTodayAttendanceCard';
 import { useTheme } from '../../src/hooks/useTheme';
 import StaffHeader from '../../src/components/StaffHeader';
@@ -181,8 +183,8 @@ function groupByWeek(records: AttendanceRecord[]): WeekGroup[] {
     );
     const groups: WeekGroup[] = [];
     sorted.forEach((record) => {
-        const monday = getMonday(new Date(record.attendance_date));
-        const key = monday.toISOString().split('T')[0];
+        const monday = getMonday(parseISO(record.attendance_date.slice(0, 10)));
+        const key = format(monday, 'yyyy-MM-dd');
         let group = groups.find((g) => g.key === key);
         if (!group) {
             group = { key, label: formatWeekLabel(monday), records: [] };
@@ -387,13 +389,11 @@ function RecordRow({
     dividerColor: string;
 }) {
     const { style: pressStyle, onPressIn, onPressOut } = usePressScale(0.98);
-    const dateObj = new Date(record.attendance_date);
+    const dateObj = parseISO(record.attendance_date.slice(0, 10));
     const weekday = dateObj.toLocaleDateString('en-US', { weekday: 'long' });
     const weekdayShort = dateObj.toLocaleDateString('en-US', { weekday: 'short' });
     const dayNum = dateObj.getDate();
-    const markedTime = record.marked_at
-        ? new Date(record.marked_at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
-        : '—';
+    const markedTime = formatAttendanceTime(record.marked_at) || '—';
     const badgeBg = isDark ? meta.bgDark : meta.bgLight;
     const badgeText = isDark ? meta.textDark : meta.textLight;
 
@@ -491,7 +491,7 @@ function StaffMyAttendanceScreen() {
     const [loading, setLoading] = useState(true);
     const [records, setRecords] = useState<AttendanceRecord[]>([]);
 
-    const [currentMonthDate, setCurrentMonthDate] = useState(new Date());
+    const [currentMonthDate, setCurrentMonthDate] = useState(() => startOfMonth(parseISO(todayInIST())));
     const [activeFilter, setActiveFilter] = useState<FilterValue>('all');
 
     const scrollY = useSharedValue(0);
@@ -513,8 +513,8 @@ function StaffMyAttendanceScreen() {
     const orb2Color = isDark ? 'rgba(0,196,140,0.06)' : 'rgba(0,196,140,0.04)';
 
     // ── Date range ───────────────────────────────────────────────────────────
-    const firstDay = new Date(currentMonthDate.getFullYear(), currentMonthDate.getMonth(), 1).toISOString().split('T')[0];
-    const lastDay = new Date(currentMonthDate.getFullYear(), currentMonthDate.getMonth() + 1, 0).toISOString().split('T')[0];
+    const firstDay = format(currentMonthDate, 'yyyy-MM-dd');
+    const lastDay = format(endOfMonth(currentMonthDate), 'yyyy-MM-dd');
 
     // ── Data fetching (unchanged business logic) ────────────────────────────
     const fetchAttendance = useCallback(async () => {

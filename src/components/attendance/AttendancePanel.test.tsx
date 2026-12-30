@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-require-imports */
 import React from 'react';
-import { Platform } from 'react-native';
+import { Platform, Text } from 'react-native';
 import AttendancePanel from './AttendancePanel';
 const { create, act } = require('react-test-renderer');
 let mockState: any;
@@ -27,6 +27,14 @@ beforeEach(() => {
       campus: { name: 'School', configured: true }, enforcement_mode: 'pilot' }, act: mockAction, refresh: jest.fn().mockResolvedValue(undefined) };
 });
 afterEach(() => act(() => tree?.unmount()));
+it('shows today and previous activity in IST without shifting offset timestamps twice', async () => {
+  Object.assign(mockState.status, { check_in_at: '2026-11-18T03:00:00Z', check_out_at: '2026-11-18T11:15:00Z' });
+  mockGet.mockResolvedValueOnce([{ id: '1', attendance_date: '2026-11-17', status: 'present',
+    check_in_time: '2026-11-17T09:05:00+05:30', check_out_time: '2026-11-17T12:00:00Z' }]);
+  await mount({ embedded: false });
+  const labels = tree.root.findAllByType(Text).map((node: any) => [node.props.children].flat().join(''));
+  expect(labels).toEqual(expect.arrayContaining(['8:30 AM', '4:45 PM', 'In 9:05 AM  ·  Out 5:30 PM']));
+});
 it('exposes swipe check-in without starting attendance on mount', async () => {
   const button = await mount();
   expect(button).toMatchObject({ label: 'Check in', interaction: 'swipe', disabled: false });
