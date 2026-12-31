@@ -27,6 +27,12 @@ jest.mock('../components/admin/StaffAttendanceExceptionsModal', () => ({ __esMod
 
 let tree: any;
 const staff = { staff_id: 'staff-1', staff_name: 'Test Teacher', status: 'absent', person_id: 'staff-person' };
+const largeRoster = Array.from({ length: 125 }, (_, i) => ({
+  ...staff,
+  staff_id: `staff-${i + 1}`,
+  staff_name: `Teacher ${String(i + 1).padStart(2, '0')}`,
+  designation: i < 24 ? 'Primary' : 'Secondary',
+}));
 const content = (value: any): string => typeof value === 'string' ? value : Array.isArray(value)
   ? value.map(content).join('') : value?.props ? content(value.props.children) : '';
 function button(label: string) {
@@ -113,10 +119,43 @@ it('marks only search results present and submits only the changed staff', async
   jest.mocked(api.get).mockResolvedValue([{ ...staff }, { ...staff, staff_id: 'staff-2', staff_name: 'Other Teacher' }]);
   await render();
   await act(async () => tree.root.findByType(TextInput).props.onChangeText('Test Teacher'));
-  await press('Mark all visible staff present');
+  await press('Mark 1 present');
   expect(screenText()).toContain('1 unsaved change');
   await press('Save Attendance');
   expect(jest.mocked(api.post).mock.calls[0][1].attendance).toEqual([{ staff_id: 'staff-1', status: 'present' }]);
+});
+
+it('shows the complete roster in one list and saves edits to the first and last members together', async () => {
+  jest.mocked(api.get).mockResolvedValue(largeRoster);
+  await render();
+  expect(screenText()).toContain('125 of 125 staff');
+  expect(button('Previous page')).toBeUndefined();
+  expect(button('Next page')).toBeUndefined();
+  await press('Mark Present');
+  const halfDayButtons = tree.root.findAllByType(TouchableOpacity)
+    .filter((node: any) => node.props.accessibilityLabel === 'Mark Half-Day');
+  expect(halfDayButtons).toHaveLength(125);
+  await act(async () => halfDayButtons.at(-1).props.onPress());
+  expect(screenText()).toContain('2 unsaved changes');
+  await press('Save Attendance');
+  expect(jest.mocked(api.post).mock.calls[0][1].attendance).toEqual([
+    { staff_id: 'staff-1', status: 'present' },
+    { staff_id: 'staff-125', status: 'half_day' },
+  ]);
+});
+
+it('bulk marks every staff member that matches a role search', async () => {
+  jest.mocked(api.get).mockResolvedValue(largeRoster);
+  await render();
+  await act(async () => tree.root.findByType(TextInput).props.onChangeText('Primary'));
+  expect(screenText()).toContain('24 of 125 staff');
+  expect(button('Correct attendance for Teacher 24')).toBeDefined();
+  expect(button('Correct attendance for Teacher 25')).toBeUndefined();
+  await press('Mark all 24 present');
+  await press('Save Attendance');
+  expect(jest.mocked(api.post).mock.calls[0][1].attendance).toEqual(
+    largeRoster.slice(0, 24).map(({ staff_id }) => ({ staff_id, status: 'present' })),
+  );
 });
 
 it('requires an explicit discard before changing dates with unsaved edits', async () => {

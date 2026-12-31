@@ -2,7 +2,7 @@ import { TourTarget } from '@/src/features/app-tour';
 import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   View, Text, StyleSheet, TouchableOpacity, RefreshControl, Modal,
-  Pressable, ScrollView, FlatList, Image, TextInput, useWindowDimensions,
+  Pressable, ScrollView, Image, TextInput, useWindowDimensions,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as Crypto from 'expo-crypto';
@@ -31,7 +31,6 @@ const STATUS_META = {
   half_day: { label: 'Half-Day', icon: 'time', lightText: '#92400E', darkText: '#FCD34D', lightBg: '#FFFBEB', darkBg: '#392F1D' },
 } as const;
 const STATUS_KEYS = ['present', 'absent', 'half_day'] as const;
-const staffKey = (item: any) => String(item.staff_id);
 const SOURCE_LABELS: Record<string, string> = {
   admin_manual: 'Manual entry', admin_correction: 'Admin correction', mobile_v2: 'Verified on mobile',
 };
@@ -364,11 +363,6 @@ export default function AdminAttendanceScreen() {
     weekday: 'short', month: 'short', day: 'numeric', year: 'numeric',
   });
 
-  const renderStaff = useCallback(({ item }: { item: any }) => (
-    <StaffCard staff={item} isDark={isDark} compact={isCompact}
-      isSelf={isOwnStaffRecord(item, user)} disabled={isSaving || refreshing || !!loadError}
-      onSelectStatus={setStaffStatus} onOpenCorrection={openCorrection} />
-  ), [isDark, isCompact, user, isSaving, refreshing, loadError, setStaffStatus, openCorrection]);
   const blocked = isSaving || refreshing || loading || !!loadError;
 
   return (
@@ -381,15 +375,14 @@ export default function AdminAttendanceScreen() {
             rightAction={{ icon: 'analytics-outline', accessibilityLabel: 'Attendance insights', onPress: () => router.push('/admin/attendance-risk' as any) }} />
         </TourTarget>
         <View style={[styles.body, isNarrow && styles.bodyNarrow]}>
-          <FlatList data={loading || loadError ? [] : filteredStaff} keyExtractor={staffKey} renderItem={renderStaff}
+          <ScrollView
             style={styles.list} contentContainerStyle={styles.listContent} keyboardShouldPersistTaps="handled"
-            showsVerticalScrollIndicator initialNumToRender={10} maxToRenderPerBatch={10} windowSize={7}
-            refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} enabled={!isSaving} tintColor={colors.primary} colors={[colors.primary]} />}
-            ListHeaderComponent={<View>
+            keyboardDismissMode="on-drag" showsVerticalScrollIndicator
+            refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} enabled={!isSaving} tintColor={colors.primary} colors={[colors.primary]} />}>
+            <View>
               <View style={[styles.pageHeading, isCompact && styles.pageHeadingStacked]}>
                 <View style={styles.headingCopy}>
-                  <Text accessibilityRole="header" style={[styles.pageTitle, { color: colors.textStrong }]}>{isNarrow ? 'Staff register' : 'Daily register'}</Text>
-                  {!isCompact && <Text style={[styles.pageSubtitle, { color: colors.textSecondary }]}>Choose a status for each person, then save your changes.</Text>}
+                  <Text accessibilityRole="header" style={[styles.pageTitle, { color: colors.textStrong }]}>Daily register</Text>
                 </View>
                 <View style={[styles.adminActions, isCompact && styles.adminActionsFull]}>
                   {([
@@ -406,15 +399,18 @@ export default function AdminAttendanceScreen() {
               </View>
 
               <View style={[styles.summaryStrip, { backgroundColor: colors.card, borderColor: colors.border }, isCompact && styles.summaryStacked]}>
-                <View style={[styles.summaryCopy, isCompact && styles.summaryCopyStacked]}>
-                  <Text style={[styles.dateTitle, { color: colors.textStrong }]}>{isToday ? 'Today · ' : ''}{todayStr}</Text>
+                <View style={[styles.summaryCopy, { backgroundColor: colors.navPill }, isCompact && styles.summaryCopyStacked]}>
+                  <View style={styles.dateHeading}>
+                    <Ionicons name="calendar-outline" size={17} color={colors.primary} />
+                    <Text style={[styles.dateTitle, { color: colors.textStrong }]}>{isToday ? 'Today · ' : ''}{todayStr}</Text>
+                  </View>
                   <View style={styles.pctRow}>
                     <Text style={[styles.pctText, { color: isDark ? STATUS_META.present.darkText : STATUS_META.present.lightText }, isCompact && styles.pctTextCompact]}>{presentPct}%</Text>
-                    <Text style={[styles.pctSub, { color: colors.textSecondary }]}>{stats.present} of {stats.total} staff present</Text>
+                    <Text style={[styles.resultCount, { color: colors.textSecondary }]}>{stats.present} of {stats.total} staff present</Text>
                   </View>
-                  {!isCompact && <View style={[styles.progressTrack, { backgroundColor: colors.border }]}>
+                  <View style={[styles.progressTrack, { backgroundColor: colors.border }]}>
                     <View style={[styles.progressFill, { width: `${presentPct}%`, backgroundColor: colors.success }]} />
-                  </View>}
+                  </View>
                 </View>
                 <View style={styles.statRow}>
                   {STATUS_KEYS.map((key) => {
@@ -461,33 +457,40 @@ export default function AdminAttendanceScreen() {
                   </TouchableOpacity>}
                 </View>
               </View>
+            </View>
 
-              <View style={styles.listHeading}>
-                <View style={styles.listHeadingCopy}>
-                  <Text accessibilityRole="header" style={[styles.sectionTitle, { color: colors.textStrong }]}>Staff register</Text>
-                  <Text style={[styles.resultCount, { color: colors.textSecondary }]}>{filteredStaff.length} of {staffList.length} staff</Text>
-                </View>
-                <TouchableOpacity onPress={handleMarkAll} disabled={blocked || filteredStaff.length === 0}
-                  accessibilityRole="button" accessibilityLabel="Mark all visible staff present" activeOpacity={0.65}
-                  style={[styles.bulkButton, { borderColor: colors.border }, (blocked || filteredStaff.length === 0) && styles.muted]}>
-                  <Ionicons name="checkmark-done-outline" size={18} color={colors.primary} />
-                  <Text style={[styles.linkText, { color: colors.primary }]}>Mark visible present</Text>
-                </TouchableOpacity>
+            <View style={styles.listHeading}>
+              <View style={styles.listHeadingCopy}>
+                <Text accessibilityRole="header" style={[styles.sectionTitle, { color: colors.textStrong }]}>Staff</Text>
+                {!loading && !loadError && <Text style={[styles.resultCount, { color: colors.textSecondary }]} accessibilityLiveRegion="polite">
+                  {`${filteredStaff.length} of ${staffList.length} staff`}
+                </Text>}
               </View>
-            </View>}
-            ListEmptyComponent={loading ? <View accessibilityLabel="Loading attendance" style={styles.loadingRows}>
+              {!loading && !loadError && !!filteredStaff.length && <TouchableOpacity onPress={handleMarkAll} disabled={blocked}
+                accessibilityRole="button" accessibilityState={{ disabled: blocked }} activeOpacity={0.65}
+                style={[styles.bulkButton, { backgroundColor: colors.navPill }, blocked && styles.muted]}>
+                <Ionicons name="checkmark-done-outline" size={18} color={colors.primary} />
+                <Text style={[styles.linkText, { color: colors.primary }]}>
+                  {filteredStaff.length === 1 ? 'Mark 1 present' : `Mark all ${filteredStaff.length} present`}
+                </Text>
+              </TouchableOpacity>}
+            </View>
+            {loading ? <View accessibilityLabel="Loading attendance" style={styles.loadingRows}>
               {[0, 1, 2, 3].map((row) => <View key={row} style={[styles.skeletonRow, { backgroundColor: colors.card, borderColor: colors.border }]}>
                 <View style={[styles.skeletonAvatar, { backgroundColor: colors.border }]} />
                 <View style={styles.skeletonCopy}><View style={[styles.skeletonLine, { backgroundColor: colors.border }]} /><View style={[styles.skeletonLineShort, { backgroundColor: colors.border }]} /></View>
               </View>)}
-            </View> : <View style={styles.emptyBox}>
+            </View> : loadError || !filteredStaff.length ? <View style={styles.emptyBox}>
               <View style={[styles.emptyIcon, { backgroundColor: colors.navPill }]}><Ionicons name={loadError ? 'cloud-offline-outline' : staffList.length ? 'search-outline' : 'people-outline'} size={32} color={colors.primary} /></View>
               <Text accessibilityRole="header" style={[styles.emptyTitle, { color: colors.textStrong }]}>{loadError ? 'Unable to load attendance' : staffList.length ? 'No matching staff' : 'No staff to display'}</Text>
               <Text style={[styles.emptySub, { color: colors.textSecondary }]}>{loadError || (staffList.length ? 'Try another name or role, or clear your filters.' : 'Staff attendance will appear here once staff are available.')}</Text>
               <TouchableOpacity accessibilityRole="button" activeOpacity={0.65} onPress={hasActiveFilters && !loadError ? clearFilters : onRefresh} style={[styles.emptyAction, { backgroundColor: colors.navPill }]}>
                 <Text style={[styles.linkText, { color: colors.primary }]}>{hasActiveFilters && !loadError ? 'Clear filters' : 'Try again'}</Text>
               </TouchableOpacity>
-            </View>} />
+            </View> : filteredStaff.map((item) => <StaffCard key={String(item.staff_id)}
+              staff={item} isDark={isDark} compact={isCompact} isSelf={isOwnStaffRecord(item, user)} disabled={blocked}
+              onSelectStatus={setStaffStatus} onOpenCorrection={openCorrection} />)}
+          </ScrollView>
 
           {!!staffList.length && !loading && <View style={[styles.saveBar, { backgroundColor: colors.card, borderColor: colors.border, paddingBottom: Math.max(insets.bottom, Spacing.sm) }, isCompact && styles.saveBarStacked]}>
             <View style={styles.saveMeta} accessibilityLiveRegion="polite">
@@ -525,7 +528,7 @@ const styles = StyleSheet.create({
   body: { flex: 1, minHeight: 0, width: '100%', maxWidth: 1248, alignSelf: 'center', paddingHorizontal: Spacing.lg },
   bodyNarrow: { paddingHorizontal: Spacing.md },
   list: { flex: 1, minHeight: 0 },
-  listContent: { flexGrow: 1, paddingTop: Spacing.md, paddingBottom: Spacing.md },
+  listContent: { paddingTop: Spacing.md, paddingBottom: Spacing.lg },
   pageHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: Spacing.md, marginBottom: Spacing.md },
   pageHeadingStacked: { alignItems: 'stretch', flexDirection: 'column' },
   headingCopy: { minWidth: 0, flexShrink: 1 },
@@ -535,16 +538,16 @@ const styles = StyleSheet.create({
   adminActionsFull: { width: '100%' },
   adminAction: { flexGrow: 1, minHeight: 44, paddingHorizontal: Spacing.sm, paddingVertical: Spacing.xs, borderRadius: Radii.md, borderWidth: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: Spacing.xxs },
   adminActionText: { ...Typography.caption, fontWeight: '600' },
-  summaryStrip: { borderWidth: 1, borderRadius: Radii.xl, padding: Spacing.sm, flexDirection: 'row', alignItems: 'center', gap: Spacing.lg, marginBottom: Spacing.md },
-  summaryStacked: { flexDirection: 'column', alignItems: 'stretch', gap: Spacing.md },
-  summaryCopy: { flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0 },
+  summaryStrip: { borderWidth: 1, borderRadius: Radii.xl, padding: Spacing.sm, flexDirection: 'row', alignItems: 'stretch', gap: Spacing.sm, marginBottom: Spacing.md },
+  summaryStacked: { flexDirection: 'column' },
+  summaryCopy: { flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0, justifyContent: 'center', borderRadius: Radii.lg, padding: Spacing.sm, gap: Spacing.xxs },
   summaryCopyStacked: { flexGrow: 0, flexShrink: 0, flexBasis: 'auto' },
-  dateTitle: { ...Typography.title, marginBottom: Spacing.xxs },
+  dateHeading: { flexDirection: 'row', alignItems: 'center', gap: Spacing.xs },
+  dateTitle: { ...Typography.title, flexShrink: 1 },
   pctRow: { flexDirection: 'row', alignItems: 'baseline', flexWrap: 'wrap', gap: Spacing.xs },
   pctText: { ...Typography.stat },
   pctTextCompact: { ...Typography.subheading, fontWeight: '700' },
-  pctSub: { ...Typography.caption },
-  progressTrack: { height: 4, borderRadius: Radii.pill, marginTop: Spacing.xs, overflow: 'hidden', maxWidth: 320 },
+  progressTrack: { height: 5, borderRadius: Radii.pill, marginTop: Spacing.xxs, overflow: 'hidden' },
   progressFill: { height: '100%', borderRadius: Radii.pill },
   statRow: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.xs, flexGrow: 1 },
   statCard: { flex: 1, minWidth: 72, borderRadius: Radii.md, borderWidth: 1, paddingHorizontal: Spacing.sm, paddingVertical: Spacing.sm, alignItems: 'center', justifyContent: 'center', gap: Spacing.xxs },
@@ -569,11 +572,11 @@ const styles = StyleSheet.create({
   filterChipText: { ...Typography.caption, fontWeight: '600', flex: 1 },
   clearFilters: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', minHeight: 44, paddingHorizontal: Spacing.xs, gap: Spacing.xxs },
   linkText: { ...Typography.caption, fontWeight: '600', flexShrink: 1 },
-  listHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: Spacing.xs, marginBottom: Spacing.xs },
-  listHeadingCopy: { gap: Spacing.xxs },
+  listHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: Spacing.xs, marginBottom: Spacing.sm },
+  listHeadingCopy: { minWidth: 0, flexShrink: 1, gap: Spacing.xxs },
   sectionTitle: { ...Typography.title },
   resultCount: { ...Typography.caption },
-  bulkButton: { borderWidth: 1, borderRadius: Radii.md, flexDirection: 'row', alignItems: 'center', gap: Spacing.xs, minHeight: 44, paddingHorizontal: Spacing.sm },
+  bulkButton: { borderRadius: Radii.md, flexDirection: 'row', alignItems: 'center', flexShrink: 1, gap: Spacing.xs, minHeight: 44, paddingHorizontal: Spacing.sm },
   card: { flexDirection: 'row', alignItems: 'center', gap: Spacing.md, borderWidth: 1, borderRadius: Radii.lg, padding: Spacing.md, marginBottom: Spacing.xs, overflow: 'hidden' },
   cardStacked: { flexDirection: 'column', alignItems: 'stretch', gap: Spacing.sm },
   cardIdentity: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: Spacing.sm },
@@ -613,7 +616,7 @@ const styles = StyleSheet.create({
   skeletonCopy: { flex: 1, gap: Spacing.xs },
   skeletonLine: { width: '60%', maxWidth: 220, height: 14, borderRadius: Radii.sm },
   skeletonLineShort: { width: '40%', maxWidth: 140, height: 12, borderRadius: Radii.sm },
-  saveBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', borderWidth: 1, borderBottomWidth: 0, borderTopLeftRadius: Radii.lg, borderTopRightRadius: Radii.lg, paddingHorizontal: Spacing.md, paddingTop: Spacing.sm, gap: Spacing.sm },
+  saveBar: { flexShrink: 0, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', borderWidth: 1, borderBottomWidth: 0, borderTopLeftRadius: Radii.lg, borderTopRightRadius: Radii.lg, paddingHorizontal: Spacing.md, paddingTop: Spacing.sm, gap: Spacing.sm },
   saveBarStacked: { flexDirection: 'column', alignItems: 'stretch' },
   saveMeta: { flexDirection: 'row', alignItems: 'center', gap: Spacing.xs, flex: 1, minWidth: 0 },
   saveMetaCopy: { flex: 1, gap: Spacing.xxs },

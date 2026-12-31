@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Animated,
@@ -14,8 +14,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useApiQuery } from '../../../hooks/useApiQuery';
-import type { FeeDefaultersResponse } from '../../../services/feeRecoveryService';
+import ClassRoster from './ClassRoster';
 import type { CampusDues } from './useCampusDues';
 import { type ClassDue, type Colors, campusColors, mapPage, money, perMap } from './model';
 import { useCampusMotion } from './useCampusMotion';
@@ -48,14 +47,12 @@ function Action({ label, run, colors, symbol, disabled }: ActionProps) {
 function Shortcut({
   label,
   detail,
-  value,
   icon,
   run,
   colors,
 }: {
   label: string;
   detail: string;
-  value?: string;
   icon: React.ComponentProps<typeof Ionicons>['name'];
   run: () => void;
   colors: Colors;
@@ -63,114 +60,20 @@ function Shortcut({
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={value ? `${label}, ${value}` : label}
+      accessibilityLabel={label}
       accessibilityHint={detail}
       onPress={run}
-      style={({ pressed }) => [s.shortcut, { backgroundColor: pressed ? colors.tint : colors.paper }]}
+      style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => [
+        s.shortcut,
+        { borderColor: colors.border, backgroundColor: pressed || hovered ? colors.tint : colors.paper },
+      ]}
     >
-      <View style={[s.shortcutIcon, { backgroundColor: colors.tint }]}>
-        <Ionicons name={icon} size={19} color={colors.accent} />
-      </View>
-      <View style={s.shortcutText}>
-        <Text style={[s.name, { color: colors.ink }]}>{label}</Text>
-        <Text style={[s.detail, { color: colors.faint }]}>{detail}</Text>
-        {value && <Text style={[s.value, { color: colors.ink }]}>{value}</Text>}
-      </View>
-      <Ionicons name="chevron-forward" size={17} color={colors.faint} />
+      <Ionicons name={icon} size={18} color={colors.accent} />
+      <Text style={[s.shortcutLabel, { color: colors.ink }]}>{label}</Text>
     </Pressable>
   );
 }
 
-function Roster({
-  item,
-  userId,
-  page,
-  limit,
-  colors,
-  refresh,
-  compact,
-}: {
-  item: ClassDue;
-  userId: string | null;
-  page: number;
-  limit: number;
-  colors: Colors;
-  refresh: number;
-  compact: boolean;
-}) {
-  const router = useRouter();
-  const { data, loading, error, refetch } = useApiQuery<FeeDefaultersResponse>(
-    '/fees/recovery/defaulters',
-    'campus-students',
-    0,
-    userId,
-    { query: { class_id: item.id, page, limit }, silent: true, revalidateOnMount: true },
-  );
-  const lastRefresh = React.useRef(refresh);
-  useEffect(() => {
-    if (lastRefresh.current !== refresh) {
-      lastRefresh.current = refresh;
-      void refetch();
-    }
-  }, [refresh, refetch]);
-  const rows = data?.data;
-  if (loading && !data) return <ActivityIndicator style={s.state} color={colors.accent} />;
-  // Never display another class in the inspector if an old API ignores its filter.
-  if (
-    error ||
-    !Array.isArray(rows) ||
-    rows.some(
-      (row) => !row?.student_id || row.class_id !== item.id || !Number.isFinite(row.total_outstanding),
-    )
-  ) {
-    return (
-      <View style={s.state}>
-        <Text style={{ color: colors.faint }}>Couldn’t load students.</Text>
-        <Action label="Retry students" run={() => void refetch()} colors={colors} />
-      </View>
-    );
-  }
-  if (!rows.length)
-    return <Text style={[s.state, { color: colors.faint }]}>No current dues on this page.</Text>;
-  return (
-    <>
-      {rows.map((row) => (
-        <Pressable
-          key={row.student_id}
-          accessibilityRole="button"
-          accessibilityLabel={`Open ${row.student_name} fee ledger, ${money(row.total_outstanding)} due`}
-          onPress={() =>
-            router.push({
-              pathname: '/accounts/fees/details',
-              params: { studentId: row.student_id, name: row.student_name },
-            })
-          }
-          style={({ pressed }) => [
-            s.row,
-            {
-              backgroundColor: pressed ? colors.tint : colors.paper,
-              borderColor: colors.border,
-              minHeight: compact ? 44 : 60,
-            },
-          ]}
-        >
-          <View style={[{ flex: 1, minWidth: 0 }, compact && s.line]}>
-            <Text numberOfLines={1} style={[s.name, { color: colors.ink, flexShrink: 1 }]}>
-              {row.student_name}
-            </Text>
-            <Text
-              numberOfLines={1}
-              style={{ color: colors.faint, fontSize: 14, marginLeft: compact ? 8 : 0 }}
-            >
-              {[row.class_name, row.section_name].filter(Boolean).join(' · ')}
-            </Text>
-          </View>
-          <Text style={[s.value, { color: colors.ink }]}>{money(row.total_outstanding)}</Text>
-        </Pressable>
-      ))}
-    </>
-  );
-}
 function ClassList({
   classes,
   selected,
@@ -238,31 +141,26 @@ export default function CampusPanel({
   );
   const [list, setList] = useState(false);
   const [picker, setPicker] = useState(false);
-  const [page, setPage] = useState(1);
-  const [expanded, setExpanded] = useState(false);
   const motion = useCampusMotion();
   const wide = width >= 890 && fontScale < 1.45;
-  const dense = !wide || height < 810;
   const inspectorWidth = Math.min(540, Math.max(330, width * 0.315));
+  const compact = (wide ? inspectorWidth : width) / fontScale < 390;
   const reserved = !wide && width < 600 && !list && dues.items.length > perMap ? 34 : 0;
   const stageHeight = wide
     ? Math.max(620, Math.min(1000, height - 68, (width - inspectorWidth) * 0.96))
     : Math.min(560, width * 0.75 + 95);
-  const limit = wide ? 6 : expanded ? 10 : 3;
   const group = useMemo(
     () => mapPage(dues.items, choice ?? dues.items.find((item) => item.count)?.id),
     [dues.items, choice],
   );
   const active = group.active;
-  const pages = Math.ceil((active?.count ?? 0) / limit);
-  const current = Math.min(page, Math.max(pages, 1));
   const pending = waiting || dues.loading;
+  const hasDues = (active?.count ?? 0) > 0;
+  const showRoster = hasDues || (dues.canBrowseStudents && !pending);
   function select(id: string) {
     motion.move();
     setChoice(id);
     if (Platform.OS === 'web' && campusClass !== id) router.setParams({ campusClass: id });
-    setPage(1);
-    setExpanded(false);
     setPicker(false);
     if (!wide) setList(false);
   }
@@ -401,17 +299,38 @@ export default function CampusPanel({
         {!wide && <View style={[s.handle, { backgroundColor: colors.border }]} />}
         <Animated.View style={[s.inspector, motion.reveal]}>
           {active ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={'Select class, ' + active.label}
-              onPress={() => setPicker(true)}
-              style={({ pressed }) => [s.classPicker, pressed && { opacity: 0.65 }]}
-            >
-              <Text numberOfLines={1} style={[title(wide ? 29 : 24), { flexShrink: 1 }]}>
-                {active.label}
-              </Text>
-              <Ionicons name="chevron-down" size={19} color={colors.ink} />
-            </Pressable>
+            <View style={s.heading}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={'Select class, ' + active.label}
+                onPress={() => setPicker(true)}
+                style={({ pressed }) => [s.classPicker, pressed && { opacity: 0.65 }]}
+              >
+                <Text numberOfLines={1} style={[title(wide ? 29 : 24), { flexShrink: 1 }]}>
+                  {active.label}
+                </Text>
+                <Ionicons name="chevron-down" size={19} color={colors.ink} />
+              </Pressable>
+              {dues.items.length > 1 && (
+                <View style={[s.segment, outline]}>
+                  <Action
+                    label="Previous class"
+                    symbol="‹"
+                    colors={colors}
+                    disabled={group.index === 0}
+                    run={() => select(dues.items[group.index - 1].id)}
+                  />
+                  <View style={[s.divider, outline]} />
+                  <Action
+                    label="Next class"
+                    symbol="›"
+                    colors={colors}
+                    disabled={group.index === dues.items.length - 1}
+                    run={() => select(dues.items[group.index + 1].id)}
+                  />
+                </View>
+              )}
+            </View>
           ) : (
             <Text accessibilityRole="header" style={title(24)}>
               {pending ? 'Loading classes…' : dues.failed ? 'Campus unavailable' : 'Accounts'}
@@ -419,14 +338,16 @@ export default function CampusPanel({
           )}
 
           {active?.amount != null && active.count != null && (
-            <View style={[s.balance, outline, { backgroundColor: colors.tint }]}>
-              <View style={s.balanceMetric}>
+            <View style={[s.balance, compact && s.compactBalance, outline, { backgroundColor: colors.tint }]}>
+              <View style={[s.balanceMetric, compact && s.compactMetric]}>
                 <Text style={[s.detail, faint]}>Open dues</Text>
-                <Text style={[s.metricValue, ink]}>{money(active.amount)}</Text>
+                <Text style={[s.metricValue, compact && s.smallValue, ink]}>{money(active.amount)}</Text>
               </View>
-              <View style={s.balanceMetric}>
+              <View style={[s.balanceMetric, compact && s.compactMetric]}>
                 <Text style={[s.detail, faint]}>Students with dues</Text>
-                <Text style={[s.metricValue, ink]}>{active.count.toLocaleString('en-IN')}</Text>
+                <Text style={[s.metricValue, compact && s.smallValue, ink]}>
+                  {active.count.toLocaleString('en-IN')}
+                </Text>
               </View>
             </View>
           )}
@@ -435,78 +356,50 @@ export default function CampusPanel({
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={dues.canCollect ? 'Collect fees' : 'All tools'}
-              accessibilityHint={dues.canCollect && active ? `Find a student in ${active.label} to record a payment` : undefined}
+              accessibilityHint={
+                dues.canCollect && active
+                  ? `Find a student in ${active.label} to record a payment`
+                  : undefined
+              }
               onPress={dues.canCollect ? fees : onTools}
               style={({ pressed }) => [s.collect, { backgroundColor: pressed ? '#a5200e' : '#d9361d' }]}
             >
               <Text style={s.cta}>{dues.canCollect ? 'Collect fees' : 'All tools'}</Text>
               <Ionicons name="arrow-forward" color="#fff" size={21} />
             </Pressable>
-            {(dues.canView || dues.canRemind) && (
-              <View style={[s.shortcuts, outline]}>
-                {dues.canView && (
-                  <Shortcut label="Due slips" detail="Print fee notices" icon="print-outline" run={slips} colors={colors} />
-                )}
-                {dues.canView && dues.canRemind && <View style={[s.divider, outline]} />}
+            {dues.canView && (
+              <View style={s.shortcuts}>
+                <Shortcut
+                  label="Due slips"
+                  detail="Print fee notices"
+                  icon="print-outline"
+                  run={slips}
+                  colors={colors}
+                />
                 {dues.canRemind && (
-                  <Shortcut label="Reminders" detail="Follow up on unpaid fees" icon="notifications-outline" run={reminders} colors={colors} />
+                  <Shortcut
+                    label="Reminders"
+                    detail="Follow up on unpaid fees"
+                    icon="notifications-outline"
+                    run={reminders}
+                    colors={colors}
+                  />
                 )}
               </View>
             )}
           </View>
 
-          {active && (active.count ?? 0) > 0 && (
-            <View>
-              <View style={[s.heading, s.rosterHeading, outline]}>
-                <Text accessibilityRole="header" style={[s.sectionTitle, ink]}>Student balances</Text>
-                {!wide && (active.count ?? 0) > 3 && (
-                  <Action
-                    label={expanded ? 'Show less' : 'View all'}
-                    colors={colors}
-                    run={() => {
-                      motion.move();
-                      setPage(1);
-                      setExpanded(!expanded);
-                    }}
-                  />
-                )}
-              </View>
-              <Roster
-                key={active.id + ':' + current + ':' + limit}
-                page={current}
-                limit={limit}
-                item={active}
-                compact={dense}
-                userId={dues.userId}
-                refresh={dues.revision}
-                colors={colors}
-              />
-              {(wide || expanded) && pages > 1 && (
-                <View style={[s.line, s.rosterPager]}>
-                  <Action
-                    colors={colors}
-                    label="Previous students"
-                    symbol="‹"
-                    disabled={current <= 1}
-                    run={() => {
-                      motion.move();
-                      setPage(current - 1);
-                    }}
-                  />
-                  <Text style={faint}>{current} / {pages}</Text>
-                  <Action
-                    colors={colors}
-                    label="Next students"
-                    symbol="›"
-                    disabled={current >= pages}
-                    run={() => {
-                      motion.move();
-                      setPage(current + 1);
-                    }}
-                  />
-                </View>
-              )}
-            </View>
+          {active && dues.userId && showRoster && (
+            <ClassRoster
+              key={`${dues.userId}:${active.id}:${hasDues}:${dues.canBrowseStudents}`}
+              item={active}
+              userId={dues.userId}
+              canBrowse={dues.canBrowseStudents}
+              refresh={dues.revision}
+              panelHeight={wide ? stageHeight : undefined}
+              compact={compact}
+              colors={colors}
+            />
           )}
           {dues.failed && (
             <View style={s.heading}>
@@ -518,30 +411,39 @@ export default function CampusPanel({
             <Text style={faint}>Unassigned dues · {money(dues.unassigned.outstanding_amount)}</Text>
           )}
 
-          <View style={s.tools}>
-            <Text accessibilityRole="header" style={[s.sectionTitle, ink]}>Desk shortcuts</Text>
-            <View style={[s.shortcuts, outline]}>
-              {dues.canCollect && (
-                <>
-                  <Shortcut
-                    label="Today’s collection"
-                    detail="Review today’s payments"
-                    value={todayCollection ?? undefined}
-                    icon="calendar-outline"
-                    run={() => router.push('/accounts/fees/today-collection')}
-                    colors={colors}
-                  />
-                  <View style={[s.divider, outline]} />
-                </>
-              )}
-              <Shortcut
-                label="Receipts"
-                detail="Find and reprint receipts"
-                icon="receipt-outline"
-                run={() => router.push('/accounts/receipts')}
-                colors={colors}
-              />
-            </View>
+          <View style={[s.desk, outline]}>
+            {dues.canCollect && (
+              <>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    todayCollection ? `Today’s collection, ${todayCollection}` : 'Today’s collection'
+                  }
+                  onPress={() => router.push('/accounts/fees/today-collection')}
+                  style={({ pressed }) => [s.deskLink, pressed && { opacity: 0.6 }]}
+                >
+                  <View style={s.deskLabel}>
+                    <Text style={[s.detail, faint]}>Today’s collection</Text>
+                    <Ionicons name="open-outline" size={14} color={colors.faint} />
+                  </View>
+                  <Text style={[s.value, ink]}>{todayCollection ?? 'View report'}</Text>
+                </Pressable>
+                <View style={[s.divider, outline]} />
+              </>
+            )}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Receipts"
+              accessibilityHint="Find and reprint receipts"
+              onPress={() => router.push('/accounts/receipts')}
+              style={({ pressed }) => [s.deskLink, pressed && { opacity: 0.6 }]}
+            >
+              <View style={s.deskLabel}>
+                <Text style={[s.detail, faint]}>Receipts</Text>
+                <Ionicons name="open-outline" size={14} color={colors.faint} />
+              </View>
+              <Text style={[s.name, ink]}>Find or reprint</Text>
+            </Pressable>
           </View>
         </Animated.View>
       </View>
@@ -575,29 +477,46 @@ export default function CampusPanel({
 const s = StyleSheet.create({
   outer: { borderBottomWidth: 1 },
   wide: { flexDirection: 'row' },
-  line: { flexDirection: 'row', alignItems: 'center' },
   top: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 },
   segment: { flexDirection: 'row', borderWidth: 1, borderRadius: 10, overflow: 'hidden' },
   tab: { alignItems: 'center', justifyContent: 'center', minHeight: 36, paddingHorizontal: 8 },
   panel: { alignSelf: 'stretch' },
-  inspector: { gap: 20 },
+  inspector: { gap: 16 },
   sheet: { borderTopLeftRadius: 21, borderTopRightRadius: 21 },
   handle: { width: 48, height: 5, alignSelf: 'center', borderRadius: 4, marginBottom: 4 },
   heading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
-  classPicker: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 8, minHeight: 44 },
+  classPicker: { flexDirection: 'row', alignItems: 'center', flexShrink: 1, gap: 8, minHeight: 44 },
   balance: { flexDirection: 'row', flexWrap: 'wrap', gap: 16, padding: 16, borderWidth: 1, borderRadius: 12 },
-  balanceMetric: { flexGrow: 1, flexBasis: 100, gap: 4 },
+  compactBalance: { flexDirection: 'column', flexWrap: 'nowrap', padding: 12, gap: 6 },
+  balanceMetric: { flexGrow: 1, gap: 4, maxWidth: '100%' },
+  compactMetric: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
   metricValue: { fontSize: 23, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  smallValue: { fontSize: 18 },
   tools: { gap: 10 },
-  sectionTitle: { flexShrink: 1, fontSize: 16, fontWeight: '700' },
-  shortcuts: { borderWidth: 1, borderRadius: 12, overflow: 'hidden' },
-  shortcut: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 60, padding: 10 },
-  shortcutIcon: { width: 36, height: 36, borderRadius: 9, alignItems: 'center', justifyContent: 'center' },
-  shortcutText: { flex: 1, minWidth: 0, gap: 2 },
+  shortcuts: { flexDirection: 'row', gap: 10, flexWrap: 'wrap' },
+  shortcut: {
+    flexBasis: 132,
+    flexGrow: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    minHeight: 46,
+    borderWidth: 1,
+    borderRadius: 10,
+    padding: 8,
+  },
+  shortcutLabel: { fontSize: 15, fontWeight: '600', flexShrink: 1 },
   detail: { flexShrink: 1, fontSize: 13 },
-  divider: { borderTopWidth: StyleSheet.hairlineWidth },
-  rosterHeading: { minHeight: 44, borderBottomWidth: 1 },
-  rosterPager: { justifyContent: 'center', gap: 10 },
+  divider: { borderLeftWidth: StyleSheet.hairlineWidth },
+  desk: { flexDirection: 'row', gap: 16, paddingTop: 16, borderTopWidth: 1 },
+  deskLink: { flex: 1, minWidth: 0, gap: 4, minHeight: 44 },
+  deskLabel: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -607,14 +526,7 @@ const s = StyleSheet.create({
   },
   name: { fontSize: 16, fontWeight: '600' },
   value: { fontSize: 17, fontWeight: '700', fontVariant: ['tabular-nums'] },
-  action: { alignItems: 'center', justifyContent: 'center', minHeight: 40, minWidth: 36 },
-  state: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 12,
-    paddingVertical: 25,
-    textAlign: 'center',
-  },
+  action: { alignItems: 'center', justifyContent: 'center', minHeight: 44, minWidth: 44 },
   pager: {
     position: 'absolute',
     bottom: 9,

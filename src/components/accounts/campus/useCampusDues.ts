@@ -56,6 +56,7 @@ export function useCampusDues(userId: string | null, schoolId: number | null, sh
     refresh,
     canCollect,
     canView,
+    canBrowseStudents: canView && hasPermission('students.view'),
     canRemind: allowed && hasPermission('fees.manage'),
     loading: (enabled && recovery.loading) || (!items.length && classes.loading),
     failed: !!(enabled && (recovery.error || (result && !overview))) || !!(classes.error && !items.length),

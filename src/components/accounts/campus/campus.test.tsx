@@ -1,4 +1,5 @@
 import React from 'react';
+import AppTextInput from '../../AppTextInput';
 import CampusPanel from './CampusPanel';
 import { buildClasses, mapPage, money } from './model';
 import { useCampusDues } from './useCampusDues';
@@ -58,11 +59,22 @@ const press = async (label: string) => {
 };
 beforeEach(() => {
   mockSchool = 42;
-  mockPermissions = ['fees.collect', 'fees.view', 'fees.manage'];
+  mockPermissions = ['fees.collect', 'fees.view', 'fees.manage', 'students.view'];
   mockReduced = true;
   mockWrongClass = false;
   jest.clearAllMocks();
   mockQuery.mockImplementation((url, key, ttl, user, options) => {
+    if (url === '/students') {
+      const { page, limit, class_id: classId, search } = options.query;
+      const student = {
+        id: 's2',
+        display_name: 'Uma Devi',
+        admission_no: '1047',
+        current_enrollment: { class_id: mockWrongClass ? 'other' : classId, section_name: 'A' },
+      };
+      const total = search ? 1 : 12;
+      return { loading: false, refetch: jest.fn(), data: { data: [student], meta: { total, page, limit } } };
+    }
     const row = {
       student_id: 'p1',
       student_name: 'Sam',
@@ -79,6 +91,7 @@ beforeEach(() => {
 afterEach(async () => {
   if (tree) await act(async () => tree.unmount());
   tree = undefined;
+  jest.useRealTimers();
 });
 
 it('keeps zero dues distinct from unavailable data and reaches the last partial map', () => {
@@ -134,6 +147,75 @@ it('offers class actions and desk shortcuts even when balances are hidden', asyn
   expect(mockQuery.mock.calls.some(([url]) => url.endsWith('defaulters'))).toBe(false);
 });
 
+it('searches the active roster, opens the selected ledger and resets the search when switching classes', async () => {
+  jest.useFakeTimers();
+  await act(async () => {
+    tree = create(<Home show={false} />);
+  });
+  const input = () => tree.root.findByType(AppTextInput).props;
+  const directoryQueries = () =>
+    mockQuery.mock.calls.filter(([url]) => url === '/students').map((call) => call[4].query);
+  expect(directoryQueries().at(-1)).toMatchObject({ class_id: '1', page: 1, lifecycle: 'active' });
+  expect(buttons('With dues only')).toHaveLength(0);
+  await press('Next students');
+  expect(directoryQueries().at(-1)).toMatchObject({ page: 2 });
+  await act(async () => input().onChangeText('10'));
+  await act(async () => input().onChangeText(' 1047 '));
+  expect(buttons('Open Uma Devi fee ledger')).toHaveLength(0);
+  await act(async () => {
+    jest.advanceTimersByTime(300);
+  });
+  expect(directoryQueries().filter((query) => query.search)).toEqual([
+    expect.objectContaining({ class_id: '1', search: '1047', page: 1 }),
+  ]);
+  expect(buttons('Next students')).toHaveLength(0);
+  await press('Open Uma Devi fee ledger');
+  expect(mockPush).toHaveBeenCalledWith({
+    pathname: '/accounts/fees/details',
+    params: { studentId: 's2', name: 'Uma Devi' },
+  });
+  await press('Next class');
+  expect(input().value).toBe('');
+  expect(directoryQueries().at(-1)).toMatchObject({ class_id: '2', page: 1, search: undefined });
+  await press('Previous class');
+  expect(buttons('Select class, Class 1')).toHaveLength(1);
+  expect(mockQuery.mock.calls.some(([url]) => url.endsWith('defaulters'))).toBe(false);
+});
+
+it('preserves the search when switching between dues and the class directory', async () => {
+  await act(async () => {
+    tree = create(<Home />);
+  });
+  const input = () => tree.root.findByType(AppTextInput).props;
+  await act(async () => input().onChangeText('Sam'));
+  await act(async () => input().onSubmitEditing());
+  expect(mockQuery.mock.calls.at(-1)?.[4].query).toMatchObject({ class_id: '2', search: 'Sam' });
+  await press('With dues only');
+  expect(mockQuery.mock.calls.at(-1)?.[0]).toBe('/students');
+  expect(mockQuery.mock.calls.at(-1)?.[4].query).toMatchObject({ class_id: '2', search: 'Sam', page: 1 });
+  expect(buttons('Open Sam fee ledger, ₹500 due')).toHaveLength(0);
+  await press('Clear student search');
+  await press('With dues only');
+  expect(input().value).toBe('');
+  expect(buttons('Open Sam fee ledger, ₹500 due')).toHaveLength(1);
+});
+
+it('rejects other classes and requires both student and fee access for directory lookup', async () => {
+  mockWrongClass = true;
+  await act(async () => {
+    tree = create(<Home show={false} />);
+  });
+  expect(buttons('Open Uma Devi fee ledger')).toHaveLength(0);
+  expect(buttons('Retry students')).toHaveLength(1);
+  mockQuery.mockClear();
+  for (const permissions of [['fees.view'], ['students.view', 'fees.collect']]) {
+    mockPermissions = permissions;
+    await act(async () => tree.update(<Home show={false} />));
+    expect(tree.root.findAllByType(AppTextInput)).toHaveLength(0);
+  }
+  expect(mockQuery.mock.calls.some(([url]) => url === '/students')).toBe(false);
+});
+
 it('rejects another class’s roster and hides unauthorised actions', async () => {
   mockWrongClass = true;
   mockPermissions = ['fees.view'];
@@ -141,7 +223,12 @@ it('rejects another class’s roster and hides unauthorised actions', async () =
     tree = create(<Home />);
   });
   expect(buttons('Retry students')).toHaveLength(1);
-  for (const label of ['Open Sam fee ledger, ₹500 due', 'Reminders', 'Collect fees', 'Today’s collection, ₹250'])
+  for (const label of [
+    'Open Sam fee ledger, ₹500 due',
+    'Reminders',
+    'Collect fees',
+    'Today’s collection, ₹250',
+  ])
     expect(buttons(label)).toHaveLength(0);
 });
 
