@@ -1,3 +1,4 @@
+import { localEnglishName } from '../config/language';
 import React, { memo, useEffect, useRef, useSyncExternalStore } from 'react';
 import { ActivityIndicator, Alert, Pressable, ViewStyle } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -43,7 +44,7 @@ const ReadAloudButton = memo(function ReadAloudButton({
       error.code === 'missing-telugu-voice'
         ? t(
           'readAloud.teluguVoiceMissing',
-          'Install the Telugu voice in your device Text-to-speech settings once, then it will work offline.'
+          `Install the ${localEnglishName} voice in your device Text-to-speech settings once, then it will work offline.`
         )
         : t('readAloud.speechFailed', 'This text could not be read aloud on this device.')
     );
@@ -62,7 +63,7 @@ const ReadAloudButton = memo(function ReadAloudButton({
       onPress={() => { void readAloudService.toggle(id, text); }}
       accessibilityRole="button"
       accessibilityLabel={subject ? label + ', ' + subject : label}
-      accessibilityHint={t('readAloud.hint', 'Reads this card using the matching Telugu or English voice')}
+      accessibilityHint={t('readAloud.hint', `Reads this card using the matching ${localEnglishName} or English voice`)}
       accessibilityState={{ busy: isLoading, selected: isActive }}
       hitSlop={8}
       style={({ pressed }) => [{

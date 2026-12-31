@@ -1,3 +1,4 @@
+import { localEnglishName, regionalField } from '../../src/config/language';
 import { TourTarget, TourScrollView } from '@/src/features/app-tour';
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import AppTextInput from '@/src/components/AppTextInput';
@@ -569,8 +570,8 @@ export default function AcademicManagement() {
               {item.start_date} → {item.end_date}
             </Text>
           ) : null}
-          {activeTab === 'subjects' && item.name_te ? (
-            <Text style={styles.rowSub}>{item.name_te}</Text>
+          {activeTab === 'subjects' && regionalField(item.name_te) ? (
+            <Text style={styles.rowSub}>{regionalField(item.name_te)}</Text>
           ) : null}
         </View>
         <TouchableOpacity
@@ -858,7 +859,7 @@ export default function AcademicManagement() {
             {activeTab === 'subjects' ? (
               <AppTextInput
                 style={styles.input}
-                placeholder="Telugu name (optional)"
+                placeholder={`${localEnglishName} name (optional)`}
                 value={newItemNameTe}
                 onChangeText={setNewItemNameTe}
               />

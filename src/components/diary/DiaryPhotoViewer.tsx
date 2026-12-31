@@ -1,3 +1,4 @@
+import { localEnglishName } from '../../config/language';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Image, Modal, PanResponder, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -130,7 +131,7 @@ function PhotoViewerContent({ photos, initialIndex = 0, onClose, allowGemini, re
       <Tool label="Close photo viewer" icon="close" onPress={onClose} />
     </View>
     <ScrollView horizontal style={styles.toolbar} contentContainerStyle={styles.toolbarContent} showsHorizontalScrollIndicator={false}>
-      {allowGemini ? <Tool label={t('studentDiary.gemini.button', 'Ask Gemini · Telugu')} icon="sparkles-outline" onPress={() => setGeminiOpen(true)} disabled={!!action || status !== 'ready'} /> : null}
+      {allowGemini ? <Tool label={t('studentDiary.gemini.button', `Ask Gemini · ${localEnglishName}`)} icon="sparkles-outline" onPress={() => setGeminiOpen(true)} disabled={!!action || status !== 'ready'} /> : null}
       <Tool label="Zoom out" icon="remove" onPress={() => zoomBy(.8)} disabled={viewport.zoom <= 1} />
       <Tool label="Zoom in" icon="add" onPress={() => zoomBy(1.25)} disabled={viewport.zoom >= 8} />
       <Tool label="Rotate" icon="refresh" onPress={() => { setRotation((value) => (value + 90) % 360); setViewport(initialViewport); }} />

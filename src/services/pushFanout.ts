@@ -171,7 +171,7 @@ export async function buildFanOutBatch(): Promise<{ accessToken: string }[]> {
  * fan-out endpoint, logging any per-account failure loudly. Never auto-removes
  * anything from the vault (Phase 3b owns removal/unregistration).
  */
-export async function registerAllVaultedAccountsForPush(fcmToken: string): Promise<void> {
+export async function registerAllVaultedAccountsForPush(fcmToken: string, language?: string): Promise<void> {
   if (!fcmToken) {
     if (__DEV__) console.warn('[pushFanout] no fcmToken provided; skipping fan-out');
     return;
@@ -189,7 +189,7 @@ export async function registerAllVaultedAccountsForPush(fcmToken: string): Promi
 
   let languageCode = appLanguage();
   try {
-    languageCode = appLanguage(await AsyncStorage.getItem('appLanguage'));
+    languageCode = appLanguage(language ?? await AsyncStorage.getItem('appLanguage'));
   } catch {
     /* Keep the school's default language. */
   }

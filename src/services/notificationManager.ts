@@ -119,6 +119,15 @@ class NotificationManager {
     }
   }
 
+  async changeLanguage(value: string) {
+    const language = appLanguage(value);
+    if (language === this.cachedLanguage || Platform.OS === 'web') return;
+    this.cachedLanguage = language;
+    this.categoriesReady = false;
+    await this.createActionCategories();
+    await this.fanOutRegister(language);
+  }
+
   /** Register native action buttons once. This does not affect delivery or routing. */
   async createActionCategories() {
     if (this.categoriesReady || Platform.OS === 'web') return;
@@ -323,7 +332,7 @@ class NotificationManager {
    * where the active account — and thus the FCM registration trigger — is unchanged).
    * No-op if no token has been obtained yet.
    */
-  async fanOutRegister(): Promise<void> {
+  async fanOutRegister(language?: string): Promise<void> {
     try {
       const token =
         (await AsyncStorage.getItem('last_fcm_token')) ||
@@ -332,7 +341,7 @@ class NotificationManager {
         if (__DEV__) console.log('[NotificationManager] fanOutRegister: no cached FCM token yet, skipping');
         return;
       }
-      await registerAllVaultedAccountsForPush(token);
+      await registerAllVaultedAccountsForPush(token, language);
     } catch (e) {
       if (__DEV__) console.warn('[NotificationManager] fanOutRegister failed:', e);
     }
@@ -429,7 +438,7 @@ class NotificationManager {
       : 'notification_default_custom';
 
     // 7. Inline translation — synchronous using cachedLanguage
-    if (isLocal(this.cachedLanguage) && type) {
+    if (isLocal(this.cachedLanguage) && type && !/[\u0c80-\u0cff]/.test(title)) {
       const t = translateNotification(type, title, body);
       title = t.title;
       body = t.body;

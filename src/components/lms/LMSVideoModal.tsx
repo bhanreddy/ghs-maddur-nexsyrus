@@ -1,3 +1,4 @@
+import { localEnglishName } from '../../config/language';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   View,
@@ -68,7 +69,7 @@ function subjectAccent(courseTitle: string, isDark: boolean): { bg: string; text
   if (t.includes('english')) return { bg: isDark ? 'rgba(245,158,11,0.25)' : '#FEF3C7', text: '#D97706' };
   if (t.includes('social')) return { bg: isDark ? 'rgba(139,92,246,0.25)' : '#EDE9FE', text: '#7C3AED' };
   if (t.includes('hindi')) return { bg: isDark ? 'rgba(236,72,153,0.25)' : '#FCE7F3', text: '#DB2777' };
-  if (t.includes('telugu')) return { bg: isDark ? 'rgba(20,184,166,0.25)' : '#CCFBF1', text: '#0D9488' };
+  if (t.includes(localEnglishName.toLowerCase())) return { bg: isDark ? 'rgba(20,184,166,0.25)' : '#CCFBF1', text: '#0D9488' };
   return { bg: isDark ? 'rgba(79,70,229,0.25)' : '#EEF2FF', text: '#4F46E5' };
 }
 

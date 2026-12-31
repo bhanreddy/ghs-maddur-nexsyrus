@@ -1,3 +1,4 @@
+import { localEnglishName } from '../../src/config/language';
 import { TourTarget, TourScrollView } from '@/src/features/app-tour';
 import { SubjectLibrary } from '@/src/features/media/LearningActivity';
 import { useAuth } from '@/src/hooks/useAuth';
@@ -76,7 +77,7 @@ const SUBJECTS = [
   'English',
   'Social Science',
   'Hindi',
-  'Telugu',
+  localEnglishName,
   'Physics',
   'Biology',
 ] as const;
@@ -105,7 +106,7 @@ const SUBJECT_TAB: Record<string, { icon: string; accent: string }> = {
   English: { icon: '🔤', accent: '#D97706' },
   'Social Science': { icon: '🌍', accent: '#7C3AED' },
   Hindi: { icon: '🔠', accent: '#DB2777' },
-  Telugu: { icon: '✍️', accent: '#0D9488' },
+  [localEnglishName]: { icon: '✍️', accent: '#0D9488' },
   Physics: { icon: '⚛️', accent: '#0891B2' },
   Biology: { icon: '🧬', accent: '#10B981' },
 };
@@ -119,7 +120,7 @@ function topicAccent(courseTitle: string): string {
   if (t.includes('english')) return '#D97706';
   if (t.includes('social')) return '#7C3AED';
   if (t.includes('hindi')) return '#DB2777';
-  if (t.includes('telugu')) return '#0D9488';
+  if (t.includes(localEnglishName.toLowerCase())) return '#0D9488';
   if (t.includes('physics')) return '#0891B2';
   if (t.includes('bio')) return '#10B981';
   return '#4F46E5';

@@ -1,3 +1,4 @@
+import { localEnglishName } from '../../../src/config/language';
 import { TourTarget, TourScrollView } from '@/src/features/app-tour';
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import AppTextInput from '@/src/components/AppTextInput';
@@ -801,7 +802,7 @@ export default function SetClassFeeScreen() {
                   style={styles.modalInput}
                   value={newTypeNameTe}
                   onChangeText={setNewTypeNameTe}
-                  placeholder="Telugu Name (optional)"
+                  placeholder={`${localEnglishName} Name (optional)`}
                   placeholderTextColor={theme.colors.textTertiary}
                 />
                 <View style={styles.modalActions}>

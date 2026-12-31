@@ -182,7 +182,8 @@ function formatRecognitionLine(recognition: string, medium: string): string {
   if (medium) {
     const m = medium.toLowerCase();
     if (m === 'e' || m.includes('english')) line += ' (E/M)';
-    else if (m === 't' || m.includes('telugu')) line += ' (T/M)';
+    else if (m === 'k' || m.includes('kannada')) line += ' (K/M)';
+        else if (m === 't' || m.includes('telugu')) line += ' (T/M)';
     else line += ` (${medium})`;
   }
   return line;

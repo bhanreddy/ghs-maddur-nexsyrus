@@ -1,4 +1,4 @@
-import { dateLanguage } from '../../src/config/language';
+import { dateLanguage, localEnglishName } from '../../src/config/language';
 import { TourTarget, TourScrollView } from '@/src/features/app-tour';
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
@@ -77,7 +77,7 @@ function getSubjectStyle(subject: string = ''): SubjectConfig {
     return { color: '#7C3AED', icon: 'biotech', gradient: ['#6D28D9', '#8B5CF6', '#A78BFA'] as const, darkGradient: ['#4C1D95', '#6D28D9', '#7C3AED'] as const, label: 'Science' };
   if (s.includes('english'))
     return { color: '#D97706', icon: 'menu-book', gradient: ['#B45309', '#D97706', '#FBBF24'] as const, darkGradient: ['#78350F', '#B45309', '#D97706'] as const, label: 'English' };
-  if (s.includes('telugu') || s.includes('hindi'))
+  if (s.includes(localEnglishName.toLowerCase()) || s.includes('hindi'))
     return { color: '#DC2626', icon: 'translate', gradient: ['#B91C1C', '#DC2626', '#F87171'] as const, darkGradient: ['#7F1D1D', '#B91C1C', '#DC2626'] as const, label: 'Language' };
   if (s.includes('social'))
     return { color: '#DB2777', icon: 'public', gradient: ['#BE185D', '#DB2777', '#F472B6'] as const, darkGradient: ['#831843', '#BE185D', '#DB2777'] as const, label: 'Social Studies' };

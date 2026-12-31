@@ -128,7 +128,7 @@ const SUBJECT_GLYPHS: [string, string][] = [
   ['bio', 'leaf-outline'],
   ['english', 'book-outline'],
   ['hindi', 'document-text-outline'],
-  ['telugu', 'language-outline'],
+  ['kannada', 'language-outline'], ['telugu', 'language-outline'],
   ['social', 'earth-outline'],
   ['history', 'time-outline'],
   ['geo', 'globe-outline'],

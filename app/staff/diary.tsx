@@ -1,3 +1,4 @@
+import { localEnglishName, regionalField } from '../../src/config/language';
 import { TourTarget, TourScrollView } from '@/src/features/app-tour';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -115,16 +116,16 @@ function getSubjectStyle(subject?: string | null): SubjectStyle {
   if (s.includes('math')) return { color: '#2563EB', soft: '#EFF6FF', softDark: 'rgba(37,99,235,0.16)', icon: 'calculate', gradient: ['#1D4ED8', '#3B82F6'] };
   if (s.includes('science') || s.includes('bio') || s.includes('phys') || s.includes('chem')) return { color: '#7C3AED', soft: '#F5F3FF', softDark: 'rgba(124,58,237,0.16)', icon: 'biotech', gradient: ['#6D28D9', '#8B5CF6'] };
   if (s.includes('english')) return { color: '#D97706', soft: '#FFFBEB', softDark: 'rgba(217,119,6,0.16)', icon: 'menu-book', gradient: ['#B45309', '#F59E0B'] };
-  if (s.includes('telugu') || s.includes('hindi') || s.includes('sanskrit')) return { color: '#DC2626', soft: '#FEF2F2', softDark: 'rgba(220,38,38,0.16)', icon: 'translate', gradient: ['#B91C1C', '#F87171'] };
+  if (s.includes(localEnglishName.toLowerCase()) || s.includes('hindi') || s.includes('sanskrit')) return { color: '#DC2626', soft: '#FEF2F2', softDark: 'rgba(220,38,38,0.16)', icon: 'translate', gradient: ['#B91C1C', '#F87171'] };
   if (s.includes('social') || s.includes('history') || s.includes('civics')) return { color: '#DB2777', soft: '#FDF2F8', softDark: 'rgba(219,39,119,0.16)', icon: 'public', gradient: ['#BE185D', '#F472B6'] };
   return { color: '#4F46E5', soft: '#EEF2FF', softDark: 'rgba(79,70,229,0.16)', icon: 'description', gradient: ['#4338CA', '#6366F1'] };
 }
 
 function diaryDisplayTitle(entry: DiaryEntry): string {
-  return entry.title_te?.trim() || entry.title || '';
+  return regionalField(entry.title_te)?.trim() || entry.title || '';
 }
 function diaryDisplayContent(entry: DiaryEntry): string {
-  return entry.content_te?.trim() || entry.content || '';
+  return regionalField(entry.content_te)?.trim() || entry.content || '';
 }
 const toDateKey = (d?: string | null): string => (d ? String(d).slice(0, 10) : '');
 function normalizeDiaryEntry(e: DiaryEntry): DiaryEntry {

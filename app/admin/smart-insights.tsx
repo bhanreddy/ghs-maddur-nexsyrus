@@ -1,3 +1,5 @@
+import { localEnglishName, regionalField, isNamma } from '../../src/config/language';
+import { kannadaTalkingPoints } from '../../src/utils/kannadaTalkingPoints';
 import { TourTarget, TourScrollView } from '@/src/features/app-tour';
 import React, { useState, useMemo, useEffect, useRef, memo } from 'react';
 import AppTextInput from '@/src/components/AppTextInput';
@@ -143,7 +145,7 @@ const SUBJECT_NAMES_TE: Record<string, string> = {
 };
 
 const subjectNameTe = (mark: StudentInsightMark) =>
-  mark.subject_name_te?.trim()
+  (isNamma ? regionalField(mark.subject_name_te) || mark.subject_name : mark.subject_name_te?.trim())
   || SUBJECT_NAMES_TE[mark.subject_name?.trim().toLowerCase()]
   || mark.subject_name
   || 'తెలియని విషయం';
@@ -1004,7 +1006,7 @@ export default function SmartInsights() {
       : null;
 
     if (result.summary) {
-      setGeneratedPoints(result.points);
+      setGeneratedPoints(isNamma ? kannadaTalkingPoints(result.summary) : result.points);
       setInsightSource(result.source);
       setInsightSummary(result.summary);
     } else {
@@ -1015,7 +1017,7 @@ export default function SmartInsights() {
         parentVisitCount: visitCount,
         parentVisitLast: visitLast,
       });
-      setGeneratedPoints(verified.points);
+      setGeneratedPoints(isNamma ? kannadaTalkingPoints(verified.summary) : verified.points);
       setInsightSource('calculated');
       setInsightSummary(verified.summary);
     }
@@ -1129,7 +1131,8 @@ export default function SmartInsights() {
 
       try {
         const refreshed = await AdminService.generateTalkingPoints(selectedStudent.id);
-        setGeneratedPoints(refreshed.points);
+        if (isNamma && !refreshed.summary) return await fetchTalkingPoints(selectedStudent);
+        setGeneratedPoints(isNamma && refreshed.summary ? kannadaTalkingPoints(refreshed.summary) : refreshed.points);
         setInsightSource(refreshed.source);
         setInsightSummary(refreshed.summary ?? null);
       } catch {
@@ -1225,7 +1228,7 @@ export default function SmartInsights() {
     <meta charset="utf-8" />
     <title>${escapeHtml(getInsightsTitle())}</title>
     <style>
-      body { font-family: 'Noto Sans Telugu', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; padding: 40px; color: #0f172a; }
+      body { font-family: 'Noto Sans ${localEnglishName}', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; padding: 40px; color: #0f172a; }
       h1 { font-size: 22px; margin: 0 0 4px; }
       .sub { color: #64748b; margin-bottom: 24px; }
       ol { padding-left: 20px; }
@@ -1498,7 +1501,7 @@ export default function SmartInsights() {
           <Feather name="info" size={15} color={ACCENT} />
         </View>
         <Text style={tpStyles.tipText}>
-          Generate parent-meeting talking points in seconds. Results appear in Telugu.
+          Generate parent-meeting talking points in seconds. Results appear in {localEnglishName}.
         </Text>
       </ClaySurface>
 
@@ -2131,7 +2134,7 @@ const tpStyles = StyleSheet.create({
     color: COLORS.textSecondary,
     fontSize: 11,
     fontWeight: '700',
-    fontFamily: Platform.OS === 'web' ? 'Noto Sans Telugu, sans-serif' : undefined,
+    fontFamily: Platform.OS === 'web' ? `Noto Sans ${localEnglishName}, sans-serif` : undefined,
   },
   metricValue: { color: COLORS.textPrimary, fontSize: 17, fontWeight: '800', marginTop: 3 },
   visitMetricCard: { justifyContent: 'space-between' },
@@ -2156,7 +2159,7 @@ const tpStyles = StyleSheet.create({
     color: COLORS.textMuted,
     fontSize: 10,
     marginTop: 4,
-    fontFamily: Platform.OS === 'web' ? 'Noto Sans Telugu, sans-serif' : undefined,
+    fontFamily: Platform.OS === 'web' ? `Noto Sans ${localEnglishName}, sans-serif` : undefined,
   },
   visitModalBackdrop: {
     flex: 1,
@@ -2236,7 +2239,7 @@ const tpStyles = StyleSheet.create({
     color: '#334155',
     lineHeight: 22,
     fontWeight: '500',
-    fontFamily: Platform.OS === 'web' ? 'Noto Sans Telugu, sans-serif' : undefined,
+    fontFamily: Platform.OS === 'web' ? `Noto Sans ${localEnglishName}, sans-serif` : undefined,
   },
   actionRow: {
     flexDirection: 'row',

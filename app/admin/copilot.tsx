@@ -1,3 +1,5 @@
+import { isLocal, regionalText, isNamma } from '../../src/config/language';
+import { useTranslation } from 'react-i18next';
 import { translate } from '../../src/features/intelligence-compiler/copy';
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, AppState, FlatList, Keyboard, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
@@ -144,8 +146,11 @@ function CopilotScreen({ userId }: { userId: string }) {
   const [ratedMessage, setRatedMessage] = useState<string>();
   const [ratingBusy, setRatingBusy] = useState(false);
   const last = turns.at(-1)?.reply;
-  const inputLocale = preferred ?? last?.locale ?? 'en-IN';
-  const t = (text: string) => translate(text, inputLocale);
+  const { i18n } = useTranslation();
+  // The query API and online recording endpoint do not accept Kannada.
+  // Keep the controls local and send only supported question locales.
+  const inputLocale = preferred ?? (isNamma ? 'en-IN' : last?.locale ?? 'en-IN');
+  const t = (text: string) => isNamma && isLocal(i18n.language) ? regionalText(text) : translate(text, inputLocale);
 
   const stopHardware = useCallback(async () => {
     audioRevision.current++;
@@ -238,7 +243,7 @@ function CopilotScreen({ userId }: { userId: string }) {
   const reports = examples.flatMap((question, index) => {
     const intent = caps?.intents[index];
     const detail = caps?.reports?.find(report => report.intent === intent);
-    return [question, ...(detail?.examples?.[inputLocale] ?? [])].map(question => ({ question, title: intent ? translate(operationLabel[intent], inputLocale) : question, detail }));
+    return [question, ...(detail?.examples?.[inputLocale] ?? [])].map(question => ({ question, title: intent ? t(operationLabel[intent]) : question, detail }));
   }).filter(report => [report.title, report.question, report.detail?.includes, ...(report.detail?.tables ?? [])]
     .some(value => value?.toLowerCase().includes(search)));
   const [showAllExamples, setShowAllExamples] = useState(false);
@@ -246,7 +251,7 @@ function CopilotScreen({ userId }: { userId: string }) {
   const voiceModel = useAndroidWhisper(caps?.android_whisper === true);
   const modelStatus = voiceModel.status;
   const whisperReady = modelStatus.state === 'ready';
-  const canUseOnlineTelugu = !!caps?.telugu_voice && androidTeluguVoiceAvailable && inputLocale === 'te-IN';
+  const canUseOnlineTelugu = !isNamma && !!caps?.telugu_voice && androidTeluguVoiceAvailable && inputLocale === 'te-IN';
   const onlineTeluguSelected = canUseOnlineTelugu && teluguVoice === 'online';
   const deviceTeluguSelected = canUseOnlineTelugu && teluguVoice === 'device';
   const whisperSelected = whisperReady && !preferDeviceMic && !onlineTeluguSelected && !deviceTeluguSelected;
@@ -335,7 +340,7 @@ function CopilotScreen({ userId }: { userId: string }) {
         setId(created.id);
         conversationId = created.id;
       }
-      const reply = await client.ask(text, conversationId, preferred);
+      const reply = await client.ask(text, conversationId, isNamma ? inputLocale : preferred);
       if (token !== run.current) return;
       setTurns(items => [...items, { question: text, reply }].slice(-turnLimit));
       const needsEdit = reply.status === 'clarification' && !['date_required', 'amount_required', 'section_required'].includes(reply.code);
@@ -576,7 +581,7 @@ function CopilotScreen({ userId }: { userId: string }) {
             <ScrollView style={styles.flex} keyboardShouldPersistTaps="handled"
               contentContainerStyle={{ gap: spacing.md, paddingVertical: spacing.md }}>
               <View style={[styles.controls, { gap: spacing.xs }]}>
-                {locales.map(locale => (
+                {locales.filter(locale => !isNamma || locale.value !== 'te-IN').map(locale => (
                   <Pressable key={locale.value} accessibilityRole="button" accessibilityLabel={locale.label} accessibilityState={{ selected: inputLocale === locale.value }}
                     style={({ pressed }) => chip(pressed, inputLocale === locale.value)}
                     onPress={() => { stopAudio(); setPreferred(locale.value); }}>

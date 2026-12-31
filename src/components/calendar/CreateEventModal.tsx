@@ -1,3 +1,4 @@
+import { localEnglishName, isNamma } from '../../config/language';
 import React, { useState, useEffect } from 'react';
 import {
   View,
@@ -330,7 +331,7 @@ export const CreateEventModal: React.FC<Props> = ({
               </View>
             )}
 
-            {/* Title (English & Telugu) */}
+            {/* Bilingual event title */}
             <View style={styles.field}>
               <Text style={styles.fieldLabel}>Event Title *</Text>
               <TextInput
@@ -343,10 +344,10 @@ export const CreateEventModal: React.FC<Props> = ({
             </View>
 
             <View style={styles.field}>
-              <Text style={styles.fieldLabel}>Title in Telugu (Optional)</Text>
+              <Text style={styles.fieldLabel}>Title in {localEnglishName} (Optional)</Text>
               <TextInput
                 style={styles.textInput}
-                placeholder="e.g. స్వాతంత్ర్య దినోత్సవం"
+                placeholder={isNamma ? 'ಉದಾ. ಸ್ವಾತಂತ್ರ್ಯ ದಿನಾಚರಣೆ' : 'e.g. స్వాతంత్ర్య దినోత్సవం'}
                 placeholderTextColor={isDark ? '#64748B' : '#94A3B8'}
                 value={titleTe}
                 onChangeText={setTitleTe}

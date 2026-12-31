@@ -37,7 +37,7 @@ export const classKey = (value: string) => normalize(value).replace(/^(class|gra
 export const className = (value: string) => /^\d+$/.test(value.trim()) ? `Class ${value}` : value;
 export const isTelanganaSSC = (board: string, grade: string) => /\btelangana\b/.test(normalize(board)) && classKey(grade) === '10';
 export const curriculumKey = (bank: GeneratorBank) => JSON.stringify([normalize(bank.board), bank.language]);
-const languageNames = new Map([['en', 'English'], ['hi', 'हिन्दी'], ['te', 'తెలుగు']]);
+const languageNames = new Map([['en', 'English'], ['hi', 'हिन्दी'], ['te', 'తెలుగు'], ['kn', 'ಕನ್ನಡ']]);
 export const languageName = (language: string) => languageNames.get(language.toLowerCase().split(/[-_]/)[0]) || language;
 export const formatKey = (type: QuestionType, marks: number, sectionType?: string) => `${type}:${marks}${sectionType ? `:${sectionType}` : ''}`;
 export const eligibleCount = (format: BankFormat, includeImages: boolean) => format.available - (includeImages ? 0 : format.with_images ?? 0);

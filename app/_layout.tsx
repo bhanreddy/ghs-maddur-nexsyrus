@@ -3,7 +3,7 @@ import { Stack, usePathname } from 'expo-router';
 import * as SecureStore from 'expo-secure-store';
 import { CustomAlertProvider, ensurePortalRoot } from '../src/components/CustomAlert';
 import { validateBuildConfig } from '../src/constants/school';
-import '../src/i18n';
+import i18n from '../src/i18n';
 import { AuthProvider, useAuth } from '../src/hooks/useAuth';
 import { ThemeProvider, ThemeContext } from '../src/context/ThemeContext';
 import { ThemeProvider as NavThemeProvider, DefaultTheme, DarkTheme } from '@react-navigation/native';
@@ -113,6 +113,13 @@ export default function Layout() {
     void checkAppVersion().catch(() => {});
 
     // Note: scheduleMidnightCheck was removed from AuthService if it existed
+  }, []);
+
+  useEffect(() => {
+    // Pass the selected language directly because storage writes are asynchronous.
+    const refresh = (value: string) => { void notificationManager.changeLanguage(value); };
+    i18n.on('languageChanged', refresh);
+    return () => { i18n.off('languageChanged', refresh); };
   }, []);
 
   // Initialize notification channels once at app startup
