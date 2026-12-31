@@ -1,4 +1,4 @@
-import { isLocal, regionalField } from '../../config/language';
+import { localizedField } from '../../config/language';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, AppState, Linking, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useIsFocused } from '@react-navigation/native';
@@ -17,10 +17,10 @@ import { exportAttendanceReport } from './exportReport';
 
 function ActivityButton({ event, onPress }: { event: AcademicActivity; onPress: () => void }) {
   const { p, c, locale, language } = useAttendanceUI(); const kind = activityKind(event);
-  return <Pressable accessibilityRole="button" accessibilityLabel={`${c[kind]}: ${isLocal(language) && regionalField(event.title_te) ? regionalField(event.title_te) : event.title}`}
+  return <Pressable accessibilityRole="button" accessibilityLabel={`${c[kind]}: ${localizedField(language, event.title, event.title_te)}`}
     onPress={onPress} style={({ pressed }) => [styles.activity, { borderColor: p.border, backgroundColor: p[kind].bg, opacity: pressed ? 0.7 : 1 }]}>
     <Text style={[styles.activityIcon, { color: p[kind].ink }]}>{p[kind].symbol}</Text>
-    <View style={styles.flex}><Text style={[styles.title, { color: p.text }]}>{isLocal(language) && regionalField(event.title_te) ? regionalField(event.title_te) : event.title}</Text>
+    <View style={styles.flex}><Text style={[styles.title, { color: p.text }]}>{localizedField(language, event.title, event.title_te)}</Text>
       <Body>{formatDay(event.start_date, locale, { day: 'numeric', month: 'short', year: 'numeric' })}{event.end_date !== event.start_date ? ` – ${formatDay(event.end_date, locale, { day: 'numeric', month: 'short' })}` : ''} · {c[kind]}</Body></View>
   </Pressable>;
 }
@@ -38,7 +38,7 @@ function DayDetail({ day, timezone, onEvent }: { day: AttendanceDay; timezone: s
     <Body>{formatDay(day.date, locale)}</Body>
     <Text style={[styles.detailStatus, { color: p[status].ink }]}>{p[status].symbol} {c[status]}</Text>
     {status === 'NOT_MARKED' && <Body>{c.pending}</Body>}
-    {!day.is_attendance_expected && day.day_type !== 'OUTSIDE_ENROLLMENT' && <Body>{day.day_type === 'WEEKLY_HOLIDAY' ? c.weekly : isLocal(language) && regionalField(day.holiday_name_te) ? regionalField(day.holiday_name_te) : day.holiday_name} · {c.holiday}</Body>}
+    {!day.is_attendance_expected && day.day_type !== 'OUTSIDE_ENROLLMENT' && <Body>{day.day_type === 'WEEKLY_HOLIDAY' ? c.weekly : localizedField(language, day.holiday_name, day.holiday_name_te)} · {c.holiday}</Body>}
     {day.day_type === 'OUTSIDE_ENROLLMENT' && <Body>{c.outside}</Body>}
     {day.attendance?.marked_at && <Body>{c.marked}: {new Date(day.attendance.marked_at).toLocaleString(locale, { timeZone: timezone })} · {day.attendance.teacher_name || day.attendance.source_label}</Body>}
     {day.class_name && <Body>{day.class_name} / {day.section_name}</Body>}
@@ -173,7 +173,7 @@ export default function AttendanceCalendarScreen({ capabilities }: { capabilitie
     finally { setRefreshing(false); }
   };
   const navigate = (date: Date) => { setMonth(`${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`); setPicked(null); setPage(1); setLimit(5); setShowYear(false); setShowAttendanceDays(false); };
-  const eventTitle = selectedEvent ? isLocal(language) && regionalField(selectedEvent.title_te) ? regionalField(selectedEvent.title_te) : selectedEvent.title : '';
+  const eventTitle = selectedEvent ? localizedField(language, selectedEvent.title, selectedEvent.title_te) : '';
   return <ScreenLayout style={{ backgroundColor: p.base }}><StudentHeader showBackButton title={c.title} />
     <ScrollView contentContainerStyle={[styles.content, { paddingHorizontal: width < 360 ? 4 : 8 }]} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={p.action} />}>
       <View style={ui.between}><View style={styles.flex}><Heading>{c.daily}</Heading><Body>{c.tap}</Body></View><Action onPress={() => { setMonth(today.slice(0, 7)); setPicked(today); }}>{c.today}</Action></View>
@@ -221,7 +221,7 @@ export default function AttendanceCalendarScreen({ capabilities }: { capabilitie
       <Heading>{eventTitle}</Heading><Body>{formatDay(selectedEvent.start_date, locale)}{selectedEvent.end_date !== selectedEvent.start_date ? ` — ${formatDay(selectedEvent.end_date, locale)}` : ''}</Body>
       {!selectedEvent.is_all_day && selectedEvent.start_datetime && <Body>{new Date(selectedEvent.start_datetime).toLocaleTimeString(locale, { timeZone: data?.timezone || capabilities.timezone, hour: '2-digit', minute: '2-digit' })}{selectedEvent.end_datetime ? ` — ${new Date(selectedEvent.end_datetime).toLocaleTimeString(locale, { timeZone: data?.timezone || capabilities.timezone, hour: '2-digit', minute: '2-digit' })}` : ''}</Body>}
       {!!selectedEvent.location && <Body>{c.location}: {selectedEvent.location}</Body>}
-      <Body>{isLocal(language) && regionalField(selectedEvent.description_te) ? regionalField(selectedEvent.description_te) : selectedEvent.description}</Body>
+      <Body>{localizedField(language, selectedEvent.description, selectedEvent.description_te)}</Body>
       {selectedEvent.attachments?.filter(a => a.url && /^https?:\/\//i.test(a.url)).map((a, i) => <Action key={i} onPress={() => { void Linking.openURL(a.url!).catch(() => undefined); }}>{a.name || c.attachments}</Action>)}
     </>}</Sheet>
   </ScreenLayout>;

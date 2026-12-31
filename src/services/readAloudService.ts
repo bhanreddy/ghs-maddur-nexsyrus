@@ -49,7 +49,7 @@ export function detectSpeechLanguage(text: string): SpeechLanguage {
   const regionalCount = text.match(REGIONAL_CHARACTERS)?.length ?? 0;
   const latinCount = text.match(LATIN_CHARACTERS)?.length ?? 0;
 
-  // regional text often contains English abbreviations and names. If regional script is
+  // Regional text often contains English abbreviations and names. If regional script is
   // present and is at least as common as Latin script, a regional voice is less likely
   // to mangle the sentence than an English voice.
   return regionalCount > 0 && regionalCount >= latinCount ? localLocale : 'en-IN';

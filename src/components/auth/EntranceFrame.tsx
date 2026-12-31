@@ -357,7 +357,7 @@ function Navigation({ d, back, progress }: DesignProps & { back?: () => void; pr
               boxShadow: '0 10px 28px ' + c.softShadow,
             }}
           >
-            {(appLanguages).map((lang) => (
+            {appLanguages.map((lang) => (
               <Action
                 key={lang}
                 style={{

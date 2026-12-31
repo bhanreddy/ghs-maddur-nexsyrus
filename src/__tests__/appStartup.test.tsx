@@ -13,7 +13,7 @@ jest.mock('@react-navigation/native', () => ({
 }));
 jest.mock('../components/CustomAlert', () => ({ CustomAlertProvider: ({ children }: any) => children, ensurePortalRoot: jest.fn() }));
 jest.mock('../constants/school', () => ({ validateBuildConfig: jest.fn() }));
-jest.mock('../i18n', () => ({}));
+jest.mock('../i18n', () => ({ on: jest.fn(), off: jest.fn() }));
 jest.mock('../hooks/useAuth', () => ({
   AuthProvider: ({ children }: any) => children,
   useAuth: jest.fn(() => ({ user: null, authChecked: true, loading: false })),

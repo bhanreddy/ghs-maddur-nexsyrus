@@ -1,3 +1,4 @@
+import { isNamma } from '../../config/language';
 import { availableTourDefinitions, portalForContextRoute, tourCatalog } from './catalog';
 import { completedSteps, routeCovered, searchGuides } from './library';
 import type { TourProgress } from './types';
@@ -19,8 +20,8 @@ test('permission and school feature filtering removes whole chapters without mut
   expect(original.steps.some(s => s.chapterId === 'student.feature-fees')).toBe(true);
   expect(guides.some(t => t.id === 'student.fees')).toBe(false);
 });
-test('English and Telugu search combines words and category and progress filters', () => {
-  expect(searchGuides(student, 'ఫీజులు', '', '', {}).some(t => t.id === 'student.feature-fees')).toBe(true);
+test('English and regional search combines words and category and progress filters', () => {
+  expect(searchGuides(student, isNamma ? 'ಶುಲ್ಕ' : 'ఫీజులు', '', '', {}).some(t => t.id === 'student.feature-fees')).toBe(true);
   expect(searchGuides(student, 'fees receipts', 'finance', '', {}).map(t => t.id)).toContain('student.feature-fees');
   const progress: Record<string, TourProgress> = { 'student.feature-fees': { stepId: 'review', status: 'completed', skipped: [], updatedAt: 1 } };
   expect(searchGuides(student, '', 'finance', 'completed', progress).map(t => t.id)).toEqual(['student.feature-fees']);

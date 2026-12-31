@@ -1,4 +1,4 @@
-import { isLocal, dateLanguage, regionalField } from '../../config/language';
+import { localizedField, dateLanguage, regionalField } from '../../config/language';
 import React from 'react';
 import { View, Text, StyleSheet, Modal, TouchableOpacity, ScrollView, Platform, Linking, useWindowDimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -49,7 +49,9 @@ export const EventDetailModal: React.FC<Props> = ({
     : !event.start_time
       ? t('studentCalendar.scheduleTbd')
       : formatEventTime(false, event.start_time, event.end_time);
-  const displayTitle = isLocal(locale) && regionalField(event.title_te) ? regionalField(event.title_te) : event.title;
+  const otherTitle = regionalField(event.title_te);
+  const otherDescription = regionalField(event.description_te);
+  const displayTitle = localizedField(locale, event.title, otherTitle);
 
   const handlePublish = async () => {
     try {
@@ -202,9 +204,9 @@ export const EventDetailModal: React.FC<Props> = ({
           <ScrollView style={styles.bodyScroll} showsVerticalScrollIndicator={false}>
             {/* Titles */}
             <Text style={styles.title}>{displayTitle}</Text>
-            {regionalField(event.title_te) && event.title && regionalField(event.title_te) !== event.title ? (
+            {otherTitle && event.title && otherTitle !== event.title ? (
               <Text style={styles.titleTelugu}>
-                {displayTitle === regionalField(event.title_te) ? event.title : regionalField(event.title_te)}
+                {displayTitle === otherTitle ? event.title : otherTitle}
               </Text>
             ) : null}
 
@@ -248,8 +250,8 @@ export const EventDetailModal: React.FC<Props> = ({
               <View style={styles.descSection}>
                 <Text style={styles.sectionLabel}>{t('studentCalendar.details')}</Text>
                 <Text style={styles.descText}>{event.description}</Text>
-                {regionalField(event.description_te) ? (
-                  <Text style={styles.descTextTelugu}>{regionalField(event.description_te)}</Text>
+                {otherDescription ? (
+                  <Text style={styles.descTextTelugu}>{otherDescription}</Text>
                 ) : null}
               </View>
             ) : null}

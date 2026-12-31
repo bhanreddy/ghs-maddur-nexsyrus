@@ -38,6 +38,7 @@ export function sampleSummativeGradePoint(percentage) {
 
 function subjectKind(name) {
   const normalized = String(name || '').toLowerCase().replace(/[^a-z]/g, '');
+  if (/^(kan|kannada|ಕನ್ನಡ)$/.test(normalized)) return 'kannada';
   if (/^(tel|telugu)$/.test(normalized)) return 'telugu';
   if (/^(hin|hindi)$/.test(normalized)) return 'hindi';
   if (/^(eng|english)$/.test(normalized)) return 'english';
@@ -48,9 +49,9 @@ function subjectKind(name) {
   if (/^(social|socialstudies|socialscience|socialsciences)$/.test(normalized)) return 'social';
   return normalized;
 }
-const order = ['telugu', 'hindi', 'english', 'math', 'science', 'physics', 'biology', 'social'];
+const order = ['kannada', 'telugu', 'hindi', 'english', 'math', 'science', 'physics', 'biology', 'social'];
 const names = {
-  telugu: ['Telugu', 'TEL'], hindi: ['Hindi', 'HIN'], english: ['English', 'ENG'],
+  kannada: ['Kannada', 'KAN'], telugu: ['Telugu', 'TEL'], hindi: ['Hindi', 'HIN'], english: ['English', 'ENG'],
   math: ['Math', 'MATH'], science: ['Science', 'SCIENCE'], social: ['Social', 'SOCIAL'],
 };
 

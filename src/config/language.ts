@@ -30,6 +30,10 @@ export function regionalField(value?: string | null) {
   return value;
 }
 
+export function localizedField(language: string, original?: string | null, translation?: string | null) {
+  return (isLocal(language) && regionalField(translation)) || original;
+}
+
 const labels: Record<string, string> = extras.labels;
 export function regionalText(english: string) {
   return labels[english] || english;

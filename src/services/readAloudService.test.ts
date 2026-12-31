@@ -1,3 +1,4 @@
+import { localLocale, isNamma } from '../config/language';
 import * as Speech from 'expo-speech';
 jest.mock('expo-speech', () => ({ stop: jest.fn().mockResolvedValue(undefined), speak: jest.fn(), getAvailableVoicesAsync: jest.fn().mockResolvedValue([{ language: 'en-IN', identifier: 'english', name: 'English' }]), VoiceQuality: { Enhanced: 'Enhanced' } }));
 import { buildSpeechSegments, detectSpeechLanguage, readAloudService } from './readAloudService';
@@ -7,17 +8,17 @@ describe('readAloudService language selection', () => {
     expect(detectSpeechLanguage('Complete exercise five by Monday.')).toBe('en-IN');
   });
 
-  it('selects a Telugu India voice for Telugu card content', () => {
-    expect(detectSpeechLanguage('సోమవారం లోపు ఐదవ అభ్యాసాన్ని పూర్తి చేయండి.')).toBe('te-IN');
+  it('selects the regional India voice for local card content', () => {
+    expect(detectSpeechLanguage(isNamma ? 'ಸೋಮವಾರದ ಒಳಗೆ ಐದನೇ ಅಭ್ಯಾಸ ಪೂರ್ಣಗೊಳಿಸಿ.' : 'సోమవారం లోపు ఐదవ అభ్యాసాన్ని పూర్తి చేయండి.')).toBe(localLocale);
   });
 
   it('keeps bilingual card fields as separate utterances', () => {
     expect(buildSpeechSegments([
       'Mathematics',
-      'రేపటిలోగా పేజీ పది పూర్తి చేయండి.',
+      isNamma ? 'ನಾಳೆಯೊಳಗೆ ಹತ್ತನೇ ಪುಟ ಮುಗಿಸಿ.' : 'రేపటిలోగా పేజీ పది పూర్తి చేయండి.',
     ])).toEqual([
       { text: 'Mathematics', language: 'en-IN' },
-      { text: 'రేపటిలోగా పేజీ పది పూర్తి చేయండి.', language: 'te-IN' },
+      { text: isNamma ? 'ನಾಳೆಯೊಳಗೆ ಹತ್ತನೇ ಪುಟ ಮುಗಿಸಿ.' : 'రేపటిలోగా పేజీ పది పూర్తి చేయండి.', language: localLocale },
     ]);
   });
 

@@ -1,4 +1,4 @@
-import { appLanguage, localEnglishName, isLocal, dateLanguage, regionalField } from '../../config/language';
+import { localizedField, appLanguage, localEnglishName, dateLanguage } from '../../config/language';
 import type { AttendanceCalendarData } from './types';
 import { attendanceCopy } from './copy';
 import { formatDay, rate } from './model';
@@ -20,8 +20,8 @@ export function attendanceReportPages(report: AttendanceCalendarData, language: 
   const c = attendanceCopy(language); const locale = dateLanguage(language); const esc = escapeReportText;
   const s = report.summary;
   const classes = [...new Set(report.days.map(d => [d.class_name, d.section_name].filter(Boolean).join(' / ')).filter(Boolean))].join(', ');
-  const activityText = (day: AttendanceCalendarData['days'][number]) => [regionalField(day.holiday_name_te) && isLocal(language) ? regionalField(day.holiday_name_te) : day.holiday_name,
-    ...day.events.map(e => isLocal(language) && regionalField(e.title_te) ? regionalField(e.title_te) : e.title)].filter(Boolean).join(' · ');
+  const activityText = (day: AttendanceCalendarData['days'][number]) => [localizedField(language, day.holiday_name, day.holiday_name_te),
+    ...day.events.map(e => localizedField(language, e.title, e.title_te))].filter(Boolean).join(' · ');
   const metrics = `<table><thead><tr>${[c.percentage, c.markedDays, c.present, c.absent, c.half_day, c.late, c.pendingDays, c.holidays].map(x => `<th>${esc(x)}</th>`).join('')}</tr></thead><tbody><tr>${[rate(s.attendance_percentage), s.marked_days, s.present, s.absent, s.half_day, s.late, s.not_marked, s.holidays].map(x => `<td>${esc(x)}</td>`).join('')}</tr></tbody></table>`;
   const policyRanges: { start: string; end: string; weight: number }[] = [];
   for (const day of report.days) {
