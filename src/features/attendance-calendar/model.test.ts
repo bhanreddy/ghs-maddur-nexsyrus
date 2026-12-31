@@ -1,3 +1,4 @@
+import { localLanguage, isNamma } from '../../config/language';
 import { activityKind, completedActivity, defaultSelectedDate, filterActivities, monthShift, rate, uniqueActivities } from './model';
 import { attendanceReportHtml, attendanceReportPages } from './reportHtml';
 import { attendancePalette } from './palette';
@@ -34,8 +35,8 @@ it('exports the same snapshot, selected range, policy, marked/pending counts and
 it('paginates long reports and includes translated labels and page counts', () => {
   const data = { ...calendarFixture, days: Array.from({ length: 31 }, (_, i) => dayFixture(`2026-11-${String(i + 1).padStart(2, '0')}`, 'present')) };
   expect(attendanceReportPages(data, 'en')).toHaveLength(6);
-  expect(attendanceReportHtml(data, 'te')).toContain('హాజరు నివేదిక');
-  expect(Object.keys(attendanceCopy('te'))).toEqual(Object.keys(attendanceCopy('en')));
+  expect(attendanceReportHtml(data, localLanguage)).toContain(isNamma ? 'ಹಾಜರಾತಿ ವರದಿ' : 'హాజరు నివేదిక');
+  expect(Object.keys(attendanceCopy(localLanguage))).toEqual(Object.keys(attendanceCopy('en')));
 });
 it('maintains text contrast for every status in both themes', () => {
   const luminance = (hex: string) => {

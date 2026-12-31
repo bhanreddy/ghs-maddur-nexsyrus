@@ -20,6 +20,8 @@ let mockRole = 'principal';
 let mockTeluguCapable = false;
 let mockInternetConnected = true;
 
+// This suite exercises the Telugu-only transcription contract.
+jest.mock('../../constants/brand.json', () => ({ mode: 'dedicated' }));
 jest.mock('expo-router', () => ({ Link: 'ReportLink', useFocusEffect: jest.fn(), useRouter: () => ({ canGoBack: () => true }) }));
 jest.mock('react-native-safe-area-context', () => ({ SafeAreaView: 'SafeAreaView' }));
 jest.mock('react-native-keyboard-controller', () => ({ KeyboardAvoidingView: 'View' }));

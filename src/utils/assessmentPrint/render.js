@@ -38,7 +38,7 @@ export function sampleSummativeGradePoint(percentage) {
 
 function subjectKind(name) {
   const normalized = String(name || '').toLowerCase().replace(/[^a-z]/g, '');
-  if (/^(kan|kannada|ಕನ್ನಡ)$/.test(normalized)) return 'kannada';
+  if (/^(kan|kannada)$/.test(normalized) || String(name).trim() === 'ಕನ್ನಡ') return 'kannada';
   if (/^(tel|telugu)$/.test(normalized)) return 'telugu';
   if (/^(hin|hindi)$/.test(normalized)) return 'hindi';
   if (/^(eng|english)$/.test(normalized)) return 'english';

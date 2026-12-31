@@ -2,6 +2,7 @@ import brand from '../constants/brand.json';
 import extras from '../Locale/extras.json';
 
 export const isNamma = brand.mode === 'namma';
+export const diaryLanguage = isNamma ? 'auto-kn' : 'auto';
 export const localLanguage = isNamma ? 'kn' : 'te';
 export const localLocale = isNamma ? 'kn-IN' : 'te-IN';
 export const localName = isNamma ? 'ಕನ್ನಡ' : 'తెలుగు';
@@ -26,7 +27,7 @@ export function dateLanguage(language?: string | null) {
 // Legacy *_te fields can contain Telugu from the server. Prefer the original
 // record when the secondary text is unsuitable for a Kannada reader.
 export function regionalField(value?: string | null) {
-  if (isNamma && value && /[\u0C00-\u0C7F]/.test(value)) return undefined;
+  if (value && (isNamma ? /[\u0C00-\u0C7F]/ : /[\u0C80-\u0CFF]/).test(value)) return undefined;
   return value;
 }
 

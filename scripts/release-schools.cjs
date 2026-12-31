@@ -246,7 +246,7 @@ function loadConfig(file, visited = new Set()) {
     assert(account && Object.hasOwn(parent.accounts, account), `Unknown account group in config: ${account}`);
     for (const [key, language] of Object.entries(config.requiredLanguages || {})) {
       const school = parent.schools.find(s => s.key === key && s.account === account);
-      assert(school && school.brandMode === 'namma' && language === 'kn',
+      assert(school && school.enabled !== false && school.brandMode === key && key === 'namma' && language === 'kn',
         key + ': Kannada must be pinned to the Namma release for this account');
     }
     return { ...parent, account };

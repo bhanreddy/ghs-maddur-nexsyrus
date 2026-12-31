@@ -49,5 +49,5 @@ test('shared routes retain the originating portal and direct portal switches cha
 
 test('search finds tools mentioned inside explanations in either language', () => {
   expect(searchGuides(student, 'payment reference', 'finance', '', {}).map(t => t.id)).toContain('student.feature-fees');
-  expect(searchGuides(student, 'చెల్లింపు సూచన', 'finance', '', {}).map(t => t.id)).toContain('student.feature-fees');
+  expect(searchGuides(student, isNamma ? 'ಪಾವತಿ ಉಲ್ಲೇಖ' : 'చెల్లింపు సూచన', 'finance', '', {}).map(t => t.id)).toContain('student.feature-fees');
 });

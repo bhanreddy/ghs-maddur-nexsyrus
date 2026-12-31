@@ -1,3 +1,4 @@
+import { localLanguage, localEnglishName } from '../config/language';
 /* eslint-disable @typescript-eslint/no-require-imports */
 import React from 'react';
 import { Linking } from 'react-native';
@@ -55,10 +56,10 @@ beforeEach(() => {
 afterEach(async () => { if (tree) await act(async () => tree.unmount()); tree = undefined; jest.restoreAllMocks(); });
 const support = ['Help Center', 'Privacy Policy', 'Why do we show Ads', 'Contact Us', 'Dev Contact'];
 it.each([
-  ['staff', StaffSettings, ['Switch account', 'Dark Mode', 'Language (Telugu)', 'Birthday celebration sounds', 'fingerprint.login', 'Change Password', ...support, 'Delete Account']],
-  ['accounts', AccountsSettings, ['Switch account', 'Dark Mode', 'Language (Telugu)', 'Change Password', ...support, 'Delete Account']],
-  ['students / parents', StudentSettings, ['Switch account', 'Dark Mode', 'Language (Telugu)', 'Birthday celebration sounds', 'Change Password', 'Help Center', 'Privacy Policy', 'Why do we show ads', 'Contact Us', 'Dev Contact']],
-  ['library account', LibraryAccountSettings, ['Switch account', 'Switch portal', 'Dark Mode', 'Language (Telugu)', 'Birthday celebration sounds', 'fingerprint.login', 'Change Password', ...support, 'Delete Account']],
+  ['staff', StaffSettings, ['Switch account', 'Dark Mode', 'Language (' + localEnglishName + ')', 'Birthday celebration sounds', 'fingerprint.login', 'Change Password', ...support, 'Delete Account']],
+  ['accounts', AccountsSettings, ['Switch account', 'Dark Mode', 'Language (' + localEnglishName + ')', 'Change Password', ...support, 'Delete Account']],
+  ['students / parents', StudentSettings, ['Switch account', 'Dark Mode', 'Language (' + localEnglishName + ')', 'Birthday celebration sounds', 'Change Password', 'Help Center', 'Privacy Policy', 'Why do we show ads', 'Contact Us', 'Dev Contact']],
+  ['library account', LibraryAccountSettings, ['Switch account', 'Switch portal', 'Dark Mode', 'Language (' + localEnglishName + ')', 'Birthday celebration sounds', 'fingerprint.login', 'Change Password', ...support, 'Delete Account']],
 ] as const)('preserves the exact %s feature inventory', async (_role, Component, expected) => {
   await mount(Component);
   expect(rows().map((n: any) => n.props.label)).toEqual(expected);
@@ -69,7 +70,7 @@ it.each([StaffSettings, AccountsSettings, StudentSettings, LibraryAccountSetting
   await act(async () => tree.root.findByType('AccountSwitcher').props.onClose());
   expect(tree.root.findByType('AccountSwitcher').props.visible).toBe(false);
   await act(async () => { await toggles()[0].props.onValueChange(true); await toggles()[1].props.onValueChange(true); });
-  expect(mockToggle).toHaveBeenCalled(); expect(mockLanguage).toHaveBeenCalledWith('te');
+  expect(mockToggle).toHaveBeenCalled(); expect(mockLanguage).toHaveBeenCalledWith(localLanguage);
   await press('Change Password'); expect(mockPush).toHaveBeenCalledWith('/change-password');
   await press('Privacy Policy'); expect(Linking.openURL).toHaveBeenCalledWith('https://schoolims.nexsyrus.com/privacy');
 });

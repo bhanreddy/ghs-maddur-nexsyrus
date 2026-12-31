@@ -15,6 +15,14 @@ function check(ok, message) {
   if (!ok) throw new Error('Namma Kannada: ' + message);
 }
 
+function verifyText(value, location) {
+  if (typeof value === 'string') {
+    check(!/[\u0c00-\u0c7f]|ತೆಲುಗು|\bTelugu\b/i.test(value), 'Telugu text in ' + location);
+  } else if (value && typeof value === 'object') {
+    for (const [key, child] of Object.entries(value)) verifyText(child, location + '.' + key);
+  }
+}
+
 function merge(base, overrides) {
   const result = { ...base };
   for (const [key, value] of Object.entries(overrides)) {
@@ -72,13 +80,16 @@ function nammaFiles(source, mapped) {
   check(fs.readFileSync(requireFile(font)).readUInt32BE(0) === 0x00010000, 'invalid Kannada font');
   requireFile('assets/fonts/entrance/noto-sans-kannada-LICENSE.txt');
   const app = read(requireFile('app.json')).expo;
-  const sounds = app.plugins.find(plugin => plugin[0] === 'expo-notifications')?.[1]?.sounds;
-  check(sounds?.length >= 8, 'expected eight notification sounds');
+  const sounds = app.plugins?.find(plugin => plugin[0] === 'expo-notifications')?.[1]?.sounds;
+  check(Array.isArray(sounds) && new Set(sounds).size >= 8, 'expected eight notification sounds');
   for (const sound of sounds) {
     const audio = fs.readFileSync(requireFile(sound.replace(/^\.\//, '')));
     check(audio.length > 44 && audio.toString('ascii', 0, 4) === 'RIFF' && audio.toString('ascii', 8, 12) === 'WAVE', 'invalid sound ' + sound);
   }
-  for (const name of [app.icon, app.android.adaptiveIcon.foregroundImage, app.notification.icon]) requireFile(name.replace(/^\.\//, ''));
+  for (const name of [app.icon, app.android?.adaptiveIcon?.foregroundImage, app.notification?.icon]) {
+    check(typeof name === 'string', 'missing launcher or notification icon');
+    requireFile(name.replace(/^\.\//, ''));
+  }
   const en = merge(sourceJson('src/Locale/en.json'), overrides);
   checkTranslations(en, kn, 'kn');
   checkTranslations(sourceJson('src/Locale/notifications.json'), notifications, 'notifications');
@@ -92,7 +103,7 @@ function nammaFiles(source, mapped) {
     generated[target] = localizeTours(sourceJson(target), tours);
   }
   for (const [key, data] of Object.entries({ kn, extras, notifications, ...generated })) {
-    check(!/[\u0c00-\u0c7f]|ತೆಲುಗು|\bTelugu\b/i.test(JSON.stringify(data).replace(/"[^"]*":/g, '')), 'Telugu text in ' + key);
+    verifyText(data, key);
   }
   return generated;
 }

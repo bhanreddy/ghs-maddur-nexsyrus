@@ -1,3 +1,4 @@
+import { regionalField, isNamma } from '../../../src/config/language';
 import { TourTarget, TourScrollView } from '@/src/features/app-tour';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -100,7 +101,7 @@ function themeTextOn(background: string, theme: SchoolTheme) {
 }
 
 function entryTitle(entry: DiaryEntry) {
-  return entry.title || entry.title_te || (entry.subject_name ? `${entry.subject_name} diary` : 'Class diary');
+  return entry.title || regionalField(entry.title_te) || (entry.subject_name ? `${entry.subject_name} diary` : 'Class diary');
 }
 
 /** Format API dates without timezone shift (YYYY-MM-DD or ISO). */
@@ -358,8 +359,8 @@ export default function AdminDiaryViewerScreen() {
     setFormClassSectionId(entry.class_section_id);
     setFormMode(entry.subject_id ? 'subject' : 'class');
     setFormSubjectId(entry.subject_id || '');
-    setFormTitle(entry.title || entry.title_te || '');
-    setFormContent(entry.content || entry.content_te || '');
+    setFormTitle(entry.title || regionalField(entry.title_te) || '');
+    setFormContent(entry.content || regionalField(entry.content_te) || '');
     setFormDueDate((entry.homework_due_date || entry.entry_date || today).slice(0, 10));
     setComposerOpen(true);
   }, [today]);
@@ -440,7 +441,7 @@ export default function AdminDiaryViewerScreen() {
       title: formTitle.trim() || (formMode === 'subject' ? `${subject?.name || 'Subject'} diary` : 'Class diary'),
       content: formContent.trim() || (photos.length ? (editingEntry?.content || 'Please view the attached diary photo.') : ''),
       homework_due_date: formMode === 'subject' ? formDueDate || null : null,
-      input_language: 'en' as const,
+      input_language: isNamma ? 'auto-kn' as const : 'en' as const,
     };
 
     try {
@@ -1048,7 +1049,7 @@ const DiaryEntryCard = React.memo(function DiaryEntryCard({
 
       <Text style={[styles.cardTitle, { color: titleColor }]}>{entryTitle(entry)}</Text>
       {photoOnly ? null : (
-        <Text style={[styles.content, { color: subColor }]}>{entry.content || entry.content_te}</Text>
+        <Text style={[styles.content, { color: subColor }]}>{entry.content || regionalField(entry.content_te)}</Text>
       )}
       <DiaryPhotoStrip attachments={entry.attachments} hintColor={subColor} />
 

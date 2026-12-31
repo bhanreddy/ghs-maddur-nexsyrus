@@ -1,3 +1,4 @@
+import { localEnglishName } from '../../config/language';
 /* eslint-disable @typescript-eslint/no-require-imports */
 import React from 'react';
 import { Text, TextInput } from 'react-native';
@@ -31,7 +32,7 @@ it('lets the parent customize the Telugu question before opening Gemini with the
 
 it('copies the question independently and leaves the guide open after a failed handoff', async () => {
   await render();
-  await act(async () => button('Copy Telugu question').props.onPress());
+  await act(async () => button('Copy ' + localEnglishName + ' question').props.onPress());
   expect(copyDiaryGeminiQuestion).toHaveBeenCalledWith(DIARY_TELUGU_PROMPT);
   (askGeminiWithDiaryPhoto as jest.Mock).mockRejectedValueOnce(new Error('Photo expired'));
   await act(async () => button('Open Gemini with photo').props.onPress());

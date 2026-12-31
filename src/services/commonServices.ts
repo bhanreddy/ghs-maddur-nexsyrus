@@ -256,8 +256,8 @@ export interface DiaryEntry {
 }
 
 export type DiaryWritePayload = Partial<Omit<DiaryEntry, 'id' | 'created_at'>> & {
-    // 'auto' = backend detects Telugu vs English from the text and translates.
-    input_language?: 'te' | 'en' | 'auto';
+    // 'auto' uses English/Telugu, 'auto-kn' uses English/Kannada.
+    input_language?: 'te' | 'en' | 'auto' | 'auto-kn';
 };
 
 export const DiaryService = {
@@ -273,7 +273,7 @@ export const DiaryService = {
         return api.get<DiaryEntry[]>('/diary', params);
     },
 
-    create: async (data: Omit<DiaryEntry, 'id' | 'created_at'> & { input_language?: 'te' | 'en' | 'auto' }): Promise<DiaryEntry> => {
+    create: async (data: Omit<DiaryEntry, 'id' | 'created_at'> & { input_language?: 'te' | 'en' | 'auto' | 'auto-kn' }): Promise<DiaryEntry> => {
         return api.post<DiaryEntry>('/diary', data);
     },
 

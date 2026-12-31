@@ -31,7 +31,7 @@ Edit `scripts/school-release.config.json`:
   SSD inputs before release work.
 
 Account-specific files extend this shared configuration and restrict the batch to
-one account. They contain only `extends` and `account`; school settings and login
+one account. The bhan_reddy file also pins Kannada for Namma. School settings and login
 usernames remain in the shared file. Paths continue to resolve relative to the
 shared file. An account file cannot be overridden to release another account.
 
@@ -174,6 +174,29 @@ uses manual login as `bhan_reddy` and submits linked projects. Its preview marks
 unlinked apps as pending. An explicit selection with `--schools` stops before
 release work if any selected app is pending.
 
+### Namma School Kannada release
+
+Preview only Namma with either command. Both read the same SSD package.
+
+~~~bash
+npm run push:bhan-reddy -- --schools namma --dry-run
+npm run release:bhan-reddy -- --schools namma --dry-run
+~~~
+
+The Namma School File folder supplies Locale/region.ts, kn.json, en-overrides.json,
+extras.json, notifications.json, tours/kn.json, the Kannada entrance font and
+licence, logos and eight notification sounds. Add new dictionary keys and named
+placeholders to the Kannada pack whenever the shared English resources change.
+The runner merges English overrides by key, builds Kannada tour content using
+the latest routes and freezes both in the Namma snapshot. Start a new run after
+updating the SSD. Resuming an old run reuses its old files.
+
+The app defaults to Kannada, keeps saved English choices and maps older Telugu
+preferences to Kannada. Deploy the matching backend changes for Kannada push
+templates and diary translation. Staff diary writes opt in with auto-kn.
+The legacy secondary fields hold the regional text, so no schema change is needed.
+The Copilot question service accepts English and Hindi in this variant.
+
 To add another school to this batch, change its `account` in the shared config to
 `bhan_reddy` after ensuring that login has access to the existing Expo project.
 This does not change the project's SSD owner or project ID.
@@ -292,7 +315,7 @@ interactive terminal; manual groups require a terminal whenever login must chang
    `src/config/adminCoreQuickActions.ts`), so an older school catalogue cannot
    erase a new export needed during startup.
    For Mana and Namma, also apply `app.config.js` and map any SSD `Locale/` files
-   to `src/Locale/`. Namma requires the Kannada locale and English overrides.
+   to `src/Locale/`. Namma also runs the Kannada package checks described above.
 3. Read `.env` or, for VMS, `env`. SSD environment files must contain public Expo
    values only. The production profile wins on conflicting values, with Android
    overrides applied last, including inherited Android settings. The resolved

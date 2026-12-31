@@ -1,3 +1,4 @@
+import { localLanguage, isNamma } from '../../config/language';
 /* eslint-disable @typescript-eslint/no-require-imports */
 import React from 'react';
 import { Text } from 'react-native';
@@ -74,6 +75,10 @@ it('shows recoverable report errors and validation without inventing a report', 
 it('retains saved data with an explicit refresh warning when offline', async () => {
   mockError = true; await render(); expect(contents()).toContain('Showing saved data'); expect(contents()).toContain('85.0%');
 });
-it('renders Telugu labels and the translated exam title', async () => {
-  mockLanguage = 'te'; await render(); expect(contents()).toContain('నెలవారీ సారాంశం'); expect(contents()).toContain('గణిత పరీక్ష');
+it('renders regional labels and ignores mismatched legacy exam translations', async () => {
+  mockLanguage = localLanguage;
+  await render();
+  expect(contents()).toContain(isNamma ? 'ಮಾಸಿಕ ಸಾರಾಂಶ' : 'నెలవారీ సారాంశం');
+  expect(contents()).toContain(isNamma ? 'Mathematics Examination' : 'గణిత పరీక్ష');
+  if (isNamma) expect(contents()).not.toContain('గణిత పరీక్ష');
 });

@@ -1,3 +1,4 @@
+import { localLanguage, regionalText, isNamma } from '../config/language';
 /* eslint-disable @typescript-eslint/no-require-imports */
 import React from 'react';
 import { Text, TextInput } from 'react-native';
@@ -7,6 +8,7 @@ import { showAlert } from '../components/CustomAlert';
 import { issueFingerprintTicket } from '../services/biometricService';
 
 const { act, create } = require('react-test-renderer');
+let mockLanguage = 'en';
 const mockRouter = { push: jest.fn(), back: jest.fn(), replace: jest.fn(), canGoBack: () => false };
 const mockSignIn = jest.fn();
 const mockRestore = jest.fn();
@@ -18,7 +20,7 @@ jest.mock('react-native-safe-area-context', () => ({
 jest.mock('expo-font', () => ({ useFonts: () => [true, null] }));
 jest.mock('@expo/vector-icons', () => ({ Ionicons: 'Icon' }));
 jest.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
+  useTranslation: () => ({ t: (key: string) => key, i18n: { language: mockLanguage } }),
 }));
 jest.mock('react-native-keyboard-controller', () => ({ KeyboardAwareScrollView: 'KeyboardScroll' }));
 jest.mock('react-native-reanimated', () => ({
@@ -38,7 +40,6 @@ jest.mock('../hooks/useAuth', () => ({
   useAuth: () => ({ signIn: mockSignIn, switchAccount: mockRestore, user: null, loading: false }),
 }));
 jest.mock('../hooks/useTheme', () => ({ useTheme: () => ({ isDark: false, toggleTheme: jest.fn() }) }));
-jest.mock('../utils/lang', () => ({ isTelugu: () => false }));
 jest.mock('../services/accessControlService', () => ({
   AccessControlService: { requestOutOfHoursAccess: jest.fn() },
 }));
@@ -53,6 +54,7 @@ jest.mock('../services/fingerprintGate', () => ({ getFingerprintPromptCopy: () =
 jest.mock('../utils/portalRoutes', () => ({ getVaultAccountSubtitle: () => 'Student' }));
 let tree: ReturnType<typeof create>;
 beforeEach(() => {
+  mockLanguage = 'en';
   jest.clearAllMocks();
   mockList.mockResolvedValue([]);
   mockRestore.mockResolvedValue({ session: {} });
@@ -137,4 +139,19 @@ it.each([
   expect(unit * 400).toBeCloseTo(w);
   expect(451 + shift + 40).toBeLessThan((500 - 45 * trim) * sceneScale);
   expect((247 + shift - 44) * unit).toBeGreaterThan(56);
+});
+
+it('renders the school language on the real login screen and validates empty fields', async () => {
+  mockLanguage = localLanguage;
+  await render();
+  expect(field(regionalText('Email address'))).toBeDefined();
+  expect(field(regionalText('Password'))).toBeDefined();
+  await press(regionalText('Sign in'));
+  const text = tree.root.findAllByType(Text).map((line: any) => line.props.children).join(' ');
+  expect(text).toContain(regionalText('Email is required'));
+  expect(text).toContain(regionalText('Password is required'));
+  if (isNamma) {
+    expect(text).toContain('ನಮ್ಮ ಶಾಲೆ');
+    expect(text).not.toMatch(/[ఀ-౿]/);
+  }
 });

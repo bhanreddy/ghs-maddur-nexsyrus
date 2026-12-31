@@ -1,4 +1,4 @@
-import { localEnglishName, regionalField } from '../../src/config/language';
+import { diaryLanguage, localEnglishName, regionalField } from '../../src/config/language';
 import { TourTarget, TourScrollView } from '@/src/features/app-tour';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -535,7 +535,7 @@ export default function StaffDiary() {
       typing_required: Boolean(input.typing),
       extract_async: Boolean(input.extractAsync),
       time_to_publish_ms: Date.now() - openedAtRef.current,
-      input_language: 'auto',
+      input_language: diaryLanguage,
       academic_plan_item_id: linkedPlanItemId || undefined,
     };
     setBusyLabel(input.localUris?.length ? 'Uploading diary…' : 'Posting homework…');
@@ -897,7 +897,7 @@ export default function StaffDiary() {
           title: manualTitle.trim(),
           content: manualContent.trim(),
           homework_due_date: manualDue,
-          input_language: 'auto',
+          input_language: diaryLanguage,
         });
         toast('Diary updated.');
         resetFlows();
@@ -1100,6 +1100,7 @@ export default function StaffDiary() {
         submission_id: classDiarySubmissionId,
         image_url: classDiaryImage,
         entries: selected,
+        input_language: diaryLanguage,
         send_original: sendOriginal,
       });
       await writePendingClassDiary(teacherId, null);
@@ -1117,6 +1118,7 @@ export default function StaffDiary() {
         submission_id: classDiarySubmissionId,
         image_url: classDiaryImage,
         entries: selected,
+        input_language: diaryLanguage,
         send_original: sendOriginal,
       }, classDiaryLocalUri ? [classDiaryLocalUri] : []);
       toast('Saved — waiting to sync.', 'info');

@@ -1,3 +1,4 @@
+import { localLanguage, localEnglishName, isNamma } from '../config/language';
 /* eslint-disable @typescript-eslint/no-require-imports */
 import React from 'react';
 import { Linking } from 'react-native';
@@ -86,14 +87,14 @@ it('preserves the existing managed-profile notice and password route', async () 
 
 it('delegates theme and both language choices to the existing integrations', async () => {
   await mount();
-  await act(async () => { toggle('Toggle Dark Mode').props.onValueChange(true); toggle('Toggle Telugu language').props.onValueChange(true); });
-  expect(mockToggleTheme).toHaveBeenCalled(); expect(mockChangeLanguage).toHaveBeenCalledWith('te');
-  await act(async () => toggle('Toggle Telugu language').props.onValueChange(false));
+  await act(async () => { toggle('Toggle Dark Mode').props.onValueChange(true); toggle('Toggle ' + localEnglishName + ' language').props.onValueChange(true); });
+  expect(mockToggleTheme).toHaveBeenCalled(); expect(mockChangeLanguage).toHaveBeenCalledWith(localLanguage);
+  await act(async () => toggle('Toggle ' + localEnglishName + ' language').props.onValueChange(false));
   expect(mockChangeLanguage).toHaveBeenCalledWith('en');
-  mockDark = true; mockLanguage = 'te';
+  mockDark = true; mockLanguage = localLanguage;
   await act(async () => tree.update(<AdminSettings />));
   expect(toggle('Toggle Dark Mode').props.value).toBe(true);
-  expect(toggle('Toggle Telugu language').props.value).toBe(true);
+  expect(toggle(isNamma ? 'ಕನ್ನಡ ಭಾಷೆಯನ್ನು ಆಯ್ಕೆಮಾಡಿ' : 'Toggle Telugu language').props.value).toBe(true);
 });
 
 it('preserves section search, combined category filtering and reset', async () => {
