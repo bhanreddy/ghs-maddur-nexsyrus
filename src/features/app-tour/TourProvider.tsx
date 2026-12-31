@@ -1,3 +1,4 @@
+import { appLanguage } from '../../config/language';
 import React, { createContext, useContext, useEffect, useMemo, useReducer, useRef, useState, useCallback, useSyncExternalStore } from 'react';
 import { AccessibilityInfo, AppState, Keyboard, useWindowDimensions } from 'react-native';
 import { usePathname, useRouter } from 'expo-router';
@@ -68,7 +69,7 @@ export function TourProvider({ children }: { children: React.ReactNode }) {
   current.current = { state, identity, key, preferences, ready, roles, permissions, route, access, invitation, featureFlags, activeDefinition, progress };
   const tour = activeDefinition?.id === state.tourId ? activeDefinition : tourCatalog.find(t => t.id === state.tourId);
   const step = tour?.steps[state.index];
-  const locale: TourLocale = preferences.locale ?? (i18n.language?.startsWith('te') ? 'te' : 'en');
+  const locale: TourLocale = preferences.locale ?? appLanguage(i18n.language);
   const hasPermission = useCallback((permission?: string) => !permission || current.current.roles.includes('admin') || current.current.permissions.includes(permission), []);
   const guides = availableTourDefinitions(hub ?? portal, t => portalAllowed(t.portal, roles)
     && t.steps.every(s => hasPermission(s.permission))

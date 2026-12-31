@@ -1,3 +1,4 @@
+import { dateLanguage } from '../../src/config/language';
 import React, { useCallback, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -15,7 +16,6 @@ import { useStudentQuery } from '../../src/hooks/useStudentQuery';
 import { useTheme } from '../../src/hooks/useTheme';
 import type { AttendanceResponse, Student } from '../../src/types/models';
 import type { Theme } from '../../src/theme/themes';
-import { isTelugu } from '../../src/utils/lang';
 import { isStudentRole } from '../../src/utils/roleHelpers';
 import AttendanceCalendarScreen from '../../src/features/attendance-calendar/AttendanceCalendarScreen';
 import type { CalendarCapabilities } from '../../src/features/attendance-calendar/types';
@@ -30,7 +30,7 @@ function AttendanceScreenInner() {
   const styles = useMemo(() => getStyles(theme), [theme]);
   const statusColors = getAttendanceStatusColors(theme.dark);
   const { t, i18n } = useTranslation();
-  const dateLocale = isTelugu(i18n.language) ? 'te-IN' : 'en-IN';
+  const dateLocale = dateLanguage(i18n.language);
   const { user, role } = useAuth();
   const portalEligible = isStudentRole(role);
   const [month, setMonth] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1));

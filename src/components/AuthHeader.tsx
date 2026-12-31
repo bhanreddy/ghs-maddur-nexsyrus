@@ -1,3 +1,4 @@
+import { localLanguage, isLocal } from '../config/language';
 import React, { useEffect } from "react";
 import { View, Text, StyleSheet, Image, Dimensions, Pressable, Platform } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
@@ -16,7 +17,6 @@ import { SCHOOL_CONFIG } from "../constants/schoolConfig";
 import { useRouter } from "expo-router";
 import { useTranslation } from "react-i18next";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { isTelugu } from "../utils/lang";
 
 const { width } = Dimensions.get("window");
 
@@ -83,7 +83,7 @@ export default function AuthHeader({ title, subtitle, glowColor = "rgba(79,70,22
     const { t, i18n } = useTranslation();
 
     const toggleLanguage = async () => {
-        const newLang = isTelugu(i18n.language) ? 'en' : 'te';
+        const newLang = isLocal(i18n.language) ? 'en' : localLanguage;
         await i18n.changeLanguage(newLang);
         await AsyncStorage.setItem('appLanguage', newLang);
     };
@@ -116,11 +116,11 @@ export default function AuthHeader({ title, subtitle, glowColor = "rgba(79,70,22
                         {/* Language Toggler */}
                         {showLangToggle && (
                             <Pressable style={[styles.langToggleBtn, Platform.OS === 'web' && { cursor: 'pointer' }]} onPress={toggleLanguage}>
-                                <Text style={!isTelugu(i18n.language) ? styles.langActive : styles.langInactive}>
+                                <Text style={!isLocal(i18n.language) ? styles.langActive : styles.langInactive}>
                                     {t('languageEnglish')}
                                 </Text>
                                 <Text style={styles.langSeparator}> | </Text>
-                                <Text style={isTelugu(i18n.language) ? styles.langActive : styles.langInactive}>
+                                <Text style={isLocal(i18n.language) ? styles.langActive : styles.langInactive}>
                                     {t('languageTelugu')}
                                 </Text>
                             </Pressable>

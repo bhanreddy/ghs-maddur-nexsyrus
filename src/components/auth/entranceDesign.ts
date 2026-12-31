@@ -1,8 +1,9 @@
+import { isLocal } from '../../config/language';
+import { entranceFont } from '../../Locale/region';
 import { useFonts } from 'expo-font';
 import { useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
-import { isTelugu } from '../../utils/lang';
 import { useTheme } from '../../hooks/useTheme';
 import { SCHOOL_CONFIG, schoolTheme } from '../../constants/schoolConfig';
 import { entrancePalette } from './entrancePalette';
@@ -14,7 +15,7 @@ const fonts = {
   CampusGreeting: require('../../../assets/fonts/entrance/CampusGreeting.ttf'),
   CampusAccent: require('../../../assets/fonts/entrance/CampusAccent.ttf'),
   CampusMotto: require('../../../assets/fonts/entrance/CampusMotto.ttf'),
-  CampusTelugu: require('../../../assets/fonts/entrance/CampusTelugu.ttf'),
+  CampusLocal: entranceFont(),
 };
 
 // The release process supplies a different schoolConfig for each build.
@@ -50,7 +51,7 @@ export function useEntranceDesign() {
   const insets = useSafeAreaInsets();
   const { isDark, toggleTheme } = useTheme();
   const { i18n } = useTranslation();
-  const te = isTelugu(i18n.language);
+  const local = isLocal(i18n.language);
   const [loaded, error] = useFonts(fonts);
   const metrics = entranceMetrics(width, height, insets.bottom);
   const { unit, trim } = metrics;
@@ -63,17 +64,17 @@ export function useEntranceDesign() {
     toggleTheme,
     c: isDark ? night : day,
     ready: loaded || !!error,
-    te,
+    local,
     i18n,
     insets,
-    label: face(te ? 'CampusTelugu' : 'CampusBold'),
-    body: face(te ? 'CampusTelugu' : 'CampusBody'),
+    label: face(local ? 'CampusLocal' : 'CampusBold'),
+    body: face(local ? 'CampusLocal' : 'CampusBody'),
     bold: face('CampusBold'),
     roman: face('CampusBody'),
     title: face('CampusTitle'),
-    greeting: face(te ? 'CampusTelugu' : 'CampusGreeting'),
-    accent: face(te ? 'CampusTelugu' : 'CampusAccent'),
-    motto: face(te ? 'CampusTelugu' : 'CampusMotto'),
+    greeting: face(local ? 'CampusLocal' : 'CampusGreeting'),
+    accent: face(local ? 'CampusLocal' : 'CampusAccent'),
+    motto: face(local ? 'CampusLocal' : 'CampusMotto'),
   };
 }
 

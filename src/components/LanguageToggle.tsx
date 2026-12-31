@@ -1,3 +1,4 @@
+import { localLanguage, type AppLanguage, localName, isLocal } from '../config/language';
 import React, { useCallback, useEffect } from 'react';
 import {
   View,
@@ -11,7 +12,6 @@ import {
 } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { isTelugu } from '../utils/lang';
 import * as Haptics from '../utils/haptics';
 import Animated, {
   useAnimatedStyle,
@@ -25,7 +25,7 @@ type Props = {
   style?: StyleProp<ViewStyle>;
   /** Improves contrast when the control is placed over navy, black, or imagery. */
   darkBackground?: boolean;
-  /** Narrow EN/TE control for dense headers. */
+  /** Narrow two-language control for dense headers. */
   compact?: boolean;
   trackColor?: string;
   borderColor?: string;
@@ -34,17 +34,17 @@ type Props = {
   inactiveLabelColor?: string;
   inactiveLabelStyle?: StyleProp<TextStyle>;
   /** When provided, skips the built-in i18n switch (caller owns language state). */
-  language?: 'en' | 'te';
-  onLanguageChange?: (language: 'en' | 'te') => void | Promise<void>;
+  language?: AppLanguage;
+  onLanguageChange?: (language: AppLanguage) => void | Promise<void>;
 };
 
 const OPTIONS = [
   { code: 'en' as const, label: 'EN', compactLabel: 'EN' },
-  { code: 'te' as const, label: 'తెలుగు', compactLabel: 'TE' },
+  { code: localLanguage, label: localName, compactLabel: localLanguage.toUpperCase() },
 ] as const;
 
 /**
- * EN / తె segmented control.
+ * English / regional language segmented control.
  *
  * Android-safe: one absolute thumb (never per-option backgrounds), no elevation,
  * no android_ripple (RippleDrawable paints a permanent purple fill on Android).
@@ -63,10 +63,10 @@ const LanguageToggle: React.FC<Props> = ({
   onLanguageChange,
 }) => {
   const { t, i18n } = useTranslation();
-  const isTeluguLang = language != null ? language === 'te' : isTelugu(i18n.language);
+  const isLocalLang = language != null ? language === localLanguage : isLocal(i18n.language);
   const optionWidth = compact ? COMPACT_OPTION_WIDTH : OPTION_WIDTH;
   const optionHeight = compact ? COMPACT_OPTION_HEIGHT : OPTION_HEIGHT;
-  const thumbX = useSharedValue(isTeluguLang ? optionWidth : 0);
+  const thumbX = useSharedValue(isLocalLang ? optionWidth : 0);
   const resolvedTrackColor =
     trackColor ??
     (darkBackground ? 'rgba(116,101,184,0.24)' : 'rgba(124,107,184,0.12)');
@@ -81,22 +81,22 @@ const LanguageToggle: React.FC<Props> = ({
     (darkBackground ? '#E9E5FF' : 'rgba(55,48,107,0.62)');
 
   useEffect(() => {
-    thumbX.value = withSpring(isTeluguLang ? optionWidth : 0, {
+    thumbX.value = withSpring(isLocalLang ? optionWidth : 0, {
       damping: 17,
       stiffness: 210,
       mass: 0.72,
       overshootClamping: false,
     });
-  }, [isTeluguLang, optionWidth, thumbX]);
+  }, [isLocalLang, optionWidth, thumbX]);
 
   const thumbMotionStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: thumbX.value }],
   }));
 
   const setLanguage = useCallback(
-    async (next: 'en' | 'te') => {
-      const nextIsTelugu = next === 'te';
-      if (nextIsTelugu === isTeluguLang) return;
+    async (next: AppLanguage) => {
+      const nextIsLocal = next === localLanguage;
+      if (nextIsLocal === isLocalLang) return;
 
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
 
@@ -110,7 +110,7 @@ const LanguageToggle: React.FC<Props> = ({
         AsyncStorage.setItem('appLanguage', next),
       ]);
     },
-    [i18n, isTeluguLang, onLanguageChange],
+    [i18n, isLocalLang, onLanguageChange],
   );
 
   return (
@@ -151,13 +151,13 @@ const LanguageToggle: React.FC<Props> = ({
       </Animated.View>
 
       {OPTIONS.map(({ code, label, compactLabel }) => {
-        const isActive = code === (isTeluguLang ? 'te' : 'en');
+        const isActive = code === (isLocalLang ? localLanguage : 'en');
 
         return (
           <Pressable
             key={code}
             accessibilityRole="radio"
-            accessibilityLabel={code === 'te' ? t('driver_ui.language_telugu') : t('driver_ui.language_english')}
+            accessibilityLabel={code === localLanguage ? t('driver_ui.language_telugu') : t('driver_ui.language_english')}
             accessibilityState={{ checked: isActive }}
             hitSlop={6}
             onPress={() => void setLanguage(code)}
@@ -177,7 +177,7 @@ const LanguageToggle: React.FC<Props> = ({
               style={[
                 styles.label,
                 Platform.OS === 'android' && styles.labelAndroid,
-                code === 'te' && !compact && styles.teluguLabel,
+                code === localLanguage && !compact && styles.regionalLabel,
                 compact && styles.labelCompact,
                 isActive ? styles.labelActive : styles.labelInactive,
                 !isActive && darkBackground && styles.labelInactiveDark,
@@ -272,7 +272,7 @@ const styles = StyleSheet.create({
     fontSize: 11,
     letterSpacing: 0.2,
   },
-  teluguLabel: {
+  regionalLabel: {
     fontSize: 10.5,
     letterSpacing: 0,
     fontWeight: '700',

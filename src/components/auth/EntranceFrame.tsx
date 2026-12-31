@@ -1,3 +1,4 @@
+import { localLanguage, type AppLanguage, appLanguages, localName, regionalText } from '../../config/language';
 import React, { useEffect, useMemo, useState, type PropsWithChildren } from 'react';
 import {
   ActivityIndicator,
@@ -272,7 +273,7 @@ function Letterhead({ d, progress, intro }: DesignProps & { progress: Clock; int
 }
 
 function Navigation({ d, back, progress }: DesignProps & { back?: () => void; progress: Clock }) {
-  const { te, i18n, s, c, unit, insets } = d;
+  const { local, i18n, s, c, unit, insets } = d;
   const [menu, setMenu] = useState(false);
   const control: ViewStyle = {
     height: Math.max(44, s(44)),
@@ -290,7 +291,7 @@ function Navigation({ d, back, progress }: DesignProps & { back?: () => void; pr
     const t = login ? smooth(progress.value, 0.285, 0.594) : 1 - smooth(progress.value, 0.045, 0.318);
     return { opacity: t, transform: [{ translateX: login ? -20 * unit * (1 - t) : 0 }] };
   });
-  const choose = (language: 'en' | 'te') => {
+  const choose = (language: AppLanguage) => {
     setMenu(false);
     void i18n.changeLanguage(language);
     void AsyncStorage.setItem('appLanguage', language).catch(() => {});
@@ -317,18 +318,18 @@ function Navigation({ d, back, progress }: DesignProps & { back?: () => void; pr
       >
         <Animated.View style={position}>
           {back ? (
-            <Action accessibilityLabel={te ? 'వెనుకకు' : 'Back'} onPress={back} style={control}>
+            <Action accessibilityLabel={local ? regionalText('Back') : 'Back'} onPress={back} style={control}>
               <LineIcon name="back" color={c.chrome} unit={unit} />
             </Action>
           ) : (
             <Action
-              accessibilityLabel={te ? 'భాష మార్చండి' : 'Change language'}
+              accessibilityLabel={local ? regionalText('Change language') : 'Change language'}
               accessibilityState={{ expanded: menu }}
               onPress={() => setMenu(!menu)}
               style={{ ...control, width: s(85), flexDirection: 'row', gap: s(6) }}
             >
               <LineIcon name="globe" color={c.chrome} unit={unit} />
-              <Text style={{ color: c.chrome, fontSize: s(13.5), fontFamily: d.label }}>{te ? 'తె' : 'EN'}</Text>
+              <Text style={{ color: c.chrome, fontSize: s(13.5), fontFamily: d.label }}>{local ? localLanguage.toUpperCase() : 'EN'}</Text>
               <LineIcon name="down" color={c.chrome} unit={unit} />
             </Action>
           )}
@@ -356,19 +357,19 @@ function Navigation({ d, back, progress }: DesignProps & { back?: () => void; pr
               boxShadow: '0 10px 28px ' + c.softShadow,
             }}
           >
-            {(['en', 'te'] as const).map((lang) => (
+            {(appLanguages).map((lang) => (
               <Action
                 key={lang}
                 style={{
                   height: 44,
                   width: s(116),
                   borderRadius: 12,
-                  backgroundColor: te === (lang === 'te') ? c.focus : 'transparent',
+                  backgroundColor: local === (lang === localLanguage) ? c.focus : 'transparent',
                 }}
                 onPress={() => choose(lang)}
               >
-                <Text style={{ fontFamily: lang === 'te' ? 'CampusTelugu' : d.bold, fontSize: 15, color: c.ink }}>
-                  {lang === 'te' ? 'తెలుగు' : 'English'}
+                <Text style={{ fontFamily: lang === localLanguage ? 'CampusLocal' : d.bold, fontSize: 15, color: c.ink }}>
+                  {lang === localLanguage ? localName : 'English'}
                 </Text>
               </Action>
             ))}
@@ -380,7 +381,7 @@ function Navigation({ d, back, progress }: DesignProps & { back?: () => void; pr
 }
 
 export function Help({ d }: DesignProps) {
-  const { te, c, unit, s } = d;
+  const { local, c, unit, s } = d;
   const [show, setShow] = useState(false);
   const reduced = useReducedMotion();
   return (
@@ -396,8 +397,8 @@ export function Help({ d }: DesignProps) {
         }}
       >
         <LineIcon name="help" color={c.link} unit={unit} />
-        <Text style={{ color: c.text, fontFamily: d.label, fontSize: s(te ? 12 : 14) }}>
-          {te ? 'సహాయం కావాలా?' : 'Need help?'}
+        <Text style={{ color: c.text, fontFamily: d.label, fontSize: s(local ? 12 : 14) }}>
+          {local ? regionalText('Need help?') : 'Need help?'}
         </Text>
       </Action>
       <Modal
@@ -424,7 +425,7 @@ export function Help({ d }: DesignProps) {
             }}
           >
             <Text accessibilityRole="header" style={{ fontFamily: d.greeting, fontSize: s(27), color: c.title }}>
-              {te ? 'సైన్ ఇన్ చేయడంలో సహాయం కావాలా?' : 'Need help signing in?'}
+              {local ? regionalText('Need help signing in?') : 'Need help signing in?'}
             </Text>
             <Text
               style={{
@@ -435,15 +436,14 @@ export function Help({ d }: DesignProps) {
                 marginVertical: s(17),
               }}
             >
-              {te
-                ? 'ఇమెయిల్ లేదా పాఠశాల QR కార్డ్ కోసం పాఠశాల కార్యాలయాన్ని సంప్రదించండి.'
-                : 'Contact the school office for your login email or school-issued QR card.'}
+              {local
+                ? regionalText('Contact the school office for your login email or school-issued QR card.') : 'Contact the school office for your login email or school-issued QR card.'}
             </Text>
             <Action
               onPress={() => setShow(false)}
               style={{ height: s(54), borderRadius: s(16), backgroundColor: c.button[1] }}
             >
-              <Text style={{ color: 'white', fontSize: s(16), fontFamily: d.label }}>{te ? 'సరే' : 'Got it'}</Text>
+              <Text style={{ color: 'white', fontSize: s(16), fontFamily: d.label }}>{local ? regionalText('Got it') : 'Got it'}</Text>
             </Action>
           </View>
         </View>

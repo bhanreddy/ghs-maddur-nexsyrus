@@ -1,3 +1,4 @@
+import { regionalText, isNamma } from '../../config/language';
 import React, { useRef, useState } from 'react';
 import { Text, TextInput, View, StyleSheet } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -47,11 +48,11 @@ function Row({
 }
 
 function ScanCard({ d, onPress, busy }: { d: EntranceDesign; onPress: () => void; busy: boolean }) {
-  const { te, c, unit, s } = d;
+  const { local, c, unit, s } = d;
   return (
     <Action
       onPress={onPress}
-      accessibilityLabel={te ? 'QR కోడ్‌తో లాగిన్ అవ్వండి' : 'Sign in with QR code'}
+      accessibilityLabel={local ? regionalText('Sign in with QR code') : 'Sign in with QR code'}
       disabled={busy}
       style={{
         height: s(64, 3),
@@ -112,8 +113,8 @@ function ScanCard({ d, onPress, busy }: { d: EntranceDesign; onPress: () => void
           ))}
         </Svg>
       </View>
-      <Text style={{ flex: 1, color: c.link, fontFamily: d.label, fontSize: s(te ? 14 : 15.5) }}>
-        {te ? 'QR కోడ్‌తో లాగిన్ అవ్వండి' : 'Sign in with QR code'}
+      <Text style={{ flex: 1, color: c.link, fontFamily: d.label, fontSize: s(local ? 14 : 15.5) }}>
+        {local ? regionalText('Sign in with QR code') : 'Sign in with QR code'}
       </Text>
       <View>
         <LineIcon name="chevron" unit={unit} color={c.link} />
@@ -143,11 +144,11 @@ function Field({
   busy: boolean;
   inputRef?: React.RefObject<TextInput | null>;
 }) {
-  const { te, s, unit, c } = d;
+  const { local, s, unit, c } = d;
   const [focused, setFocused] = useState(false);
   const [visible, setVisible] = useState(false);
   const email = kind === 'email';
-  const label = email ? (te ? 'ఇమెయిల్ చిరునామా' : 'Email address') : te ? 'పాస్‌వర్డ్' : 'Password';
+  const label = email ? (local ? regionalText('Email address') : 'Email address') : local ? regionalText('Password') : 'Password';
   return (
     <View>
       <View
@@ -161,8 +162,8 @@ function Field({
         <Text style={{ fontFamily: d.label, fontSize: s(14), lineHeight: s(19), color: c.ink }}>{label}</Text>
         {onForgot && (
           <Action onPress={onForgot} disabled={busy} style={{ height: 44, marginVertical: (s(19) - 44) / 2 }}>
-            <Text style={{ fontFamily: d.label, fontSize: s(te ? 11 : 13), color: c.link }}>
-              {te ? 'పాస్‌వర్డ్ మర్చిపోయారా?' : 'Forgot password?'}
+            <Text style={{ fontFamily: d.label, fontSize: s(local ? 11 : 13), color: c.link }}>
+              {local ? regionalText('Forgot password?') : 'Forgot password?'}
             </Text>
           </Action>
         )}
@@ -190,7 +191,7 @@ function Field({
           onChangeText={onChange}
           onFocus={() => setFocused(true)}
           onBlur={() => setFocused(false)}
-          placeholder={email ? 'you@example.com' : te ? 'పాస్‌వర్డ్ నమోదు చేయండి' : 'Enter your password'}
+          placeholder={email ? 'you@example.com' : local ? regionalText('Enter your password') : 'Enter your password'}
           placeholderTextColor={c.hint}
           autoCorrect={false}
           autoCapitalize="none"
@@ -215,7 +216,7 @@ function Field({
           <Action
             onPress={() => setVisible(!visible)}
             accessibilityLabel={
-              visible ? (te ? 'పాస్‌వర్డ్ దాచు' : 'Hide password') : te ? 'పాస్‌వర్డ్ చూపు' : 'Show password'
+              visible ? (local ? regionalText('Hide password') : 'Hide password') : local ? regionalText('Show password') : 'Show password'
             }
             style={{ height: 44, width: 44, marginRight: -s(10) }}
           >
@@ -251,7 +252,7 @@ export function EntranceLogin({
   onForgot,
   onScan,
 }: LoginProps) {
-  const { te, s, c, unit } = d;
+  const { local, s, c, unit } = d;
   const passwordRef = useRef<TextInput>(null);
   const clock = { progress, unit };
   return (
@@ -266,34 +267,34 @@ export function EntranceLogin({
             <Text
               style={{
                 fontFamily: d.greeting,
-                fontSize: s(te ? 31 : 40, 4),
+                fontSize: s(local ? 31 : 40, 4),
                 color: c.title,
                 lineHeight: s(50, 4),
-                letterSpacing: te ? 0 : -s(1.5),
+                letterSpacing: local ? 0 : -s(1.5),
                 includeFontPadding: false,
               }}
             >
-              {te ? 'తిరిగి' : 'Welcome'}
+              {local ? regionalText('Welcome') : 'Welcome'}
             </Text>
             <View>
               <Text
                 style={{
                   fontFamily: d.accent,
-                  fontSize: s(te ? 31 : 40, 4),
+                  fontSize: s(local ? 31 : 40, 4),
                   color: c.link,
                   lineHeight: s(50, 4),
-                  letterSpacing: te ? 0 : -s(1.5),
+                  letterSpacing: local ? 0 : -s(1.5),
                   includeFontPadding: false,
                 }}
               >
-                {te ? 'స్వాగతం' : 'back'}
+                {local ? regionalText('back') : 'back'}
               </Text>
               <Flourish d={d} progress={progress} login />
             </View>
           </View>
           <Text
             style={{
-              fontFamily: d.roman,
+              fontFamily: local && isNamma ? d.label : d.roman,
               fontSize: s(14),
               lineHeight: s(21),
               color: c.text,
@@ -301,7 +302,7 @@ export function EntranceLogin({
               textAlign: 'center',
             }}
           >
-            {school.full}
+            {local && isNamma ? 'ನಮ್ಮ ಶಾಲೆ' : school.full}
           </Text>
         </View>
         {saved}
@@ -335,7 +336,7 @@ export function EntranceLogin({
       <Row {...clock} index={3}>
         <FlightButton
           d={d}
-          label={te ? 'సైన్ ఇన్' : 'Sign in'}
+          label={local ? regionalText('Sign in') : 'Sign in'}
           onPress={onLogin}
           disabled={busy}
           loading={loading}
@@ -349,7 +350,7 @@ export function EntranceLogin({
             end={{ x: 1, y: 0 }}
             style={{ flex: 1, height: 1 }}
           />
-          <Text style={{ fontFamily: d.body, fontSize: s(13), color: c.text }}>{te ? 'లేదా' : 'or'}</Text>
+          <Text style={{ fontFamily: d.body, fontSize: s(13), color: c.text }}>{local ? regionalText('or') : 'or'}</Text>
           <LinearGradient
             colors={[c.line, c.base]}
             start={{ x: 0, y: 0 }}

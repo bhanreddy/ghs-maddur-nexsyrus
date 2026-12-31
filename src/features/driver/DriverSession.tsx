@@ -1,3 +1,4 @@
+import { isLocal, regionalField } from '../../config/language';
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { Platform } from 'react-native';
 import * as Crypto from 'expo-crypto';
@@ -16,7 +17,6 @@ import {
 } from '../../services/driverLocationTask';
 import { alertCompat } from '../../utils/crossPlatformAlert';
 import * as Haptics from '../../utils/haptics';
-import { isTelugu } from '../../utils/lang';
 import { type Assignments, type Leg, type Selection, type Trip, reconcileSelection, selectBus } from './selection';
 
 export type Stop = {
@@ -71,7 +71,7 @@ function useSession(userId: string, contextId: string) {
   const routeId = route?.id;
   const liveId = trip?.id;
   const liveBusId = trip?.bus_id;
-  const routeName = (isTelugu(i18n.language) && route?.name_te?.trim()) || route?.name;
+  const routeName = (isLocal(i18n.language) && regionalField(route?.name_te)?.trim()) || route?.name;
   const key = trip?.id ?? (route ? [bus?.id, route.id, leg].join(':') : '');
   const loaded = details?.key === key ? details : undefined;
   const stops = loaded?.stops ?? emptyStops;

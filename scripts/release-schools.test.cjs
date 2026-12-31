@@ -382,12 +382,30 @@ function sharedAppFixture(t, projectId) {
   const app = JSON.parse(fs.readFileSync(path.join(folder, 'app.json')));
   app.expo.extra = projectId ? { eas: { projectId } } : {};
   app.expo.icon = './assets/icon.svg';
+  app.expo.android.adaptiveIcon = { foregroundImage: app.expo.icon };
+  app.expo.notification = { icon: app.expo.icon };
+  app.expo.plugins = [['expo-notifications', { sounds: Array.from({ length: 8 }, (_, i) => './assets/' + i + '.wav') }]];
+  for (const sound of app.expo.plugins[0][1].sounds) write(path.join(folder, sound), 'RIFF0000WAVE' + 'a'.repeat(40));
+  write(path.join(folder, 'assets/fonts/entrance/CampusKannada.ttf'), '\x00\x01\x00\x00');
+  write(path.join(folder, 'assets/fonts/entrance/noto-sans-kannada-LICENSE.txt'), 'license');
   write(path.join(folder, 'app.json'), app);
   write(path.join(folder, 'assets/icon.svg'), '<svg/>');
   write(path.join(folder, 'constants/brand.json'), { mode: 'namma', schoolSource: 'account', name: 'School', defaultLanguage: 'kn' });
   write(path.join(folder, 'constants/brandAssets.ts'), 'export const translations = {};');
-  write(path.join(folder, 'Locale/kn.json'), { title: 'Kannada' });
-  write(path.join(folder, 'Locale/en-overrides.json'), {});
+  const source = f.config.sourceDir;
+  write(path.join(source, 'src/Locale/en.json'), { header: { english: 'English', telugu: 'Telugu' } });
+  write(path.join(source, 'src/Locale/te.json'), { title: 'తెలుగు' });
+  write(path.join(source, 'src/Locale/extras.json'), { labels: { Back: 'వెనుకకు' } });
+  write(path.join(source, 'src/Locale/notifications.json'), { UPDATE: 'మార్పు' });
+  for (const name of ['catalog', 'extended-catalog', 'categories', 'features']) {
+    write(path.join(source, 'src/features/app-tour/content', name + '.json'), [{ id: 'intro', title: { en: 'Welcome', te: 'స్వాగతం' } }]);
+  }
+  write(path.join(folder, 'Locale/region.ts'), "export { default as dictionary } from './kn.json'; // assets/fonts/entrance/CampusKannada.ttf");
+  write(path.join(folder, 'Locale/kn.json'), { header: { english: 'ಇಂಗ್ಲಿಷ್', telugu: 'ಕನ್ನಡ' } });
+  write(path.join(folder, 'Locale/en-overrides.json'), { header: { telugu: 'Kannada' } });
+  write(path.join(folder, 'Locale/tours/kn.json'), { Welcome: 'ಸ್ವಾಗತ' });
+  write(path.join(folder, 'Locale/notifications.json'), { UPDATE: 'ಮಾಹಿತಿ' });
+  write(path.join(folder, 'Locale/extras.json'), { labels: { Back: 'ಹಿಂದಕ್ಕೆ' }, diary: 'ಕನ್ನಡ' });
   write(path.join(folder, 'app.config.js'), 'module.exports = ({ config }) => config;');
   write(path.join(folder, 'google-services.json'), {
     project_info: { project_id: 'shared-firebase' },
@@ -445,6 +463,11 @@ test('unlinked shared app can push branding and locales but a selected EAS relea
   assert.equal(run('git', ['--git-dir', f.remote, 'rev-parse', 'main']), before);
   run(process.execPath, [githubRunner, ...args], { env: f.env });
   const files = run('git', ['--git-dir', f.remote, 'ls-tree', '-r', '--name-only', 'main']).split('\n');
+  assert.ok(!files.includes('src/Locale/te.json'));
+  const released = file => JSON.parse(run('git', ['--git-dir', f.remote, 'show', 'main:' + file]));
+  assert.deepEqual(released('src/Locale/en.json').header, { english: 'English', telugu: 'Kannada' });
+  assert.deepEqual(released('src/features/app-tour/content/catalog.json')[0],
+    { id: 'intro', title: { en: 'Welcome', kn: 'ಸ್ವಾಗತ' } });
   for (const file of ['app.config.js', 'src/constants/brandAssets.ts', 'src/Locale/kn.json', 'src/Locale/en-overrides.json']) {
     assert.ok(files.includes(file), file);
   }
@@ -558,4 +581,26 @@ test('full release entry point rejects Git-only flag before touching source or r
   assert.match(result.stderr, /always runs the full workflow/);
   assert.equal(fs.existsSync(path.join(f.root, 'runs')), false);
   assert.equal(fs.existsSync(f.env.MOCK_BUILD_CALLS), false);
+});
+
+test('Namma rejects incomplete or Telugu translations before either release path can push', t => {
+  const f = sharedAppFixture(t);
+  const file = name => path.join(f.folder, 'Locale', name);
+  write(file('tours/kn.json'), {});
+  assert.throws(() => inspectSchool(f.config, f.school), /missing tour text/);
+  write(file('tours/kn.json'), { Welcome: 'స్వాగతం' });
+  assert.throws(() => inspectSchool(f.config, f.school), /Telugu text/);
+  write(file('tours/kn.json'), { Welcome: 'ಸ್ವಾಗತ' });
+  write(file('notifications.json'), {});
+  assert.throws(() => inspectSchool(f.config, f.school), /missing notifications.UPDATE/);
+  write(file('notifications.json'), { UPDATE: 'ಮಾಹಿತಿ' });
+  fs.unlinkSync(file('extras.json'));
+  assert.throws(() => inspectSchool(f.config, f.school), /missing SSD file.*extras/);
+});
+
+test('Kannada keeps placeholders and localizes each narration sentence without changing route metadata', () => {
+  const { checkTranslations, localizeTours } = require('./namma-kannada.cjs');
+  assert.throws(() => checkTranslations({ stop: 'Skip {{stop}}?' }, { stop: 'ಬಿಡಬೇಕೇ?' }, 'driver'), /placeholder/);
+  const result = localizeTours({ route: '/home', narration: { en: ['One', 'Two'], te: ['ಒಂದು'] } }, { One: 'ಒಂದು', Two: 'ಎರಡು' });
+  assert.deepEqual(result, { route: '/home', narration: { en: ['One', 'Two'], kn: ['ಒಂದು', 'ಎರಡು'] } });
 });

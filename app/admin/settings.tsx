@@ -1,3 +1,4 @@
+import { localLanguage, localName, localEnglishName, isLocal, regionalText } from '../../src/config/language';
 import { TourTarget, TourScrollView } from '@/src/features/app-tour';
 import React, { useState, useMemo, useEffect } from 'react';
 import {
@@ -168,7 +169,7 @@ export default function AdminSettings() {
     };
 
     const showAccounts = matchesCategory('preferences') && matchesSearch(['accounts', 'switch account', 'linked school profiles', 'campus', 'design', 'organization', 'institution']);
-    const showGeneral = matchesCategory('preferences') && matchesSearch(['general', 'dark mode', 'theme', 'appearance', 'language', 'telugu', 'english', 'localization']);
+    const showGeneral = matchesCategory('preferences') && matchesSearch(['general', 'dark mode', 'theme', 'appearance', 'language', localEnglishName.toLowerCase(), 'english', 'localization']);
     const showRanking = matchesCategory('academic') && matchesSearch(['academic', 'result ranking', 'competition', 'attendance tie-break', 'consecutive ranks', 'marks', 'report cards', 'grading']);
     const showParentPortal = matchesCategory('portal') && matchesSearch(['parent portal', 'parent profile pictures', 'camera', 'photo upload', 'permission', 'governance']);
     const showSecurity = matchesCategory('security') && matchesSearch(['security', 'fingerprint', 'biometrics', 'password', 'change password', 'credentials', 'session']);
@@ -499,18 +500,18 @@ export default function AdminSettings() {
                                         iconColor={SETTINGS_TOKENS.semantic.info}
                                         iconBg={isDark ? 'rgba(57,120,207,0.16)' : SETTINGS_TOKENS.semantic.infoLight}
                                         label="Language"
-                                        sublabel="Show navigation and labels in Telugu."
-                                        badge={i18n.language === 'te' ? 'తెలుగు (Telugu)' : 'English'}
-                                        badgeBg={i18n.language === 'te' ? (isDark ? 'rgba(7,155,125,0.16)' : SETTINGS_TOKENS.semantic.successLight) : (isDark ? SETTINGS_TOKENS.surfaces.cardElevatedDark : SETTINGS_TOKENS.surfaces.borderSubtleLight)}
-                                        badgeColor={i18n.language === 'te' ? SETTINGS_TOKENS.semantic.success : (isDark ? SETTINGS_TOKENS.text.secondaryDark : SETTINGS_TOKENS.text.secondaryLight)}
+                                        sublabel={isLocal(i18n.language) ? regionalText(`Show navigation and labels in ${localEnglishName}.`) : `Show navigation and labels in ${localEnglishName}.`}
+                                        badge={i18n.language === localLanguage ? `${localName} (${localEnglishName})` : 'English'}
+                                        badgeBg={i18n.language === localLanguage ? (isDark ? 'rgba(7,155,125,0.16)' : SETTINGS_TOKENS.semantic.successLight) : (isDark ? SETTINGS_TOKENS.surfaces.cardElevatedDark : SETTINGS_TOKENS.surfaces.borderSubtleLight)}
+                                        badgeColor={i18n.language === localLanguage ? SETTINGS_TOKENS.semantic.success : (isDark ? SETTINGS_TOKENS.text.secondaryDark : SETTINGS_TOKENS.text.secondaryLight)}
                                         isLast
                                         rightElement={
                                             <SettingsToggle
                                                 trackColor={{ false: isDark ? SETTINGS_TOKENS.surfaces.borderDark : SETTINGS_TOKENS.surfaces.borderLight, true: SETTINGS_TOKENS.brand.primary }}
                                                 thumbColor="#FFFFFF"
-                                                onValueChange={(val) => { i18n.changeLanguage(val ? 'te' : 'en').catch(console.error); }}
-                                                value={i18n.language === 'te'}
-                                                accessibilityLabel="Toggle Telugu language"
+                                                onValueChange={(val) => { i18n.changeLanguage(val ? localLanguage : 'en').catch(console.error); }}
+                                                value={i18n.language === localLanguage}
+                                                accessibilityLabel={isLocal(i18n.language) ? regionalText(`Toggle ${localEnglishName} language`) : `Toggle ${localEnglishName} language`}
                                             />
                                         }
                                     />

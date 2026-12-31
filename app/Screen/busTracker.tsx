@@ -1,3 +1,4 @@
+import { dateLanguage } from '../../src/config/language';
 import { TourTarget, TourScrollView } from '@/src/features/app-tour';
 import { useTransportPolling } from '../../src/hooks/useTransportPolling';
 import React, { useState, useCallback, useEffect, useRef } from 'react';
@@ -12,7 +13,6 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
-import { isTelugu } from '../../src/utils/lang';
 import { useTheme } from '../../src/hooks/useTheme';
 import Animated, {
   FadeInDown,
@@ -208,7 +208,7 @@ const urgencyStyles = StyleSheet.create({
 export default function StudentBusTrackerScreen() {
   const { theme, isDark } = useTheme();
   const { t, i18n } = useTranslation();
-  const dateLocale = isTelugu(i18n.language) ? 'te-IN' : 'en-IN';
+  const dateLocale = dateLanguage(i18n.language);
   const [data, setData] = useState<BusPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);

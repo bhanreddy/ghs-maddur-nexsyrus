@@ -1,3 +1,4 @@
+import { dateLanguage } from '../../src/config/language';
 import { TourTarget, TourScrollView } from '@/src/features/app-tour';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -68,7 +69,7 @@ export default function ParentEventsScreen() {
   const router = useRouter();
   const { theme, isDark } = useTheme();
   const { t, i18n } = useTranslation();
-  const locale = i18n.language?.startsWith('te') ? 'te-IN' : 'en-IN';
+  const locale = dateLanguage(i18n.language);
   const { student } = useAuth() as any;
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);

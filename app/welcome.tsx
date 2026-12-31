@@ -1,3 +1,4 @@
+import { regionalText, isNamma } from '../src/config/language';
 import React, { useEffect, useState } from 'react';
 import { Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
@@ -37,7 +38,7 @@ export default function Welcome() {
   const router = useRouter();
   const { user, loading } = useAuth();
   const d = useEntranceDesign();
-  const { s, c, te, unit } = d;
+  const { s, c, local, unit } = d;
   const motion = useWelcomeZoom(!useReducedMotion());
   const [checked, setChecked] = useState(false);
   useEffect(() => {
@@ -58,12 +59,12 @@ export default function Welcome() {
   }, [loading, user, router]);
 
   if (loading || user || !checked || !d.ready) return <View style={{ flex: 1, backgroundColor: c.base }} />;
-  const tagline = SCHOOL_CONFIG.tagline;
+  const localBrand = local && isNamma;
+  const tagline = localBrand ? 'ನೆಕ್ಸ್‌ಸೈರಸ್‌ನಿಂದ' : SCHOOL_CONFIG.tagline;
   const motto =
     tagline === 'Build Your Own Identity'
-      ? te
-        ? 'మీ స్వంత గుర్తింపును నిర్మించుకోండి'
-        : 'Build your own identity'
+      ? local
+        ? regionalText('Build your own identity') : 'Build your own identity'
       : tagline;
   return (
     <EntranceFrame d={d} progress={motion.progress}>
@@ -73,14 +74,14 @@ export default function Welcome() {
           <Text
             style={{
               fontFamily: d.label,
-              fontSize: s(te ? 14 : 11),
+              fontSize: s(local ? 14 : 11),
               lineHeight: s(16),
-              letterSpacing: te ? 0 : s(3),
+              letterSpacing: local ? 0 : s(3),
               color: c.stamp,
               includeFontPadding: false,
             }}
           >
-            {te ? 'స్వాగతం' : 'WELCOME TO'}
+            {local ? regionalText('WELCOME TO') : 'WELCOME TO'}
           </Text>
           <Rule color={c.foil} unit={unit} flip />
         </View>
@@ -100,19 +101,19 @@ export default function Welcome() {
             numberOfLines={school.title.length > 18 ? 2 : 1}
             style={{
               textAlign: 'center',
-              fontFamily: d.title,
+              fontFamily: localBrand ? d.label : d.title,
               fontSize: s(60, 6) * Math.min(1, 12 / school.title.length),
-              letterSpacing: -s(2.4),
+              letterSpacing: localBrand ? 0 : -s(2.4),
               lineHeight: s(74, 6),
               color: c.title,
               includeFontPadding: false,
             }}
           >
-            {school.title}
+            {localBrand ? 'ನಮ್ಮ ಶಾಲೆ' : school.title}
           </Text>
           <Flourish d={d} progress={motion.progress} />
         </View>
-        {school.kind ? (
+        {school.kind && !localBrand ? (
           <View style={{ flexDirection: 'row', gap: s(12), alignItems: 'center', justifyContent: 'center' }}>
             <Text
               style={{
@@ -153,7 +154,7 @@ export default function Welcome() {
             style={{
               width: '100%',
               fontFamily: d.motto,
-              fontSize: s(te ? 15 : 18),
+              fontSize: s(local ? 15 : 18),
               lineHeight: s(26),
               marginTop: s(12, 8),
               textAlign: 'center',
@@ -167,8 +168,8 @@ export default function Welcome() {
       <View style={{ marginTop: s(27, 14) }}>
         <FlightButton
           d={d}
-          label={te ? 'లాగిన్' : 'Log in'}
-          accessibilityLabel={te ? 'లాగిన్' : 'Continue to school login'}
+          label={local ? regionalText('Log in') : 'Log in'}
+          accessibilityLabel={local ? regionalText('Continue to school login') : 'Continue to school login'}
           onPressIn={motion.prepare}
           onPress={motion.openLogin}
           progress={motion.progress}
@@ -185,13 +186,13 @@ export default function Welcome() {
           <Text
             style={{
               fontFamily: d.label,
-              fontSize: s(te ? 12 : 14),
+              fontSize: s(local ? 12 : 14),
               color: c.link,
               letterSpacing: -0.15,
               flexShrink: 1,
             }}
           >
-            {te ? 'ప్రవేశానికి దరఖాస్తు చేయండి' : 'Apply for admission'}
+            {local ? regionalText('Apply for admission') : 'Apply for admission'}
           </Text>
         </Action>
         <View style={{ backgroundColor: c.line, width: 1, height: s(16) }} />

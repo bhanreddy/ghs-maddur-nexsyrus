@@ -1,3 +1,4 @@
+import { dateLanguage } from '../../src/config/language';
 import { TourTarget } from '@/src/features/app-tour';
 import React, { useMemo, useCallback, useState, memo } from 'react';
 import {
@@ -119,7 +120,7 @@ const formatMonthLabel = (ymd: string, locale: string): string => {
   const month = Number(parts[1]);
   if (!year || !month) return ymd;
   try {
-    return new Date(year, month - 1, 1).toLocaleDateString(locale.startsWith('te') ? 'te-IN' : 'en-IN', {
+    return new Date(year, month - 1, 1).toLocaleDateString(dateLanguage(locale), {
       month: 'long',
       year: 'numeric',
     });
@@ -173,7 +174,7 @@ const DateCol = memo(function DateCol({
     if (!year || !monthNum || !day) return null;
     return {
       day,
-      month: new Date(year, monthNum - 1, day).toLocaleDateString(i18n.language.startsWith('te') ? 'te-IN' : 'en-IN', { month: 'short' }),
+      month: new Date(year, monthNum - 1, day).toLocaleDateString(dateLanguage(i18n.language), { month: 'short' }),
       year,
       relative: relativeDayKey(item.date),
     };

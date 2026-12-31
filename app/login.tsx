@@ -1,3 +1,4 @@
+import { regionalText } from '../src/config/language';
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   View,
@@ -227,11 +228,11 @@ const UnifiedLoginScreen: React.FC = () => {
     if (loading || switchingId) return;
     let hasErr = false;
     if (!email) {
-      setEmailError(d.te ? 'ఇమెయిల్ నమోదు చేయండి' : 'Email is required');
+      setEmailError(d.local ? regionalText('Email is required') : 'Email is required');
       hasErr = true;
     }
     if (!password) {
-      setPasswordError(d.te ? 'పాస్‌వర్డ్ నమోదు చేయండి' : 'Password is required');
+      setPasswordError(d.local ? regionalText('Password is required') : 'Password is required');
       hasErr = true;
     }
     if (hasErr) return;
@@ -290,7 +291,7 @@ const UnifiedLoginScreen: React.FC = () => {
           saved={
             savedAccounts.length > 0 && (
               <View style={styles.savedCard}>
-                <Text style={styles.savedTitle}>{d.te ? 'ఖాతాను ఎంచుకోండి' : 'Continue as'}</Text>
+                <Text style={styles.savedTitle}>{d.local ? regionalText('Continue as') : 'Continue as'}</Text>
                 {savedAccounts.map((acct, idx) => {
                   const busy = switchingId === acct.userId;
                   return (

@@ -9,7 +9,7 @@ const manifest = rawManifest as AudioManifest;
 // Load only when needed: older native binaries can still use device speech.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const loadPremiumAudio = () => require('expo-audio') as typeof import('expo-audio');
-export const voices = { en: 'en-IN-Chirp3-HD-Achernar', te: 'te-IN-Chirp3-HD-Achernar' };
+export const voices = { en: 'en-IN-Chirp3-HD-Achernar', te: 'te-IN-Chirp3-HD-Achernar', kn: 'kn-IN-Chirp3-HD-Achernar' };
 export const clipKey = (tour: TourDefinition, step: TourStep, locale: TourLocale, index: number) => `${step.audioSource?.tourId ?? tour.id}:${step.audioSource?.version ?? tour.version}:${step.audioSource?.stepId ?? step.id}:${locale}:${index}`;
 export const audioHashInput = (text: string, locale: TourLocale, narrationVersion: number) => JSON.stringify([text, `${locale}-IN`, voices[locale], narrationVersion]);
 type Snapshot = { status: 'idle' | 'loading' | 'speaking' | 'paused' | 'unavailable' | 'done'; sentence: number };
@@ -71,7 +71,7 @@ async function device(text: string, locale: TourLocale, rate: number, token: num
   let list: Awaited<ReturnType<typeof Speech.getAvailableVoicesAsync>>;
   try { list = await Speech.getAvailableVoicesAsync(); } catch { return false; }
   if (token !== generation) return false;
-  // Never pronounce Telugu with an English voice. Prefer a local exact locale.
+  // Never pronounce regional text with an English voice. Prefer a local exact locale.
   const matching = list.filter(v => v.language.replace('_', '-').toLowerCase().split('-')[0] === locale
     && !('localService' in v && v.localService === false) && !/network/i.test(`${v.identifier} ${v.name}`));
   matching.sort((a, b) => Number(b.language === `${locale}-IN`) - Number(a.language === `${locale}-IN`));
@@ -82,7 +82,7 @@ async function device(text: string, locale: TourLocale, rate: number, token: num
     const finish = (ok: boolean) => { if (settled) return; settled = true; clearTimeout(timer); if (pendingCancel === cancel) pendingCancel = null; resolve(ok); };
     const cancel = () => finish(false); pendingCancel = cancel;
     try {
-      Speech.speak(text, { language: `${locale}-IN`, voice: voice.identifier, rate: rate * (locale === 'te' ? 0.88 : 0.92),
+      Speech.speak(text, { language: `${locale}-IN`, voice: voice.identifier, rate: rate * (locale !== 'en' ? 0.88 : 0.92),
         onStart: () => { if (token === generation) publish('speaking'); }, onDone: () => finish(true), onStopped: () => finish(false), onError: () => finish(false) });
     } catch { finish(false); }
   });

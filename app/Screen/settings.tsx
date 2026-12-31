@@ -1,3 +1,4 @@
+import { localLanguage, localEnglishName } from '../../src/config/language';
 import { useSettingsPageStyles, SettingsGrid, SettingsPageHeading, SettingsMotionPreferences } from '../../src/components/SettingsPage';
 import { TourTarget, TourScrollView } from '@/src/features/app-tour';
 import React, { useRef, useState } from 'react';
@@ -157,14 +158,14 @@ export default function Settings() {
                         <SettingRow
                             icon="language"
                             iconColor={D.semantic.info} iconBg={D.semantic.infoLight}
-                            label={t('settings.language_telugu', 'Language (Telugu)')}
-                            sublabel={t('settings.language_hint', 'Switch the app between English and Telugu')}
+                            label={t('settings.language_telugu', `Language (${localEnglishName})`)}
+                            sublabel={t('settings.language_hint', `Switch the app between English and ${localEnglishName}`)}
                             rightElement={
                                 <SettingsToggle
                                     trackColor={{ false: theme.colors.border, true: theme.colors.primary }}
                                     thumbColor={D.inverse}
-                                    onValueChange={(val) => { i18n.changeLanguage(val ? 'te' : 'en').catch(console.error); }}
-                                    value={i18n.language === 'te'}
+                                    onValueChange={(val) => { i18n.changeLanguage(val ? localLanguage : 'en').catch(console.error); }}
+                                    value={i18n.language === localLanguage}
                                 />
                             }
                         />

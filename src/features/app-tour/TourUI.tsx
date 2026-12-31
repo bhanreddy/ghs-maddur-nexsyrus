@@ -1,3 +1,4 @@
+import { appLanguages, localName } from '../../config/language';
 import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { AccessibilityInfo, Animated, BackHandler, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View, useWindowDimensions, findNodeHandle } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -47,8 +48,8 @@ function Settings() {
   const { theme } = useTheme();
   return <View style={styles.settings}>
     <View style={styles.row}><Text style={[styles.label, { color: theme.colors.textSecondary }]}>{c.language}</Text><View style={styles.wrap}>
-      {(['en', 'te'] as const).map(locale => <Pressable key={locale} accessibilityRole="button" accessibilityState={{ selected: tour.locale === locale }} onPress={() => tour.updatePreferences({ locale })} style={[styles.chip, { backgroundColor: tour.locale === locale ? theme.colors.primary : theme.colors.background }]}>
-        <Text style={{ fontWeight: '700', color: tour.locale === locale ? '#FFF' : theme.colors.textStrong }}>{locale === 'en' ? 'English' : 'తెలుగు'}</Text>
+      {appLanguages.map(locale => <Pressable key={locale} accessibilityRole="button" accessibilityState={{ selected: tour.locale === locale }} onPress={() => tour.updatePreferences({ locale })} style={[styles.chip, { backgroundColor: tour.locale === locale ? theme.colors.primary : theme.colors.background }]}>
+        <Text style={{ fontWeight: '700', color: tour.locale === locale ? '#FFF' : theme.colors.textStrong }}>{locale === 'en' ? 'English' : localName}</Text>
       </Pressable>)}
     </View></View>
     <View style={styles.row}><Text style={[styles.label, { color: theme.colors.textSecondary }]}>{c.narration}</Text><Switch accessibilityLabel={c.narration} value={tour.preferences.narration} onValueChange={narration => tour.updatePreferences({ narration })} /></View>
@@ -95,7 +96,7 @@ function Hub() {
   return <>
     <View style={styles.row}><View style={{ flex: 1 }}><Text style={[styles.eyebrow, { color: theme.colors.primary }]}>{c.appTour}</Text><Text style={[styles.heading, { color: theme.colors.textStrong }]}>{c.features}</Text></View><Button label={c.close} onPress={tour.close} /></View>
     <Text style={[styles.paragraph, { color: theme.colors.textSecondary }]}>{features.length} {c.coverage}</Text>
-    <View style={styles.wrap}>{(['en', 'te'] as const).map(locale => chip(locale === 'en' ? 'English' : 'తెలుగు', tour.locale === locale, () => tour.updatePreferences({ locale }), locale))}<Button label={settings ? c.hideSettings : c.settings} onPress={() => setSettings(v => !v)} /></View>
+    <View style={styles.wrap}>{appLanguages.map(locale => chip(locale === 'en' ? 'English' : localName, tour.locale === locale, () => tour.updatePreferences({ locale }), locale))}<Button label={settings ? c.hideSettings : c.settings} onPress={() => setSettings(v => !v)} /></View>
     {settings && <Settings />}
     {full && <GuideCard guide={full} featured />}
     <Button label={c.quickGuides} onPress={() => setQuickGuides(value => !value)} />

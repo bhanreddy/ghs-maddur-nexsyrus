@@ -1,9 +1,8 @@
 import i18n from 'i18next';
 import { initReactI18next } from 'react-i18next';
-import { appLocales, englishOverrides } from './constants/brandAssets';
-import { brand } from './config/schoolScope';
+import { appLanguage, appLanguages, localLanguage } from './config/language';
 import en from './Locale/en.json';
-import te from './Locale/te.json';
+import { dictionary } from './Locale/region';
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
@@ -15,13 +14,9 @@ const languageDetector = {
   detect: async (callback: (lang: string) => void) => {
     try {
       const savedLanguage = await AsyncStorage.getItem(MODULE_ID);
-      if (savedLanguage) {
-        return callback(savedLanguage);
-      }
-      return callback(brand.defaultLanguage ?? 'en');
+      callback(appLanguage(savedLanguage));
     } catch {
-
-      callback(brand.defaultLanguage ?? 'en');
+      callback(appLanguage());
     }
   },
   init: () => {},
@@ -39,10 +34,11 @@ use(languageDetector as any).
 use(initReactI18next).
 init({
   resources: {
-    ...appLocales,
-    en: { translation: { ...en, ...englishOverrides } },
-    te: { translation: te }
+    en: { translation: en },
+    [localLanguage]: { translation: dictionary }
   },
+  supportedLngs: [...appLanguages],
+  load: 'languageOnly',
   fallbackLng: 'en',
   interpolation: {
     escapeValue: false

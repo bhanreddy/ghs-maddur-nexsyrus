@@ -1,3 +1,4 @@
+import { localLanguage } from '../../config/language';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { TourDefinition, TourIdentity, TourPreferences, TourProgress } from './types';
 // Deliberately outside @app_: ordinary app updates must not erase onboarding history.
@@ -18,7 +19,7 @@ export async function readPreferences(identity: TourIdentity, narration = true):
   const defaults: TourPreferences = { locale: null, narration, rate: 1, autoAdvance: false };
   try {
     const v = JSON.parse(await AsyncStorage.getItem(`${identityKey(identity)}:preferences`) || '{}');
-    return { locale: ['en', 'te'].includes(v.locale) ? v.locale : null, narration: typeof v.narration === 'boolean' ? v.narration : narration, rate: [0.75, 1, 1.25, 1.5].includes(v.rate) ? v.rate : 1, autoAdvance: v.autoAdvance === true };
+    return { locale: v.locale === 'te' || v.locale === 'kn' ? localLanguage : v.locale === 'en' ? 'en' : null, narration: typeof v.narration === 'boolean' ? v.narration : narration, rate: [0.75, 1, 1.25, 1.5].includes(v.rate) ? v.rate : 1, autoAdvance: v.autoAdvance === true };
   } catch { return defaults; }
 }
 export const savePreferences = (identity: TourIdentity, prefs: TourPreferences) => AsyncStorage.setItem(`${identityKey(identity)}:preferences`, JSON.stringify(prefs)).catch(() => undefined);

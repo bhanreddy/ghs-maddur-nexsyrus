@@ -1,3 +1,4 @@
+import { dateLanguage } from '../../src/config/language';
 import { TourTarget } from '@/src/features/app-tour';
 import React, { memo, useCallback, useMemo, useState } from 'react';
 import { FlatList, Platform, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
@@ -90,7 +91,7 @@ function ComplaintsScreenInner() {
   const { theme, isDark } = useTheme();
   const styles = useMemo(() => getStyles(theme, isDark), [theme, isDark]);
   const { t, i18n } = useTranslation();
-  const dateLocale = i18n.language.startsWith('te') ? 'te-IN' : 'en-IN';
+  const dateLocale = dateLanguage(i18n.language);
   const [filter, setFilter] = useState<typeof FILTERS[number]>('all');
   const [refreshing, setRefreshing] = useState(false);
   useFocusEffect(useCallback(() => () => { void readAloudService.stop(); }, []));

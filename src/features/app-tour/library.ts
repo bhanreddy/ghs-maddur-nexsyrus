@@ -1,3 +1,4 @@
+import { localLanguage } from '../../config/language';
 import { canonicalRoute } from './state';
 import type { TourDefinition, TourProgress } from './types';
 export function routeCovered(guide: TourDefinition, path: string) {
@@ -11,8 +12,8 @@ const searchIndex = new WeakMap<TourDefinition, string>();
 function searchableText(guide: TourDefinition) {
   let text = searchIndex.get(guide);
   if (!text) {
-    text = [guide.id, guide.title.en, guide.title.te, guide.description.en, guide.description.te,
-      ...guide.steps.flatMap(step => [step.title.en, step.title.te, step.body.en, step.body.te, ...step.narration.en, ...step.narration.te])].join(' ').normalize('NFKC').toLocaleLowerCase();
+    text = [guide.id, guide.title.en, guide.title[localLanguage], guide.description.en, guide.description[localLanguage],
+      ...guide.steps.flatMap(step => [step.title.en, step.title[localLanguage], step.body.en, step.body[localLanguage], ...step.narration.en, ...step.narration[localLanguage]])].join(' ').normalize('NFKC').toLocaleLowerCase();
     searchIndex.set(guide, text);
   }
   return text;

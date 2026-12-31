@@ -4,6 +4,7 @@
 
 // No external dependencies. All commands use argument arrays, never a shell.
 const fs = require('node:fs');
+const { nammaFiles } = require('./namma-kannada.cjs');
 const path = require('node:path');
 const os = require('node:os');
 const crypto = require('node:crypto');
@@ -205,6 +206,8 @@ function inspectSchool(config, school) {
   if (shared) validateSharedApp(school, mapped, app, env);
   else assert(/^\d+$/.test(env.EXPO_PUBLIC_SCHOOL_ID || '') && Number(env.EXPO_PUBLIC_SCHOOL_ID) > 0 &&
     env.EXPO_PUBLIC_SCHOOL_CODE && env.EXPO_PUBLIC_SCHOOL_NAME, `${school.key}: invalid school identity in profile/env`);
+  // Validate the full Kannada pack in dry runs as well as real releases.
+  if (school.brandMode === 'namma') nammaFiles(config.sourceDir, mapped);
   const identity = { owner: app.owner, slug: app.slug, projectId,
     androidPackage: app.android.package, schoolId: shared ? undefined : String(env.EXPO_PUBLIC_SCHOOL_ID) };
   for (const [field, expected] of Object.entries(school.expected || {})) {
@@ -236,11 +239,16 @@ function loadConfig(file, visited = new Set()) {
   const base = path.dirname(file);
   if (config.extends) {
     assert(typeof config.extends === 'string', 'Config extends must be a filename');
-    assert(Object.keys(config).every(key => ['extends', 'account'].includes(key)), 'Account configs may only contain extends and account; edit school settings in the shared config');
+    assert(Object.keys(config).every(key => ['extends', 'account', 'requiredLanguages'].includes(key)), 'Account configs may only contain extends and account plus requiredLanguages; edit school settings in the shared config');
     const parent = loadConfig(path.resolve(base, config.extends), visited);
     assert(!parent.account || !config.account || parent.account === config.account, 'Cannot override the account scope of a parent config');
     const account = config.account || parent.account;
     assert(account && Object.hasOwn(parent.accounts, account), `Unknown account group in config: ${account}`);
+    for (const [key, language] of Object.entries(config.requiredLanguages || {})) {
+      const school = parent.schools.find(s => s.key === key && s.account === account);
+      assert(school && school.brandMode === 'namma' && language === 'kn',
+        key + ': Kannada must be pinned to the Namma release for this account');
+    }
     return { ...parent, account };
   }
   for (const name of ['sourceDir', 'ssdRoot', 'outputRoot']) config[name] = path.resolve(base, config[name]);
@@ -256,6 +264,12 @@ function snapshot(config, root, schools) {
   for (const school of schools) {
     const dir = path.join(root, 'overlays', school.key);
     for (const file of school.mapped) copyFile(file.from, inside(dir, file.to));
+    if (school.brandMode === 'namma') {
+      // Compile from the frozen copies so Git-only and EAS get identical files.
+      const frozen = school.mapped.map(({ to }) => ({ to, from: inside(dir, to) }));
+      const generated = nammaFiles(dest, frozen);
+      for (const [to, data] of Object.entries(generated)) save(inside(dir, to), data);
+    }
     if (school.firebaseFile) {
       const privateFile = inside(dir, SHARED_FIREBASE_FILE);
       copyFile(school.firebaseFile, privateFile);
@@ -322,7 +336,11 @@ function prepare(config, root, school) {
   const branch = git(work, ['branch', '--show-current']).stdout.trim();
   assert(branch, `${school.key}: remote has no default branch; create it or configure branch`);
   for (const entry of fs.readdirSync(work)) if (entry !== '.git') fs.rmSync(path.join(work, entry), { recursive: true, force: true });
-  copyTree(path.join(root, 'source'), work, school.brandMode ? FIREBASE_CONFIG_FILES : []);
+  const omitted = school.brandMode ? [...FIREBASE_CONFIG_FILES] : [];
+  if (school.brandMode === 'namma') {
+    omitted.push('src/Locale/te.json', 'assets/fonts/entrance/CampusTelugu.ttf', 'assets/fonts/entrance/noto-sans-telugu-license.txt');
+  }
+  copyTree(path.join(root, 'source'), work, omitted);
   copyTree(path.join(root, 'overlays', school.key), work);
   // .env is private to the workspace. Persist its public values in the selected
   // EAS profile too, so remote compilation sees the same values as prebuild.
@@ -453,6 +471,7 @@ async function main(argv = process.argv.slice(2), { requiredMode, entrypoint = '
   if (opt.account) console.log(`Account scope: ${opt.account} (${schools.length} school${schools.length === 1 ? '' : 's'})\n`);
   for (const s of schools) {
     console.log(`${s.key}: ${s.repo}\n  owner=${s.app.owner}; login=${config.accounts[s.account]?.username}; profile=${s.profile}; package=${s.app.android.package}`);
+    if (s.brandMode === 'namma') console.log('  Kannada (kn) default, English optional. Kannada content, tours, font and alerts verified.');
     if (s.mismatches.length) console.log(`  SSD .env differs from EAS profile: ${s.mismatches.join(', ')}. Profile values win.`);
     if (s.buildBlocker) console.log(`  GitHub ready. EAS pending: ${s.buildBlocker}.`);
   }

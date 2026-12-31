@@ -1,3 +1,4 @@
+import { appLanguage, isLocal, regionalText } from '../config/language';
 
 import { getApp } from '@react-native-firebase/app';
 import { getMessaging, getToken, onMessage, onTokenRefresh, requestPermission, AuthorizationStatus } from '@react-native-firebase/messaging';
@@ -107,14 +108,14 @@ class NotificationManager {
   private seenIds = new Set<string>();
   private channelsReady = false;
   private categoriesReady = false;
-  private cachedLanguage: string = 'en';
+  private cachedLanguage: string = appLanguage();
 
   async loadLanguagePreference(): Promise<void> {
     try {
       const lang = await AsyncStorage.getItem('appLanguage');
-      this.cachedLanguage = lang || 'en';
+      this.cachedLanguage = appLanguage(lang);
     } catch {
-      this.cachedLanguage = 'en';
+      this.cachedLanguage = appLanguage();
     }
   }
 
@@ -122,19 +123,19 @@ class NotificationManager {
   async createActionCategories() {
     if (this.categoriesReady || Platform.OS === 'web') return;
 
-    const isTelugu = this.cachedLanguage === 'te';
-    const action = (english: string, telugu: string) => ([{
+    const localized = isLocal(this.cachedLanguage);
+    const action = (english: string) => ([{
       identifier: ACTION_OPEN,
-      buttonTitle: isTelugu ? telugu : english,
+      buttonTitle: localized ? regionalText(english) : english,
       options: { opensAppToForeground: true },
     }]);
 
     try {
       await Promise.all([
-        Notifications.setNotificationCategoryAsync(CATEGORY_OPEN, action('Open', 'తెరవండి')),
-        Notifications.setNotificationCategoryAsync(CATEGORY_TRACK, action('Track bus', 'బస్సును ట్రాక్ చేయండి')),
-        Notifications.setNotificationCategoryAsync(CATEGORY_FEES, action('View fees', 'ఫీజులను చూడండి')),
-        Notifications.setNotificationCategoryAsync(CATEGORY_REVIEW, action('Review', 'సమీక్షించండి')),
+        Notifications.setNotificationCategoryAsync(CATEGORY_OPEN, action('Open')),
+        Notifications.setNotificationCategoryAsync(CATEGORY_TRACK, action('Track bus')),
+        Notifications.setNotificationCategoryAsync(CATEGORY_FEES, action('View fees')),
+        Notifications.setNotificationCategoryAsync(CATEGORY_REVIEW, action('Review')),
       ]);
       this.categoriesReady = true;
     } catch (error) {
@@ -307,7 +308,7 @@ class NotificationManager {
    */
   async syncToken(token: string) {
     // Read user's language preference and send with token
-    const languageCode = (await AsyncStorage.getItem('appLanguage')) || 'en';
+    const languageCode = appLanguage(await AsyncStorage.getItem('appLanguage'));
 
     await api.post('/notifications/register', {
       fcm_token: token,
@@ -369,7 +370,7 @@ class NotificationManager {
 
   /**
    * Display a notification via expo-notifications with the correct channel.
-   * Handles deduplication, Telugu translation, and proper data passing.
+   * Handles deduplication, regional translation, and proper data passing.
    * Used by BOTH foreground (onMessage) and background handlers.
    *
    * Execution order is optimized for minimum latency:
@@ -428,7 +429,7 @@ class NotificationManager {
       : 'notification_default_custom';
 
     // 7. Inline translation — synchronous using cachedLanguage
-    if (this.cachedLanguage === 'te' && type) {
+    if (isLocal(this.cachedLanguage) && type) {
       const t = translateNotification(type, title, body);
       title = t.title;
       body = t.body;

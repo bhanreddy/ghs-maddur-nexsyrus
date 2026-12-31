@@ -1,3 +1,4 @@
+import { localLocale, isNamma } from '../config/language';
 import * as Speech from 'expo-speech';
 import { acquireAudio, releaseAudio } from './audioOwner';
 
@@ -14,14 +15,14 @@ export type ReadAloudSnapshot = {
   };
 };
 
-type SpeechLanguage = 'en-IN' | 'te-IN';
+type SpeechLanguage = 'en-IN' | typeof localLocale;
 
 type SpeechSegment = {
   text: string;
   language: SpeechLanguage;
 };
 
-const TELUGU_CHARACTERS = /[\u0C00-\u0C7F]/g;
+const REGIONAL_CHARACTERS = isNamma ? /[\u0C80-\u0CFF]/g : /[\u0C00-\u0C7F]/g;
 const LATIN_CHARACTERS = /[A-Za-z]/g;
 const listeners = new Set<() => void>();
 const voiceCache = new Map<SpeechLanguage, string | null>();
@@ -45,13 +46,13 @@ function normalizeText(text: string): string {
 }
 
 export function detectSpeechLanguage(text: string): SpeechLanguage {
-  const teluguCount = text.match(TELUGU_CHARACTERS)?.length ?? 0;
+  const regionalCount = text.match(REGIONAL_CHARACTERS)?.length ?? 0;
   const latinCount = text.match(LATIN_CHARACTERS)?.length ?? 0;
 
-  // Telugu text often contains English abbreviations and names. If Telugu script is
-  // present and is at least as common as Latin script, a Telugu voice is less likely
+  // regional text often contains English abbreviations and names. If regional script is
+  // present and is at least as common as Latin script, a regional voice is less likely
   // to mangle the sentence than an English voice.
-  return teluguCount > 0 && teluguCount >= latinCount ? 'te-IN' : 'en-IN';
+  return regionalCount > 0 && regionalCount >= latinCount ? localLocale : 'en-IN';
 }
 
 function splitLongText(text: string): string[] {
@@ -181,7 +182,7 @@ async function toggle(
   if (sequence !== operationSequence) return;
 
   const voiceByLanguage = new Map(voiceEntries);
-  if (languages.includes('te-IN') && confirmedMissingVoices.has('te-IN')) {
+  if (languages.includes(localLocale) && confirmedMissingVoices.has(localLocale)) {
     releaseAudio('read-aloud');
     publish({
       activeId: null,
@@ -203,7 +204,7 @@ async function toggle(
     Speech.speak(segment.text, {
       language: segment.language,
       voice: voiceByLanguage.get(segment.language),
-      rate: segment.language === 'te-IN' ? 0.88 : 0.92,
+      rate: segment.language === localLocale ? 0.88 : 0.92,
       pitch: 1,
       onStart: () => {
         if (sequence === operationSequence) {

@@ -1,3 +1,4 @@
+import { localLanguage, localEnglishName } from '../../src/config/language';
 import { useSettingsPageStyles, SettingsGrid, SettingsPageHeading, SettingsMotionPreferences } from '../../src/components/SettingsPage';
 import { TourTarget, TourScrollView } from '@/src/features/app-tour';
 import React from 'react';
@@ -43,7 +44,7 @@ export default function AccountsSettings() {
   const { theme, isDark, toggleTheme } = useTheme();
   const { shellActive } = useAccountsWebChrome();
   const styles = useSettingsPageStyles();
-  const { i18n } = useTranslation();
+  const { t, i18n } = useTranslation();
   const router = useRouter();
   const { user, signOut } = useAuth();
   const { switcherOpen, openSwitcher, closeSwitcher } = useSettingsAccountSwitcher();
@@ -137,15 +138,15 @@ export default function AccountsSettings() {
 
               <SettingRow
                 icon="language" iconColor={D.semantic.info} iconBg={D.semantic.infoLight}
-                label="Language (Telugu)"
-                sublabel="Switch the app between English and Telugu"
+                label={t('settings.language_telugu', `Language (${localEnglishName})`)}
+                sublabel={t('settings.language_hint', `Switch the app between English and ${localEnglishName}`)}
                 isLast
                 rightElement={
                   <SettingsToggle
                     trackColor={{ false: theme.colors.border, true: theme.colors.primary }}
                     thumbColor={D.inverse}
-                    onValueChange={(val) => { i18n.changeLanguage(val ? 'te' : 'en'); }}
-                    value={i18n.language === 'te'} />
+                    onValueChange={(val) => { i18n.changeLanguage(val ? localLanguage : 'en'); }}
+                    value={i18n.language === localLanguage} />
 
                 } />
 

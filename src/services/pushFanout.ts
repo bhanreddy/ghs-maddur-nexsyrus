@@ -1,3 +1,4 @@
+import { appLanguage } from '../config/language';
 import { Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { api, getApiBaseUrl } from './apiClient';
@@ -186,11 +187,11 @@ export async function registerAllVaultedAccountsForPush(fcmToken: string): Promi
 
   const batch = await buildFanOutBatch();
 
-  let languageCode = 'en';
+  let languageCode = appLanguage();
   try {
-    languageCode = (await AsyncStorage.getItem('appLanguage')) || 'en';
+    languageCode = appLanguage(await AsyncStorage.getItem('appLanguage'));
   } catch {
-    /* default 'en' */
+    /* Keep the school's default language. */
   }
 
   try {

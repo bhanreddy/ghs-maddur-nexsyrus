@@ -1,4 +1,7 @@
 {
   "extends": "./school-release.config.json",
-  "account": "bhan_reddy"
+  "account": "bhan_reddy",
+  "requiredLanguages": {
+    "namma": "kn"
+  }
 }

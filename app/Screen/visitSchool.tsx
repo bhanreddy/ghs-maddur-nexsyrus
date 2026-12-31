@@ -1,3 +1,4 @@
+import { dateLanguage } from '../../src/config/language';
 import { TourTarget, TourScrollView } from '@/src/features/app-tour';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
@@ -147,7 +148,7 @@ export default function VisitSchoolScreen() {
   const { user, portalContexts } = useAuth();
   const { isDark } = useTheme();
   const { t, i18n } = useTranslation();
-  const locale = i18n.language?.startsWith('te') ? 'te-IN' : 'en-IN';
+  const locale = dateLanguage(i18n.language);
 
   const [activeTab, setActiveTab] = useState<'book' | 'my_visits'>('book');
   const [loading, setLoading] = useState(false);

@@ -1,6 +1,7 @@
-export type TourLocale = 'en' | 'te';
+import { type AppLanguage } from '../../config/language';
+export type TourLocale = AppLanguage;
 export type TourPortal = 'student' | 'staff' | 'admin' | 'accounts' | 'driver' | 'gatekeeper' | 'applicant';
-export type Localized<T = string> = Record<TourLocale, T>;
+export type Localized<T = string> = { en: T; [language: string]: T };
 export interface TourStep {
   id: string;
   route: string;

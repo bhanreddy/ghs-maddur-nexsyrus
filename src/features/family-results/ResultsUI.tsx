@@ -1,3 +1,4 @@
+import { dateLanguage } from '../../config/language';
 import React, { useMemo } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -22,7 +23,7 @@ export type ResultsStyles = ReturnType<typeof makeStyles>;
 
 export function useResultFormat() {
   const { i18n, t } = useTranslation();
-  const locale = i18n.language?.split('-')[0] === 'te' ? 'te-IN' : 'en-IN';
+  const locale = dateLanguage(i18n.language);
   const numberFormat = useMemo(() => new Intl.NumberFormat(locale, { maximumFractionDigits: 2 }), [locale]);
   const percentFormat = useMemo(() => new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }), [locale]);
   const dateFormat = useMemo(() => new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }), [locale]);

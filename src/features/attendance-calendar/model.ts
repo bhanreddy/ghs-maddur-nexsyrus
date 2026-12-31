@@ -1,3 +1,4 @@
+import { regionalText } from '../../config/language';
 import type { AcademicActivity, ActivityFilter, ActivityPeriod, AttendanceDay } from './types';
 export const monthShift = (month: string, offset: number) => {
   const date = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5)) - 1 + offset, 1));
@@ -12,7 +13,7 @@ export const completedActivity = (event: AcademicActivity, today: string, now = 
   event.is_all_day || !event.end_datetime ? event.end_date < today : new Date(event.end_datetime).getTime() < now;
 export function uniqueActivities(days: AttendanceDay[]) {
   const weekly: AcademicActivity[] = days.filter(d => d.day_type === 'WEEKLY_HOLIDAY').map(d => ({
-    id: `weekly:${d.date}`, title: 'Weekly holiday', title_te: 'వారాంతపు సెలవు', event_type: 'HOLIDAY', start_date: d.date, end_date: d.date,
+    id: `weekly:${d.date}`, title: 'Weekly holiday', title_te: regionalText('Weekly holiday'), event_type: 'HOLIDAY', start_date: d.date, end_date: d.date,
     is_all_day: true, holiday_type: 'WEEKLY', attachments: [],
   }));
   return [...new Map([...days.flatMap(day => day.events), ...weekly].map(e => [`${e.id}:${e.start_date}`, e])).values()];

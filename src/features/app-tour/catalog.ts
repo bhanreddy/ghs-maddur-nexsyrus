@@ -3,7 +3,7 @@ import extended from './content/extended-catalog.json';
 import categories from './content/categories.json';
 import type { TourDefinition, TourPortal } from './types';
 export const tourCatalog = [...data, ...extended] as TourDefinition[];
-export const tourCategories: Record<string, { en: string; te: string }> = categories;
+export const tourCategories: Record<string, { en: string; [language: string]: string }> = categories;
 export const TOUR_ENABLED = process.env.EXPO_PUBLIC_APP_TOUR_ENABLED === 'true' || (__DEV__ && process.env.EXPO_PUBLIC_APP_TOUR_ENABLED !== 'false');
 export function portalForRoute(route: string): TourPortal | null {
   if (/^\/(home|fees|results|timetable)$/.test(route) || route.startsWith('/Screen/')) return 'student';

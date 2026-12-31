@@ -1,9 +1,9 @@
+import { isLocal, regionalField } from '../../config/language';
 import React, { useState } from 'react';
 import { Image, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useTranslation } from 'react-i18next';
-import { isTelugu } from '../../utils/lang';
 import { translateDriverDirection } from '../../utils/driverI18n';
 import { useDriver } from './DriverSession';
 import ReadAloudButton from '../../components/ReadAloudButton';
@@ -35,7 +35,7 @@ export function TripChoice({ compact = false }: { compact?: boolean }) {
         }))
       : routes.map((r) => ({
           id: r.id,
-          title: (isTelugu(i18n.language) && r.name_te?.trim()) || r.name,
+          title: (isLocal(i18n.language) && regionalField(r.name_te)?.trim()) || r.name,
           subtitle: translateDriverDirection(r.direction, t),
           selected: r.id === route?.id,
         }));

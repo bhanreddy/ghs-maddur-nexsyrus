@@ -1,3 +1,4 @@
+import { isLocal, dateLanguage, regionalField } from '../../config/language';
 import React from 'react';
 import { View, Text, StyleSheet, Modal, TouchableOpacity, ScrollView, Platform, Linking, useWindowDimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -30,7 +31,7 @@ export const EventDetailModal: React.FC<Props> = ({
   const router = useRouter();
   const { theme, isDark } = useTheme();
   const { t, i18n } = useTranslation();
-  const locale = i18n.language?.startsWith('te') ? 'te-IN' : 'en-IN';
+  const locale = dateLanguage(i18n.language);
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const compact = width < 640;
@@ -48,7 +49,7 @@ export const EventDetailModal: React.FC<Props> = ({
     : !event.start_time
       ? t('studentCalendar.scheduleTbd')
       : formatEventTime(false, event.start_time, event.end_time);
-  const displayTitle = locale.startsWith('te') && event.title_te ? event.title_te : event.title;
+  const displayTitle = isLocal(locale) && regionalField(event.title_te) ? regionalField(event.title_te) : event.title;
 
   const handlePublish = async () => {
     try {
@@ -201,9 +202,9 @@ export const EventDetailModal: React.FC<Props> = ({
           <ScrollView style={styles.bodyScroll} showsVerticalScrollIndicator={false}>
             {/* Titles */}
             <Text style={styles.title}>{displayTitle}</Text>
-            {event.title_te && event.title && event.title_te !== event.title ? (
+            {regionalField(event.title_te) && event.title && regionalField(event.title_te) !== event.title ? (
               <Text style={styles.titleTelugu}>
-                {displayTitle === event.title_te ? event.title : event.title_te}
+                {displayTitle === regionalField(event.title_te) ? event.title : regionalField(event.title_te)}
               </Text>
             ) : null}
 
@@ -247,8 +248,8 @@ export const EventDetailModal: React.FC<Props> = ({
               <View style={styles.descSection}>
                 <Text style={styles.sectionLabel}>{t('studentCalendar.details')}</Text>
                 <Text style={styles.descText}>{event.description}</Text>
-                {event.description_te ? (
-                  <Text style={styles.descTextTelugu}>{event.description_te}</Text>
+                {regionalField(event.description_te) ? (
+                  <Text style={styles.descTextTelugu}>{regionalField(event.description_te)}</Text>
                 ) : null}
               </View>
             ) : null}

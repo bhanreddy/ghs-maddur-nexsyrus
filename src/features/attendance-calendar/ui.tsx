@@ -1,3 +1,4 @@
+import { dateLanguage } from '../../config/language';
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
@@ -10,7 +11,7 @@ import type { AttendanceMetrics } from './types';
 export function useAttendanceUI() {
   const { theme } = useTheme(); const { i18n } = useTranslation();
   return { p: getAttendancePalette(theme.dark), c: attendanceCopy(i18n.language), language: i18n.language,
-    locale: i18n.language.startsWith('te') ? 'te-IN' : 'en-IN' };
+    locale: dateLanguage(i18n.language) };
 }
 export function Card({ children }: { children: React.ReactNode }) {
   const { p } = useAttendanceUI();

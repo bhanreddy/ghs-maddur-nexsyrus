@@ -1,3 +1,4 @@
+import { isLocal, dateLanguage, regionalText } from '../../config/language';
 import { useSettingsPageStyles, SettingsPageHeading } from '../../components/SettingsPage';
 import { SettingsAction, SettingsToggle } from '../../components/SettingsSection';
 import { SettingsDesign as D } from '../../theme/themes';
@@ -37,7 +38,7 @@ export default function AttendanceCalendarAdmin() {
 function AttendanceCalendarAdminInner() {
   const presentation = useSettingsPageStyles();
   const { p, c, language } = useAttendanceUI(); const { user } = useAuth();
-  const te = language.startsWith('te'); const text = (en: string, telugu: string) => te ? telugu : en;
+  const text = (en: string) => isLocal(language) ? regionalText(en) : en;
   const [loaded, setLoaded] = useState<PolicyResponse | null>(null); const [policy, setPolicy] = useState<AttendancePolicy | null>(null);
   const [enabled, setEnabled] = useState(false); const [reason, setReason] = useState(''); const [message, setMessage] = useState('');
   const [halfWeight, setHalfWeight] = useState('0.5');
@@ -80,34 +81,34 @@ function AttendanceCalendarAdminInner() {
     try { await action(); } catch (e) { if (live.current) setMessage(e instanceof Error ? e.message : c.error); }
     finally { operation.current = false; if (live.current) setBusy(false); }
   };
-  if (!allowed) return <ScreenLayout><AdminHeader title={c.title} showBackButton /><Body>{text('Attendance management permission is required.', 'హాజరు నిర్వహణ అనుమతి అవసరం.')}</Body></ScreenLayout>;
+  if (!allowed) return <ScreenLayout><AdminHeader title={c.title} showBackButton /><Body>{text('Attendance management permission is required.')}</Body></ScreenLayout>;
   const year = years.find(y => y.id === yearId);
-  return <ScreenLayout style={presentation.container}><AdminHeader title={text('Attendance policies & reports', 'హాజరు విధానాలు & నివేదికలు')} showBackButton />
+  return <ScreenLayout style={presentation.container}><AdminHeader title={text('Attendance policies & reports')} showBackButton />
     <ScrollView contentContainerStyle={[presentation.scroll, { maxWidth: 960 }]}>
-      <SettingsPageHeading title={text('Attendance policies & reports', 'హాజరు విధానాలు & నివేదికలు')} />
+      <SettingsPageHeading title={text('Attendance policies & reports')} />
       {loading && <ActivityIndicator color={p.action} />}{!!message && <Card><Body live>{message}</Body>{!loaded && <Action onPress={load}>{c.retry}</Action>}</Card>}
-      {policy && <Card><Heading>{text('School attendance policy', 'పాఠశాల హాజరు విధానం')}</Heading>
-        {toggle(text('Enable enhanced parent calendar for this school', 'ఈ పాఠశాలలో మెరుగైన క్యాలెండర్‌ను ప్రారంభించండి'), enabled, setEnabled)}
-        <Body>{text('Enable only after the school validates its holidays, exams, working days and attendance policy.', 'సెలవులు, పరీక్షలు, పనిదినాలు, హాజరు విధానాన్ని తనిఖీ చేసిన తర్వాత ప్రారంభించండి.')}</Body>
-        <AppDatePicker label={text('Policy effective from', 'విధానం ప్రారంభ తేదీ')} value={policy.effective_from} onChange={effective_from => setPolicy({ ...policy, effective_from })} />
-        <Body>{text('Working weekdays', 'పని చేసే వారాలు')}</Body><View style={ui.wrap}>{Array.from({ length: 7 }, (_, d) => <Action key={d} selected={policy.working_weekdays.includes(d)} onPress={() => setPolicy({ ...policy, working_weekdays: policy.working_weekdays.includes(d) ? policy.working_weekdays.filter(x => x !== d) : [...policy.working_weekdays, d].sort() })}>
-          {new Date(Date.UTC(2026, 10, 1 + d)).toLocaleDateString(te ? 'te-IN' : 'en-IN', { weekday: 'short', timeZone: 'UTC' })}</Action>)}</View>
-        {field(text('Half-day weight (0–1)', 'అర్ధ దినం బరువు (0–1)'), halfWeight, setHalfWeight, true)}
-        {field(text('Submission cutoff (HH:mm, optional)', 'నమోదు గడువు (HH:mm, ఐచ్ఛికం)'), policy.submission_cutoff || '', value => setPolicy({ ...policy, submission_cutoff: value || null }))}
-        {toggle(text('Show teacher names to parents', 'తల్లిదండ్రులకు ఉపాధ్యాయుల పేర్లు చూపండి'), policy.show_teacher_name, value => setPolicy({ ...policy, show_teacher_name: value }))}
-        {toggle(text('Exam schedule alerts', 'పరీక్ష షెడ్యూల్ సమాచారం'), policy.notify_exams, value => setPolicy({ ...policy, notify_exams: value }))}
-        {toggle(text('Holiday and closure alerts', 'సెలవులు, మూసివేత సమాచారం'), policy.notify_holidays, value => setPolicy({ ...policy, notify_holidays: value }))}
-        {field(text('Quiet hours start (HH:mm, optional)', 'నిశ్శబ్ద సమయ ప్రారంభం (HH:mm)'), policy.quiet_start || '', value => setPolicy({ ...policy, quiet_start: value || null }))}
-        {field(text('Quiet hours end (HH:mm, optional)', 'నిశ్శబ్ద సమయ ముగింపు (HH:mm)'), policy.quiet_end || '', value => setPolicy({ ...policy, quiet_end: value || null }))}
-        {field(text('Reason for policy change', 'విధాన మార్పుకు కారణం'), reason, setReason)}
+      {policy && <Card><Heading>{text('School attendance policy')}</Heading>
+        {toggle(text('Enable enhanced parent calendar for this school'), enabled, setEnabled)}
+        <Body>{text('Enable only after the school validates its holidays, exams, working days and attendance policy.')}</Body>
+        <AppDatePicker label={text('Policy effective from')} value={policy.effective_from} onChange={effective_from => setPolicy({ ...policy, effective_from })} />
+        <Body>{text('Working weekdays')}</Body><View style={ui.wrap}>{Array.from({ length: 7 }, (_, d) => <Action key={d} selected={policy.working_weekdays.includes(d)} onPress={() => setPolicy({ ...policy, working_weekdays: policy.working_weekdays.includes(d) ? policy.working_weekdays.filter(x => x !== d) : [...policy.working_weekdays, d].sort() })}>
+          {new Date(Date.UTC(2026, 10, 1 + d)).toLocaleDateString(dateLanguage(language), { weekday: 'short', timeZone: 'UTC' })}</Action>)}</View>
+        {field(text('Half-day weight (0–1)'), halfWeight, setHalfWeight, true)}
+        {field(text('Submission cutoff (HH:mm, optional)'), policy.submission_cutoff || '', value => setPolicy({ ...policy, submission_cutoff: value || null }))}
+        {toggle(text('Show teacher names to parents'), policy.show_teacher_name, value => setPolicy({ ...policy, show_teacher_name: value }))}
+        {toggle(text('Exam schedule alerts'), policy.notify_exams, value => setPolicy({ ...policy, notify_exams: value }))}
+        {toggle(text('Holiday and closure alerts'), policy.notify_holidays, value => setPolicy({ ...policy, notify_holidays: value }))}
+        {field(text('Quiet hours start (HH:mm, optional)'), policy.quiet_start || '', value => setPolicy({ ...policy, quiet_start: value || null }))}
+        {field(text('Quiet hours end (HH:mm, optional)'), policy.quiet_end || '', value => setPolicy({ ...policy, quiet_end: value || null }))}
+        {field(text('Reason for policy change'), reason, setReason)}
         <Action disabled={busy || !reason.trim() || !halfWeight.trim() || !Number.isFinite(Number(halfWeight)) || Number(halfWeight) < 0 || Number(halfWeight) > 1} onPress={() => run(async () => {
           const response = await api.put<PolicyResponse>('/calendar/attendance-policy', { ...policy, half_day_weight: Number(halfWeight), enabled, reason }, { silent: true });
-          if (live.current) { setLoaded(response); setReason(''); setMessage(text('Policy saved. Effective dates preserve historical calculations.', 'విధానం సేవ్ అయింది. పాత తేదీల లెక్కలు వర్తించే విధానం ప్రకారమే ఉంటాయి.')); }
-        })}>{text('Save school policy', 'పాఠశాల విధానాన్ని సేవ్ చేయండి')}</Action>
-        {loaded?.policies.map(item => <Action key={item.id} onPress={() => { setPolicy({ ...item }); setHalfWeight(String(item.half_day_weight)); }}>{item.effective_from} · {item.working_weekdays.length} {text('working weekdays', 'పని వారాలు')} · {item.half_day_weight}</Action>)}
+          if (live.current) { setLoaded(response); setReason(''); setMessage(text('Policy saved. Effective dates preserve historical calculations.')); }
+        })}>{text('Save school policy')}</Action>
+        {loaded?.policies.map(item => <Action key={item.id} onPress={() => { setPolicy({ ...item }); setHalfWeight(String(item.half_day_weight)); }}>{item.effective_from} · {item.working_weekdays.length} {text('working weekdays')} · {item.half_day_weight}</Action>)}
       </Card>}
-      {loaded?.enabled && <Card><Heading>{text('Review & finalize attendance', 'హాజరు సమీక్ష & ఖరారు')}</Heading>
-        {field(text('Find student by name or admission number', 'పేరు లేదా ప్రవేశ సంఖ్యతో విద్యార్థిని వెతకండి'), search, v => { setSearch(v); setStudent(null); setReport(null); })}
+      {loaded?.enabled && <Card><Heading>{text('Review & finalize attendance')}</Heading>
+        {field(text('Find student by name or admission number'), search, v => { setSearch(v); setStudent(null); setReport(null); })}
         {students.map(s => <Action key={s.id} selected={student?.id === s.id} onPress={() => { setStudent(s); setStudents([]); setReport(null); }}>{s.display_name || s.first_name || s.admission_no} · {s.admission_no}</Action>)}
         {student && <Body>{student.display_name || student.first_name} · {student.admission_no}</Body>}
         <View style={ui.wrap}>{years.map(y => <Action key={y.id} selected={yearId === y.id} onPress={() => { setYearId(y.id); setFrom(y.start_date.slice(0, 10)); setTo([y.end_date.slice(0, 10), loaded.school_today].sort()[0]); setReport(null); }}>{y.code}</Action>)}</View>
@@ -116,16 +117,16 @@ function AttendanceCalendarAdminInner() {
         <Action disabled={busy || !student} onPress={() => run(async () => {
           const response = await api.get<AttendanceCalendarData>(`/students/${student!.id}/attendance/report`, { academic_year_id: yearId, from_date: from, to_date: to }, { silent: true });
           if (live.current) setReport(response);
-        })}>{text('Review selected period', 'ఎంచుకున్న కాలాన్ని సమీక్షించండి')}</Action>
+        })}>{text('Review selected period')}</Action>
         {report && <><Summary metrics={report.summary} title={c.report} />
-          {report.days.filter(d => d.attendance_display_status === 'NOT_MARKED' || d.conflict || d.has_record_conflict).map(d => <Body key={d.date}>{d.date} · {d.attendance_display_status === 'NOT_MARKED' ? d.submission_overdue ? text('Submission overdue', 'నమోదు గడువు ముగిసింది') : c.pendingDays : c.conflict}</Body>)}
-          {!!report.summary.conflicts && <Link href="/admin/calendar" style={{ color: p.action }}>{text('Resolve holiday / working-day configuration', 'సెలవు / పనిదినాల అమరికను పరిష్కరించండి')}</Link>}
-          {field(text('Reason for finalization', 'ఖరారు చేయడానికి కారణం'), finalizeReason, setFinalizeReason)}
+          {report.days.filter(d => d.attendance_display_status === 'NOT_MARKED' || d.conflict || d.has_record_conflict).map(d => <Body key={d.date}>{d.date} · {d.attendance_display_status === 'NOT_MARKED' ? d.submission_overdue ? text('Submission overdue') : c.pendingDays : c.conflict}</Body>)}
+          {!!report.summary.conflicts && <Link href="/admin/calendar" style={{ color: p.action }}>{text('Resolve holiday / working-day configuration')}</Link>}
+          {field(text('Reason for finalization'), finalizeReason, setFinalizeReason)}
           <Action disabled={busy || !finalizeReason.trim() || !!report.summary.not_marked || !!report.summary.conflicts || !report.summary.marked_days || report.to_date >= report.school_today} onPress={() => run(async () => {
             await api.post(`/students/${student!.id}/attendance/finalize`, { academic_year_id: report.academic_year.id, from_date: report.from_date, to_date: report.to_date, snapshot_hash: report.snapshot_hash, reason: finalizeReason }, { silent: true });
             const response = await api.get<AttendanceCalendarData>(`/students/${student!.id}/attendance/report`, { academic_year_id: yearId, from_date: from, to_date: to }, { silent: true });
             if (live.current) { setReport(response); setFinalizeReason(''); setMessage(c.finalized); }
-          })}>{text('Finalize reviewed period', 'సమీక్షించిన కాలాన్ని ఖరారు చేయండి')}</Action>
+          })}>{text('Finalize reviewed period')}</Action>
         </>}
       </Card>}
     </ScrollView>

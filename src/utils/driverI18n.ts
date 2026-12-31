@@ -1,8 +1,8 @@
+import { dateLanguage } from '../config/language';
 import type { TFunction } from 'i18next';
-import { isTelugu } from './lang';
 
 export const driverDateLocale = (language?: string | null): string =>
-  isTelugu(language ?? undefined) ? 'te-IN' : 'en-IN';
+  dateLanguage(language);
 
 const DIRECTION_KEYS: Record<string, string> = {
   morning: 'direction_morning',
