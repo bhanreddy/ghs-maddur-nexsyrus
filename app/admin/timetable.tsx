@@ -1,3 +1,6 @@
+import { makeColors, sidebarWidth, workspaceGutter, type Tokens } from '../../src/features/timetable/theme';
+import { personInitials, searchTeachers, teacherName } from '../../src/features/timetable/teacherAssignments';
+import { TeacherSidebar, TeacherSchedule } from '../../src/features/timetable/TeacherBrowser';
 import ExportDialog from '../../src/features/timetable/ExportDialog';
 import { isBreakPeriod } from '../../src/features/timetable/week';
 import { TourTarget, TourScrollView } from '@/src/features/app-tour';
@@ -38,91 +41,6 @@ import {
 } from '../../src/services/timetableService';
 import { useTheme } from '../../src/hooks/useTheme';
 import LogoLoader from '../../src/components/LogoLoader';
-
-// ─── Raw Palette (private — never referenced directly in JSX/styles) ───────────
-// Consumed ONLY by makeColors() / subject palette below. Everything downstream
-// reads semantic tokens so the same code path themes correctly in both modes.
-const PALETTE = {
-  indigo: {
-    50: '#EEF2FF', 100: '#E0E7FF', 200: '#C7D2FE', 300: '#A5B4FC',
-    400: '#818CF8', 500: '#6366F1', 600: '#4F46E5', 700: '#4338CA', 900: '#1E1B4B',
-  },
-  amber: {
-    50: '#FFFBEB', 100: '#FEF3C7', 200: '#FDE68A', 300: '#FCD34D', 400: '#FBBF24',
-    500: '#F59E0B', 600: '#D97706', 700: '#B45309', 800: '#92400E', 900: '#78350F',
-  },
-  emerald: {
-    50: '#ECFDF5', 100: '#D1FAE5', 400: '#34D399', 500: '#10B981', 600: '#059669', 700: '#047857',
-  },
-  slate: {
-    50: '#F8FAFC', 100: '#F1F5F9', 200: '#E2E8F0', 300: '#CBD5E1', 400: '#94A3B8',
-    500: '#64748B', 600: '#475569', 700: '#334155', 800: '#1E293B', 900: '#0F172A',
-  },
-  red: { 50: '#FEF2F2', 100: '#FEE2E2', 400: '#F87171', 500: '#EF4444', 600: '#DC2626' },
-};
-
-// ─── Semantic Theme Tokens ─────────────────────────────────────────────────────
-type Tokens = ReturnType<typeof makeColors>;
-
-const makeColors = (isDark: boolean) => ({
-  dark: isDark,
-
-  // Surfaces — dark lifts each layer slightly instead of inverting
-  surface: isDark ? '#161C2E' : '#FFFFFF',
-  surfaceAlt: isDark ? '#1B2236' : PALETTE.indigo[50],
-  surfaceSunken: isDark ? '#10162A' : PALETTE.slate[50],
-  inputBg: isDark ? '#1B2236' : '#FFFFFF',
-  trackBg: isDark ? '#222A41' : PALETTE.slate[100],
-  badgeIdleBg: isDark ? '#333D5C' : PALETTE.slate[300],
-
-  // Borders / dividers
-  border: isDark ? '#27304A' : PALETTE.slate[200],
-  borderSoft: isDark ? '#212940' : PALETTE.slate[100],
-  borderAccent: isDark ? '#2E3354' : PALETTE.indigo[100],
-  inputBorder: isDark ? '#333D5C' : '#CBD5E1',
-
-  // Text
-  textPrimary: isDark ? '#E8ECF6' : PALETTE.slate[800],
-  textSecondary: isDark ? '#A9B3CC' : PALETTE.slate[600],
-  textMuted: isDark ? '#6B7793' : PALETTE.slate[400],
-  textFaint: isDark ? '#4C566F' : PALETTE.slate[300],
-
-  // Accent (indigo) — lighter on dark so it reads on a dark surface
-  accent: isDark ? PALETTE.indigo[500] : PALETTE.indigo[600],
-  accentText: isDark ? PALETTE.indigo[300] : PALETTE.indigo[600],
-  accentMutedIcon: isDark ? PALETTE.indigo[400] : PALETTE.indigo[300],
-  accentSoft: isDark ? 'rgba(99,102,241,0.16)' : PALETTE.indigo[50],
-  accentSoftBorder: isDark ? 'rgba(129,140,248,0.30)' : PALETTE.indigo[100],
-  onAccent: '#FFFFFF',
-
-  // Success (emerald)
-  success: isDark ? PALETTE.emerald[400] : PALETTE.emerald[600],
-  successText: isDark ? PALETTE.emerald[400] : PALETTE.emerald[700],
-  successSoft: isDark ? 'rgba(16,185,129,0.14)' : PALETTE.emerald[50],
-  successSoftBorder: isDark ? 'rgba(52,211,153,0.30)' : PALETTE.emerald[100],
-  successAvatar: isDark ? 'rgba(16,185,129,0.22)' : PALETTE.emerald[100],
-
-  // Warning (amber)
-  warning: isDark ? PALETTE.amber[400] : PALETTE.amber[600],
-  warningText: isDark ? PALETTE.amber[200] : PALETTE.amber[800],
-  warningSoft: isDark ? 'rgba(245,158,11,0.12)' : PALETTE.amber[50],
-  warningSoftBorder: isDark ? 'rgba(251,191,36,0.32)' : PALETTE.amber[200],
-  warningAvatar: isDark ? 'rgba(245,158,11,0.22)' : PALETTE.amber[100],
-
-  // Danger (red)
-  danger: isDark ? PALETTE.red[400] : PALETTE.red[500],
-  dangerSoft: isDark ? 'rgba(239,68,68,0.14)' : PALETTE.red[50],
-  dangerSoftBorder: isDark ? 'rgba(248,113,113,0.30)' : PALETTE.red[100],
-
-  // Controls
-  chipBg: isDark ? '#222A41' : PALETTE.slate[100],
-  chipBorder: isDark ? '#2C3550' : PALETTE.slate[200],
-  stepperBg: isDark ? '#222A41' : '#FFFFFF',
-  stepperBorder: isDark ? '#333D5C' : PALETTE.slate[200],
-
-  // Chrome
-  overlay: isDark ? 'rgba(2,4,10,0.66)' : 'rgba(10,14,30,0.45)',
-});
 
 // ─── Subject color-coding ───────────────────────────────────────────────────────
 // Deterministic hue per subject so the grid is scannable at a glance instead of
@@ -229,13 +147,6 @@ const countTeachingPeriods = (periods: Period[]) =>
 
 const nextDefaultPeriodName = (periods: Period[]) => `Period ${countTeachingPeriods(periods) + 1}`;
 
-const personInitials = (name: string) => {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return '?';
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
-};
-
 // ─── Animated Row ──────────────────────────────────────────────────────────────
 function AnimatedRow({ children, delay = 0 }: { children: React.ReactNode; delay?: number }) {
   const opacity = useRef(new Animated.Value(0)).current;
@@ -284,6 +195,7 @@ function PremiumSelect({
   c,
   styles,
   disabled,
+  compact,
   wide,
 }: {
   label: string;
@@ -294,11 +206,11 @@ function PremiumSelect({
   c: Tokens;
   styles: any;
   disabled?: boolean;
+  compact: boolean;
   wide?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const { width } = useWindowDimensions();
-  const compact = width < 800;
   const selected = options.find(o => o.id === value);
   const valueLabel = selected?.label || 'Select';
 
@@ -422,7 +334,18 @@ export default function TimetableManagement() {
   }, []);
 
   const loadSeqRef = useRef(0);
-  const mappingsByYearRef = useRef<Map<string, ClassSection[]>>(new Map());
+  const mappingsByYearRef = useRef(new Map<string, Promise<ClassSection[]>>());
+  const loadMappings = useCallback((id: string) => {
+    const cache = mappingsByYearRef.current;
+    const cached = cache.get(id);
+    if (cached) return cached;
+    const request = ClassService.getClassSections(id).catch(error => {
+      if (cache.get(id) === request) cache.delete(id);
+      throw error;
+    });
+    cache.set(id, request);
+    return request;
+  }, []);
   const focusCountRef = useRef(0);
   const handledAssignmentFocusRef = useRef('');
 
@@ -430,13 +353,42 @@ export default function TimetableManagement() {
   const [sections, setSections] = useState<Section[]>([]);
   const [subjects, setSubjects] = useState<Subject[]>([]);
   const [staff, setStaff] = useState<TimetableTeacher[]>([]);
+  const [staffState, setStaffState] = useState<'loading' | 'ready' | 'failed'>('loading');
+  const [directoryOpen, setDirectoryOpen] = useState(false);
+  // Browsing a teacher must never change the teacher selected in the slot editor.
+  const [viewedTeacherId, setViewedTeacherId] = useState('');
+  const [returnTeacherId, setReturnTeacherId] = useState('');
+  const returnTeacher = staff.find(t => t.id === returnTeacherId);
+  const viewedTeacher = staff.find(t => t.id === viewedTeacherId);
+  const showTeacher = useCallback((id: string) => {
+    setViewedTeacherId(id);
+    setReturnTeacherId('');
+    setDirectoryOpen(false);
+    setSettingsOpen(false);
+  }, []);
+  const closeDirectory = useCallback(() => setDirectoryOpen(false), []);
+  const [staffRetry, setStaffRetry] = useState(0);
+  const refreshDirectory = useCallback(() => setStaffRetry(n => n + 1), []);
+  useEffect(() => {
+    let active = true;
+    setStaffState('loading');
+    TimetableService.getTeacherOptions({ silent: true }).then(teachers => {
+      if (!active) return;
+      setStaff([...teachers].sort((a, b) => teacherName(a).localeCompare(teacherName(b))));
+      setViewedTeacherId(id => teachers.some(t => t.id === id) ? id : '');
+      setStaffState('ready');
+    }).catch(() => { if (active) setStaffState('failed'); });
+    return () => { active = false; };
+  }, [refresh, staffRetry]);
+
   const [academicYears, setAcademicYears] = useState<(AcademicYear & { is_current?: boolean })[]>([]);
 
   const [selectedClassId, setSelectedClassId] = useState<string>('');
   const [selectedSectionId, setSelectedSectionId] = useState<string>('');
   const [classSectionId, setClassSectionId] = useState<string | null>(null);
   const [yearId, setYearId] = useState<string>('');
-  const [classTeacherName, setClassTeacherName] = useState<string>('');
+  const [classTeacherId, setClassTeacherId] = useState('');
+  const [classTeacherName, setClassTeacherName] = useState('');
 
   // Scheduling mode (per school) + the weekday currently being edited (per_day mode).
   const [timetableMode, setTimetableMode] = useState<TimetableMode>('uniform');
@@ -467,8 +419,13 @@ export default function TimetableManagement() {
   const [assignTab, setAssignTab] = useState<'subject' | 'teacher'>('subject');
   const { width: windowWidth } = useWindowDimensions();
   const assignSplit = windowWidth >= 640;
-  const compactPeriodCol = windowWidth < 560;
-  const compactToolbar = windowWidth < 800;
+  // The admin navigation also occupies part of the window on web.
+  const [workspaceWidth, setWorkspaceWidth] = useState(windowWidth);
+  const docked = workspaceWidth >= 840;
+  const gridWidth = workspaceWidth - (docked ? sidebarWidth + workspaceGutter : 0);
+  const compactPeriodCol = gridWidth < 560;
+  const compactToolbar = !docked || gridWidth < 800;
+  useEffect(() => { if (docked) setDirectoryOpen(false); }, [docked]);
 
   const [managePeriodsVisible, setManagePeriodsVisible] = useState(false);
   const [editedPeriods, setEditedPeriods] = useState<Period[]>([]);
@@ -484,6 +441,7 @@ export default function TimetableManagement() {
 
   const clearTimetableView = useCallback(() => {
     setClassSectionId(null);
+    setClassTeacherId('');
     setClassTeacherName('');
     setSlots([]);
     setLoadError(null);
@@ -506,17 +464,16 @@ export default function TimetableManagement() {
   const loadInitialData = async () => {
     setMetaLoading(true);
     try {
-      const [cls, sec, sub, st, allYears, pds, cfg] = await Promise.all([
+      const [cls, sec, sub, allYears, pds, cfg] = await Promise.all([
         ClassService.getClasses(),
         ClassService.getSections(),
         ResultService.getSubjects(),
-        TimetableService.getTeacherOptions(),
         ClassService.getAcademicYears() as Promise<(AcademicYear & { is_current?: boolean })[]>,
         TimetableService.getPeriods(),
         TimetableService.getConfig().catch(() => ({ timetable_mode: 'uniform' as TimetableMode })),
       ]);
       setClasses(cls); setSections(sec); setSubjects(sub);
-      setStaff(st); setPeriods(pds);
+      setPeriods(pds);
       setTimetableMode(cfg.timetable_mode === 'per_day' ? 'per_day' : 'uniform');
       viewDayRef.current = cfg.timetable_mode === 'per_day' ? selectedDay : undefined;
       setAcademicYears(allYears);
@@ -558,6 +515,7 @@ export default function TimetableManagement() {
   // different params instead of being remounted by the navigator.
   useEffect(() => {
     if (metaLoading || firstRouteParam(routeParams.focusAssignment) !== '1') return;
+    showTeacher('');
     const requestedClassId = firstRouteParam(routeParams.classId);
     const requestedSectionId = firstRouteParam(routeParams.sectionId);
     const requestedYearId = firstRouteParam(routeParams.academicYearId);
@@ -572,9 +530,11 @@ export default function TimetableManagement() {
     }
   }, [
     routeParams.focusAssignment,
+    routeParams.focusToken,
     routeParams.classId,
     routeParams.sectionId,
     routeParams.academicYearId,
+    showTeacher,
     metaLoading,
     classes,
     sections,
@@ -587,39 +547,26 @@ export default function TimetableManagement() {
     setActiveSlotData(null);
   }, [selectedClassId, selectedSectionId, yearId]);
 
-  // Load timetable for the active class + section + year (ignore stale in-flight responses)
+  // Resolve section and day together. A teacher shortcut can change both at once.
   useEffect(() => {
-    if (!selectedClassId || !selectedSectionId || !yearId) {
-      clearTimetableView();
+    const seq = ++loadSeqRef.current;
+    clearTimetableView();
+    if (viewedTeacherId || !selectedClassId || !selectedSectionId || !yearId) {
       setSlotsLoading(false);
       return;
     }
-
-    const seq = ++loadSeqRef.current;
-    clearTimetableView();
     setSlotsLoading(true);
-
     (async () => {
       try {
-        let mappings = mappingsByYearRef.current.get(yearId);
-        if (!mappings) {
-          mappings = await ClassService.getClassSections(yearId);
-          mappingsByYearRef.current.set(yearId, mappings);
-        }
+        const mappings = await loadMappings(yearId);
         if (seq !== loadSeqRef.current) return;
-
         const match = mappings.find(
           (m) => m.class_id === selectedClassId && m.section_id === selectedSectionId
         );
 
-        if (!match) {
-          if (seq !== loadSeqRef.current) return;
-          return;
-        }
-
-        if (seq !== loadSeqRef.current) return;
-
+        if (!match) return;
         setClassSectionId(match.id);
+        setClassTeacherId(match.class_teacher_id || '');
         setClassTeacherName(match.class_teacher_name || '');
 
         const data = await TimetableService.getClassSlots(match.id, yearId, { fresh: true, dayOfWeek: viewDayRef.current });
@@ -637,7 +584,7 @@ export default function TimetableManagement() {
         }
       }
     })();
-  }, [selectedClassId, selectedSectionId, yearId, clearTimetableView, academicYears, refresh]);
+  }, [selectedClassId, selectedSectionId, yearId, selectedDay, viewedTeacherId, clearTimetableView, loadMappings, refresh]);
 
   const reloadSlotsForCurrentSelection = useCallback(async (csId?: string, yId?: string) => {
     const sectionId = csId ?? classSectionId;
@@ -657,18 +604,6 @@ export default function TimetableManagement() {
       throw error;
     }
   }, [classSectionId, yearId]);
-
-  // Per-day mode: reload the grid when the admin switches the weekday tab.
-  useEffect(() => {
-    if (timetableMode !== 'per_day') return;
-    if (!classSectionId || !yearId) return;
-    const seq = ++loadSeqRef.current;
-    setSlotsLoading(true);
-    reloadSlotsForCurrentSelection(classSectionId, yearId).catch(() => {}).finally(() => {
-      if (seq === loadSeqRef.current) setSlotsLoading(false);
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedDay]);
 
   // Apply a scheduling-mode change via the backend, then refresh the grid.
   const applyModeChange = useCallback(
@@ -733,15 +668,14 @@ export default function TimetableManagement() {
     setStartTime(existing?.start_time || periodDef?.start_time || '09:00:00');
     setEndTime(existing?.end_time || periodDef?.end_time || '10:00:00');
     setSelectedSubjectId(existing?.subject_id || options?.subjectId || '');
-    if (periodNumber === 1 && !existing && classTeacherName && !options?.openTeacher) {
-      const ct = staff.find(s => (s.display_name || s.first_name || '') === classTeacherName);
-      setSelectedTeacherId(ct?.id || '');
+    if (periodNumber === 1 && !existing && classTeacherId && !options?.openTeacher) {
+      setSelectedTeacherId(classTeacherId);
     } else { setSelectedTeacherId(existing?.teacher_id || ''); }
     setSubjectQuery('');
     setTeacherQuery('');
     setAssignTab(options?.openTeacher ? 'teacher' : 'subject');
     setModalVisible(true);
-  }, [classSectionId, slots, periods, classTeacherName, staff]);
+  }, [classSectionId, slots, periods, classTeacherId]);
 
   // Exam readiness links arrive with a class, section and subject. Once that
   // timetable is loaded, prefer the matching subject slot when it has no
@@ -904,7 +838,9 @@ export default function TimetableManagement() {
         activeSlotData.period === 1 && (timetableMode !== 'per_day' || selectedDay === 'monday');
       if (isClassTeacherSlot) {
         const t = staff.find(s => s.id === selectedTeacherId);
-        setClassTeacherName(t ? (t.display_name || t.first_name || '') : '');
+        mappingsByYearRef.current.delete(yId);
+        setClassTeacherId(selectedTeacherId);
+        setClassTeacherName(t ? teacherName(t) : '');
       }
       await reloadSlotsForCurrentSelection(csId, yId);
     } catch (error: any) {
@@ -935,6 +871,8 @@ export default function TimetableManagement() {
       await TimetableService.deleteSlot(existing.id);
       // Mirror the backend: removing the Monday Period-1 slot vacates the class teacher.
       if (periodNum === 1 && (timetableMode !== 'per_day' || selectedDay === 'monday')) {
+        mappingsByYearRef.current.delete(yearId);
+        setClassTeacherId('');
         setClassTeacherName('');
       }
       await reloadSlotsForCurrentSelection(classSectionId, yearId);
@@ -1221,6 +1159,7 @@ export default function TimetableManagement() {
   const renderSlotRow = (period: Period, slot: TimetableSlot | undefined, index: number, sortedPeriods: Period[]) => {
     const isFilled = !!slot;
     const isLive = livePeriodId === period.id;
+    const isTeacherPeriod = returnTeacher && slot?.teacher_id === returnTeacher.id;
     const isBreak = period.is_break || isBreakPeriod(period.name);
     const isBlocked = !classSectionId;
     const teachingNum = isBreak ? null : getTeachingPeriodNumber(sortedPeriods, index);
@@ -1231,6 +1170,7 @@ export default function TimetableManagement() {
       <AnimatedRow key={period.id} delay={index * 28}>
         <View style={[
           styles.rowCard,
+          isTeacherPeriod && styles.teacherPeriod,
           isLive && styles.rowCardLive,
           isBlocked && styles.rowCardBlocked,
         ]}>
@@ -1405,7 +1345,7 @@ export default function TimetableManagement() {
   const selectedSubject = subjects.find(s => s.id === selectedSubjectId);
   const selectedTeacher = staff.find(s => s.id === selectedTeacherId);
   const selectedTeacherName = selectedTeacher
-    ? (selectedTeacher.display_name || selectedTeacher.first_name || selectedTeacher.staff_code || '')
+    ? teacherName(selectedTeacher)
     : '';
   const isPeriod1ClassTeacherSlot =
     activeSlotData?.period === 1 && (timetableMode !== 'per_day' || selectedDay === 'monday');
@@ -1419,26 +1359,50 @@ export default function TimetableManagement() {
     );
   }, [subjects, subjectQuery]);
 
-  const filteredStaff = useMemo(() => {
-    const q = teacherQuery.trim().toLowerCase();
-    if (!q) return staff;
-    return staff.filter(st => {
-      const name = [st.display_name, st.first_name, st.last_name, st.staff_code].filter(Boolean).join(' ').toLowerCase();
-      return name.includes(q);
-    });
-  }, [staff, teacherQuery]);
+  const filteredStaff = useMemo(() => searchTeachers(staff, teacherQuery), [staff, teacherQuery]);
+
+  const openTeacherClass = (section: ClassSection, day?: DayOfWeek) => {
+    setSelectedClassId(section.class_id);
+    setSelectedSectionId(section.section_id);
+    if (day && timetableMode === 'per_day') setSelectedDay(day);
+    setOpenOnly(false);
+    setReturnTeacherId(viewedTeacherId);
+    setViewedTeacherId('');
+  };
 
   const refreshTimetable = () => {
     if (metaLoading || slotsLoading || modeSwitching) return;
     mappingsByYearRef.current.delete(yearId);
-    if (!yearId) { setLoadError(null); loadInitialData(); }
-    else setRefresh(n => n + 1);
+    if (!yearId) {
+      setLoadError(null);
+      refreshDirectory();
+      loadInitialData();
+    } else {
+      setRefresh(n => n + 1);
+    }
   };
 
   const closeAssignModal = () => {
     if (slotSaving) return;
     setModalVisible(false);
   };
+
+  const yearPicker = (
+    <PremiumSelect label="Year" icon="calendar-outline" value={yearId} options={yearOptions}
+      onChange={id => { setReturnTeacherId(''); setYearId(id); }} c={c} styles={styles} compact={compactToolbar} wide />
+  );
+  const teacherButton = !docked && (
+    <TouchableOpacity
+      accessibilityRole="button"
+      accessibilityLabel="Browse teachers"
+      accessibilityState={{ expanded: directoryOpen }}
+      style={[styles.timingsButton, styles.teachersButton, !viewedTeacher && { flex: 1 }]}
+      onPress={() => setDirectoryOpen(true)}
+    >
+      <Ionicons name="people-outline" size={18} color={c.accentText} />
+      <Text style={styles.assigned}>Teachers</Text>
+    </TouchableOpacity>
+  );
 
   // ─── Render ───────────────────────────────────────────────────────────────────
   return (
@@ -1468,250 +1432,307 @@ export default function TimetableManagement() {
         />
       )}
 
-      <TourScrollView
-        style={styles.gridContainer}
-        contentContainerStyle={styles.gridScrollContent}
-        showsVerticalScrollIndicator={false}
-      >
-        <View style={styles.gridInner}>
-          <TourTarget id="screen.admin-timetable.workspace" native>
-            <View style={styles.contextBarOuter}>
-              <View
-                style={[
-                  styles.filterToolbar,
-                  compactToolbar && { flexDirection: 'column', alignItems: 'stretch' },
-                ]}
-              >
-                <View style={styles.filterToolbarRow}>
-                  <PremiumSelect
-                    label="Year"
-                    icon="calendar-outline"
-                    value={yearId}
-                    options={yearOptions}
-                    onChange={setYearId}
-                    c={c}
-                    styles={styles}
-                    wide
-                  />
-                  <PremiumSelect
-                    label="Class"
-                    icon="school-outline"
-                    value={selectedClassId}
-                    options={classOptions}
-                    onChange={setSelectedClassId}
-                    c={c}
-                    styles={styles}
-                  />
-                  <PremiumSelect
-                    label="Section"
-                    icon="grid-outline"
-                    value={selectedSectionId}
-                    options={sectionOptions}
-                    onChange={setSelectedSectionId}
-                    c={c}
-                    styles={styles}
-                  />
-                </View>
-                <View style={styles.actionRow}>
-                  <TouchableOpacity
-                    accessibilityRole="button"
-                    accessibilityState={{ expanded: settingsOpen }}
-                    style={[styles.timingsButton, compactToolbar && { flex: 1 }]}
-                    onPress={() => setSettingsOpen((v) => !v)}
-                  >
-                    <Ionicons name="options-outline" size={18} color={c.textSecondary} />
-                    <Text style={styles.settingsLabel}>{compactPeriodCol ? 'Settings' : 'School settings'}</Text>
-                    <Ionicons
-                      name={settingsOpen ? 'chevron-up' : 'chevron-down'}
-                      size={14}
-                      color={c.textSecondary}
-                    />
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    accessibilityRole="button"
-                    accessibilityLabel="Export timetable to Excel"
-                    disabled={!yearId || modeSwitching || metaLoading}
-                    onPress={() => setShowExport(true)}
-                    style={[
-                      styles.exportButton,
-                      compactToolbar && { flex: 1 },
-                      (!yearId || modeSwitching || metaLoading) && { opacity: 0.4 },
-                    ]}
-                  >
-                    <Ionicons name="download-outline" size={18} color={c.onAccent} />
-                    <Text style={styles.exportLabel}>Export Excel</Text>
-                  </TouchableOpacity>
-                </View>
-              </View>
-              {settingsOpen && (
-                <View style={styles.schoolPanel}>
-                  <Text style={styles.settingsLabel}>School-wide settings</Text>
-                  <Text style={styles.description}>Changes here affect all classes and sections.</Text>
-                  <View style={styles.actionRow}>
-                    <PremiumSelect
-                      label="Schedule"
-                      icon="repeat-outline"
-                      value={timetableMode}
-                      options={modeOptions}
-                      onChange={(id) => handleToggleMode(id as TimetableMode)}
-                      c={c}
-                      styles={styles}
-                      disabled={modeSwitching}
-                    />
+      <View style={styles.workspace} onLayout={event => setWorkspaceWidth(event.nativeEvent.layout.width)}>
+        <TourScrollView
+          key={viewedTeacherId || 'class'}
+          style={styles.gridContainer}
+          contentContainerStyle={styles.gridScrollContent}
+          showsVerticalScrollIndicator={false}
+        >
+          <View style={styles.gridInner}>
+            {viewedTeacher ? (
+              <>
+                <TourTarget id="screen.admin-timetable.workspace" native>
+                  <View style={[styles.actionRow, styles.teacherToolbar]}>
                     <TouchableOpacity
                       accessibilityRole="button"
-                      onPress={openManagePeriods}
+                      accessibilityLabel="Back to class timetable"
+                      onPress={() => showTeacher('')}
                       style={styles.timingsButton}
                     >
-                      <Ionicons name="time-outline" size={16} color={c.accentText} />
-                      <Text style={styles.settingsLabel}>Edit timings</Text>
+                      <Ionicons name="arrow-back" size={18} color={c.textPrimary} />
+                      <Text style={styles.settingsLabel}>{compactPeriodCol ? 'Class' : 'Class timetable'}</Text>
                     </TouchableOpacity>
+                    <View style={styles.teacherYear}>{yearPicker}</View>
+                    {teacherButton}
                   </View>
-                </View>
-              )}
-            </View>
-          </TourTarget>
+                </TourTarget>
+                <TeacherSchedule
+                  key={`${yearId}:${refresh}`}
+                  teacher={viewedTeacher}
+                  yearId={yearId}
+                  year={selectedYearObj?.code || yearId}
+                  mode={timetableMode}
+                  compact={gridWidth < 620}
+                  c={c}
+                  loadMappings={loadMappings}
+                  retry={refreshTimetable}
+                  openClass={openTeacherClass}
+                />
+              </>
+            ) : (
+              <>
+                <TourTarget id="screen.admin-timetable.workspace" native>
+                  <View style={styles.contextBarOuter}>
+                    {returnTeacher && (
+                      <TouchableOpacity
+                        accessibilityRole="button"
+                        accessibilityLabel={`Back to ${teacherName(returnTeacher)}’s classes`}
+                        onPress={() => showTeacher(returnTeacher.id)}
+                        style={[styles.openFilter, { alignSelf: 'flex-start', maxWidth: '100%' }]}
+                      >
+                        <Ionicons name="arrow-back" size={17} color={c.accentText} />
+                        <Text style={[styles.assigned, { flexShrink: 1 }]} numberOfLines={1}>
+                          {teacherName(returnTeacher)}’s classes
+                        </Text>
+                      </TouchableOpacity>
+                    )}
+                    <View
+                      style={[
+                        styles.filterToolbar,
+                        compactToolbar && { flexDirection: 'column', alignItems: 'stretch' },
+                      ]}
+                    >
+                      <View style={styles.filterToolbarRow}>
+                        {yearPicker}
+                        <PremiumSelect
+                          label="Class"
+                          compact={compactToolbar}
+                          icon="school-outline"
+                          value={selectedClassId}
+                          options={classOptions}
+                          onChange={id => { setReturnTeacherId(''); setSelectedClassId(id); }}
+                          c={c}
+                          styles={styles}
+                        />
+                        <PremiumSelect
+                          label="Section"
+                          compact={compactToolbar}
+                          icon="grid-outline"
+                          value={selectedSectionId}
+                          options={sectionOptions}
+                          onChange={id => { setReturnTeacherId(''); setSelectedSectionId(id); }}
+                          c={c}
+                          styles={styles}
+                        />
+                      </View>
+                      <View style={styles.actionRow}>
+                        {teacherButton}
+                        <TouchableOpacity
+                          accessibilityRole="button"
+                          accessibilityLabel="School settings"
+                          accessibilityState={{ expanded: settingsOpen }}
+                          style={[styles.timingsButton, compactToolbar && gridWidth >= 470 && { flex: 1 }]}
+                          onPress={() => setSettingsOpen((v) => !v)}
+                        >
+                          <Ionicons name="options-outline" size={18} color={c.textSecondary} />
+                          {gridWidth >= 470 && <Text style={styles.settingsLabel}>{compactPeriodCol ? 'Settings' : 'School settings'}</Text>}
+                          {gridWidth >= 470 && <Ionicons
+                            name={settingsOpen ? 'chevron-up' : 'chevron-down'}
+                            size={14}
+                            color={c.textSecondary}
+                          />}
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          accessibilityRole="button"
+                          accessibilityLabel="Export timetable to Excel"
+                          disabled={!yearId || modeSwitching || metaLoading}
+                          onPress={() => setShowExport(true)}
+                          style={[
+                            styles.exportButton,
+                            compactToolbar && { flex: 1 },
+                            (!yearId || modeSwitching || metaLoading) && { opacity: 0.4 },
+                          ]}
+                        >
+                          <Ionicons name="download-outline" size={18} color={c.onAccent} />
+                          <Text style={styles.exportLabel}>{gridWidth < 390 ? 'Export' : 'Export Excel'}</Text>
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+                    {settingsOpen && (
+                      <View style={styles.schoolPanel}>
+                        <Text style={styles.settingsLabel}>School-wide settings</Text>
+                        <Text style={styles.description}>Changes here affect all classes and sections.</Text>
+                        <View style={styles.actionRow}>
+                          <PremiumSelect
+                            label="Schedule"
+                            compact={compactToolbar}
+                            icon="repeat-outline"
+                            value={timetableMode}
+                            options={modeOptions}
+                            onChange={(id) => handleToggleMode(id as TimetableMode)}
+                            c={c}
+                            styles={styles}
+                            disabled={modeSwitching}
+                          />
+                          <TouchableOpacity
+                            accessibilityRole="button"
+                            onPress={openManagePeriods}
+                            style={styles.timingsButton}
+                          >
+                            <Ionicons name="time-outline" size={16} color={c.accentText} />
+                            <Text style={styles.settingsLabel}>Edit timings</Text>
+                          </TouchableOpacity>
+                        </View>
+                      </View>
+                    )}
+                  </View>
+                </TourTarget>
 
-          <View style={[styles.overview, windowWidth < 360 && { padding: 10 }]}>
-            <View style={styles.actionRow}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.heading}>{contextLabel}</Text>
-                {!!classTeacherName && <Text style={styles.description}>Class teacher · {classTeacherName}</Text>}
-              </View>
-              {classSectionId && !slotsLoading && !loadError && totalCount > 0 && (
-                <View style={{ gap: 6 }}>
-                  <Text style={styles.assigned}>
-                    {filledCount} of {totalCount} assigned
-                  </Text>
-                  <View style={styles.progressTrack}>
-                    <AnimatedProgress pct={fillPct} isDone={isDone} c={c} />
+                <View style={[styles.overview, windowWidth < 360 && { padding: 10 }]}>
+                  <View style={styles.actionRow}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.heading}>{contextLabel}</Text>
+                      {!!classTeacherName && <Text style={styles.description}>Class teacher · {classTeacherName}</Text>}
+                    </View>
+                    {classSectionId && !slotsLoading && !loadError && totalCount > 0 && (
+                      <View style={{ gap: 6 }}>
+                        <Text style={styles.assigned}>
+                          {filledCount} of {totalCount} assigned
+                        </Text>
+                        <View style={styles.progressTrack}>
+                          <AnimatedProgress pct={fillPct} isDone={isDone} c={c} />
+                        </View>
+                      </View>
+                    )}
                   </View>
-                </View>
-              )}
-            </View>
-            {timetableMode === 'per_day' && (
-              <View style={styles.weekdays}>
-                {TIMETABLE_DAYS.map((day) => (
-                  <TouchableOpacity
-                    key={day}
-                    accessibilityRole="tab"
-                    accessibilityState={{ selected: day === selectedDay }}
-                    disabled={modeSwitching}
-                    onPress={() => setSelectedDay(day)}
-                    style={[styles.weekday, day === selectedDay && { backgroundColor: c.accent }]}
-                  >
-                    <Text style={{ color: day === selectedDay ? c.onAccent : c.textSecondary, fontWeight: '700' }}>
-                      {TIMETABLE_DAY_LABELS[day]}
-                    </Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-            )}
-          </View>
-
-          {metaLoading || periodsLoading ? (
-            <View style={{ paddingVertical: 56, alignItems: 'center' }}>
-              <LogoLoader size={48} color={c.accent} />
-              <Text style={styles.loaderText}>Loading schedule…</Text>
-            </View>
-          ) : slotsLoading ? (
-            <View style={{ paddingVertical: 56, alignItems: 'center' }}>
-              <LogoLoader size={48} color={c.accent} />
-              <Text style={styles.loaderText}>Loading class timetable…</Text>
-            </View>
-          ) : loadError ? (
-            <View style={styles.emptyState}>
-              <View style={[styles.emptyIconWrap, styles.emptyIconWrapError]}>
-                <Ionicons name="alert-circle-outline" size={28} color={c.danger} />
-              </View>
-              <Text style={styles.emptyTitle}>Could not load timetable</Text>
-              <Text style={styles.emptySubtitle}>{loadError}</Text>
-              <TouchableOpacity style={styles.timingsButton} onPress={refreshTimetable}>
-                <Text style={{ color: c.accentText, fontWeight: '600' }}>Retry</Text>
-              </TouchableOpacity>
-            </View>
-          ) : periods.length === 0 ? (
-            <View style={styles.emptyState}>
-              <View style={styles.emptyIconWrap}>
-                <Ionicons name="calendar-outline" size={28} color={c.accentMutedIcon} />
-              </View>
-              <Text style={styles.emptyTitle}>No periods yet</Text>
-              <Text style={styles.emptySubtitle}>
-                {yearId && selectedClassId && selectedSectionId && !classSectionId
-                  ? 'Open Settings to edit school timings, then create a class–section mapping in Academic Structure so you can assign subjects.'
-                  : 'Add your first period below, or open Settings to set the full school day at once.'}
-              </Text>
-            </View>
-          ) : (
-            <>
-              {/* ── Mapping callout (one place — rows stay quiet when blocked) ── */}
-              {!classSectionId && yearId && selectedClassId && selectedSectionId ? (
-                <View style={styles.mappingBanner}>
-                  <View style={styles.mappingBannerIcon}>
-                    <Ionicons name="git-branch-outline" size={16} color={c.warning} />
-                  </View>
-                  <View style={{ flex: 1, minWidth: 0 }}>
-                    <Text style={styles.mappingBannerTitle}>Link this class to assign subjects</Text>
-                    <Text style={styles.mappingBannerSub}>
-                      Period timings below apply school-wide. Open Academic Structure and create a class–section
-                      mapping for {contextLabel} to unlock subject assignment.
-                    </Text>
-                  </View>
-                </View>
-              ) : null}
-
-              <View style={styles.dayHeader}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.dayTitle}>{dayTitle}</Text>
-                  {daySpan && (
-                    <Text style={styles.description}>
-                      {fmt(daySpan.start)} – {fmt(daySpan.end)}
-                    </Text>
+                  {timetableMode === 'per_day' && (
+                    <View style={styles.weekdays}>
+                      {TIMETABLE_DAYS.map((day) => (
+                        <TouchableOpacity
+                          key={day}
+                          accessibilityRole="tab"
+                          accessibilityState={{ selected: day === selectedDay }}
+                          disabled={modeSwitching}
+                          onPress={() => setSelectedDay(day)}
+                          style={[styles.weekday, day === selectedDay && { backgroundColor: c.accent }]}
+                        >
+                          <Text style={{ color: day === selectedDay ? c.onAccent : c.textSecondary, fontWeight: '700' }}>
+                            {TIMETABLE_DAY_LABELS[day]}
+                          </Text>
+                        </TouchableOpacity>
+                      ))}
+                    </View>
                   )}
                 </View>
-                {!!classSectionId && openCount > 0 && (
+
+                {metaLoading || periodsLoading ? (
+                  <View style={{ paddingVertical: 56, alignItems: 'center' }}>
+                    <LogoLoader size={48} color={c.accent} />
+                    <Text style={styles.loaderText}>Loading schedule…</Text>
+                  </View>
+                ) : slotsLoading ? (
+                  <View style={{ paddingVertical: 56, alignItems: 'center' }}>
+                    <LogoLoader size={48} color={c.accent} />
+                    <Text style={styles.loaderText}>Loading class timetable…</Text>
+                  </View>
+                ) : loadError ? (
+                  <View style={styles.emptyState}>
+                    <View style={[styles.emptyIconWrap, styles.emptyIconWrapError]}>
+                      <Ionicons name="alert-circle-outline" size={28} color={c.danger} />
+                    </View>
+                    <Text style={styles.emptyTitle}>Could not load timetable</Text>
+                    <Text style={styles.emptySubtitle}>{loadError}</Text>
+                    <TouchableOpacity style={styles.timingsButton} onPress={refreshTimetable}>
+                      <Text style={{ color: c.accentText, fontWeight: '600' }}>Retry</Text>
+                    </TouchableOpacity>
+                  </View>
+                ) : periods.length === 0 ? (
+                  <View style={styles.emptyState}>
+                    <View style={styles.emptyIconWrap}>
+                      <Ionicons name="calendar-outline" size={28} color={c.accentMutedIcon} />
+                    </View>
+                    <Text style={styles.emptyTitle}>No periods yet</Text>
+                    <Text style={styles.emptySubtitle}>
+                      {yearId && selectedClassId && selectedSectionId && !classSectionId
+                        ? 'Open Settings to edit school timings, then create a class–section mapping in Academic Structure so you can assign subjects.'
+                        : 'Add your first period below, or open Settings to set the full school day at once.'}
+                    </Text>
+                  </View>
+                ) : (
+                  <>
+                    {/* ── Mapping callout (one place — rows stay quiet when blocked) ── */}
+                    {!classSectionId && yearId && selectedClassId && selectedSectionId ? (
+                      <View style={styles.mappingBanner}>
+                        <View style={styles.mappingBannerIcon}>
+                          <Ionicons name="git-branch-outline" size={16} color={c.warning} />
+                        </View>
+                        <View style={{ flex: 1, minWidth: 0 }}>
+                          <Text style={styles.mappingBannerTitle}>Link this class to assign subjects</Text>
+                          <Text style={styles.mappingBannerSub}>
+                            Period timings below apply school-wide. Open Academic Structure and create a class–section
+                            mapping for {contextLabel} to unlock subject assignment.
+                          </Text>
+                        </View>
+                      </View>
+                    ) : null}
+
+                    <View style={styles.dayHeader}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.dayTitle}>{dayTitle}</Text>
+                        {daySpan && (
+                          <Text style={styles.description}>
+                            {fmt(daySpan.start)} – {fmt(daySpan.end)}
+                          </Text>
+                        )}
+                      </View>
+                      {!!classSectionId && openCount > 0 && (
+                        <TouchableOpacity
+                          style={[styles.openFilter, showingOpen && { backgroundColor: c.accentSoft }]}
+                          accessibilityRole="button"
+                          accessibilityState={{ selected: showingOpen }}
+                          onPress={() => setOpenOnly((v) => !v)}
+                        >
+                          <Ionicons
+                            name={showingOpen ? 'list-outline' : 'filter-outline'}
+                            size={16}
+                            color={c.accentText}
+                          />
+                          <Text style={styles.assigned}>{showingOpen ? 'Show all' : `Show ${openCount} open`}</Text>
+                        </TouchableOpacity>
+                      )}
+                    </View>
+                    {renderTableRows()}
+                  </>
+                )}
+
+                {!showingOpen && !loadError && !metaLoading && !periodsLoading && (
                   <TouchableOpacity
-                    style={[styles.openFilter, showingOpen && { backgroundColor: c.accentSoft }]}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected: showingOpen }}
-                    onPress={() => setOpenOnly((v) => !v)}
+                    style={styles.addPeriodBtn}
+                    activeOpacity={0.7}
+                    onPress={() => {
+                      setNewPeriodName('');
+                      setNewPeriodStart('');
+                      setNewPeriodEnd('');
+                      setNewPeriodIsBreak(false);
+                      setCreatePeriodVisible(true);
+                    }}
                   >
-                    <Ionicons
-                      name={showingOpen ? 'list-outline' : 'filter-outline'}
-                      size={16}
-                      color={c.accentText}
-                    />
-                    <Text style={styles.assigned}>{showingOpen ? 'Show all' : `Show ${openCount} open`}</Text>
+                    <Ionicons name="add-circle" size={18} color={c.accent} />
+                    <View>
+                      <Text style={styles.addPeriodBtnTitle}>Add period or break</Text>
+                      <Text style={styles.addPeriodBtnHint}>Applies to all classes</Text>
+                    </View>
                   </TouchableOpacity>
                 )}
-              </View>
-              {renderTableRows()}
-            </>
-          )}
-
-          {!showingOpen && !loadError && !metaLoading && !periodsLoading && (
-            <TouchableOpacity
-              style={styles.addPeriodBtn}
-              activeOpacity={0.7}
-              onPress={() => {
-                setNewPeriodName('');
-                setNewPeriodStart('');
-                setNewPeriodEnd('');
-                setNewPeriodIsBreak(false);
-                setCreatePeriodVisible(true);
-              }}
-            >
-              <Ionicons name="add-circle" size={18} color={c.accent} />
-              <View>
-                <Text style={styles.addPeriodBtnTitle}>Add period or break</Text>
-                <Text style={styles.addPeriodBtnHint}>Applies to all classes</Text>
-              </View>
-            </TouchableOpacity>
-          )}
-
-          <View style={{ height: 100 }} />
-        </View>
-      </TourScrollView>
+              </>
+            )}
+            <View style={{ height: 100 }} />
+          </View>
+        </TourScrollView>
+        <TeacherSidebar
+          c={c}
+          staff={staff}
+          activeId={viewedTeacherId}
+          onSelect={showTeacher}
+          loading={staffState === 'loading'}
+          failed={staffState === 'failed'}
+          retry={refreshDirectory}
+          docked={docked}
+          open={directoryOpen}
+          close={closeDirectory}
+        />
+      </View>
 
       {/* ════════════════ MODAL: Switch to Uniform (destructive) ════════════════ */}
       <Modal
@@ -1793,7 +1814,9 @@ export default function TimetableManagement() {
                 <View style={styles.modalTitleGroup}>
                   <Text style={styles.modalTitle}>{existingActiveSlot ? 'Edit assignment' : 'Assign slot'}</Text>
                   <View style={styles.modalBadge}>
-                    <Text style={styles.modalBadgeText}>P{activeSlotData?.period}</Text>
+                    <Text style={styles.modalBadgeText}>
+                      P{activePeriodDef ? getTeachingPeriodNumber(periods, periods.indexOf(activePeriodDef)) : activeSlotData?.period}
+                    </Text>
                   </View>
                 </View>
                 <Text style={styles.assignMeta} numberOfLines={1}>
@@ -1988,13 +2011,21 @@ export default function TimetableManagement() {
                           ) : null}
                         </View>
                       </TouchableOpacity>
-                      {filteredStaff.length === 0 ? (
-                        <Text style={styles.selectEmpty}>No teachers match “{teacherQuery}”</Text>
+                      {staffState === 'failed' ? (
+                        <TouchableOpacity accessibilityRole="button" onPress={refreshDirectory} style={styles.timingsButton}>
+                          <Text style={styles.assigned}>Retry loading teachers</Text>
+                        </TouchableOpacity>
+                      ) : staffState === 'loading' ? (
+                        <Text style={styles.selectEmpty}>Loading teachers…</Text>
+                      ) : filteredStaff.length === 0 ? (
+                        <Text style={styles.selectEmpty}>
+                          {teacherQuery ? `No teachers match “${teacherQuery}”` : 'No teachers available'}
+                        </Text>
                       ) : (
                         filteredStaff.map((st) => {
-                          const name = st.display_name || st.first_name || st.staff_code || 'Staff';
+                          const name = teacherName(st);
                           const active = selectedTeacherId === st.id;
-                          const isCT = !!(classTeacherName && name === classTeacherName);
+                          const isCT = st.id === classTeacherId;
                           return (
                             <TouchableOpacity
                               key={st.id}
@@ -2014,7 +2045,9 @@ export default function TimetableManagement() {
                                 >
                                   {name}
                                 </Text>
-                                {isCT ? <Text style={styles.selectItemSub}>Current class teacher</Text> : null}
+                                <Text style={styles.selectItemSub}>
+                                  {[st.staff_code, isCT && 'Current class teacher'].filter(Boolean).join(' · ')}
+                                </Text>
                               </View>
                               {isPeriod1ClassTeacherSlot && active ? (
                                 <View style={styles.ctMiniBadge}>
@@ -2480,6 +2513,10 @@ const getStyles = (c: Tokens) =>
       flex: 1,
       backgroundColor: c.surfaceSunken,
     },
+    workspace: { flex: 1, minHeight: 0, flexDirection: 'row', width: '100%', maxWidth: 960 + sidebarWidth + workspaceGutter, alignSelf: 'center' },
+    teachersButton: { backgroundColor: c.accentSoft, borderColor: c.accentSoftBorder },
+    teacherToolbar: { marginBottom: 14 },
+    teacherYear: { flex: 1, flexDirection: 'row', maxWidth: 200 },
     contextBarOuter: { gap: 12, marginBottom: 14 },
     filterToolbar: { flexDirection: 'row', alignItems: 'center', gap: 12 },
     filterToolbarRow: { flexDirection: 'row', flexGrow: 1, flexShrink: 1, minWidth: 0, gap: 8 },
@@ -2501,7 +2538,7 @@ const getStyles = (c: Tokens) =>
     weekday: { flex: 1, alignItems: 'center', justifyContent: 'center', minHeight: 44, borderRadius: 11 },
     settingsLabel: { color: c.textPrimary, fontSize: 14, fontWeight: '600' },
     timingsButton: {
-      flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 6, minHeight: 50, borderWidth: 1,
+      flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 6, minWidth: 44, minHeight: 50, borderWidth: 1,
       borderColor: c.border, backgroundColor: c.surface, paddingHorizontal: 10, borderRadius: 14,
     },
     ddTrigger: {
@@ -3075,7 +3112,7 @@ const getStyles = (c: Tokens) =>
       flex: 1,
     },
     gridScrollContent: { paddingTop: 16, alignItems: 'center' },
-    gridInner: { width: '100%', maxWidth: 960, paddingHorizontal: 14 },
+    gridInner: { width: '100%', maxWidth: 960, paddingHorizontal: workspaceGutter },
     loaderText: { marginTop: 12, fontSize: 13, color: c.textMuted },
 
     // Row Card
@@ -3090,6 +3127,7 @@ const getStyles = (c: Tokens) =>
       minHeight: 64,
       ...cardShadow(c),
     },
+    teacherPeriod: { backgroundColor: c.accentSoft, borderColor: c.accentSoftBorder },
     rowCardLive: {
       borderColor: c.accent,
       borderWidth: 1.5,

@@ -88,6 +88,11 @@ export interface TimetableTeacher {
     display_name?: string;
 }
 
+export interface TeacherAssignments {
+    slots: (Pick<TimetableSlot, 'subject_id' | 'subject_name' | 'day_of_week' | 'period_number' | 'start_time' | 'end_time'> & { class_section_id: string })[];
+    subjects: { class_section_id: string; subject_id: string; subject_name: string }[];
+}
+
 export const TimetableService = {
     // ── Scheduling mode (per school) ────────────────────────────────────
     getConfig: async (): Promise<TimetableConfig> => {
@@ -150,8 +155,18 @@ export const TimetableService = {
         });
     },
 
-    getTeacherOptions: async (): Promise<TimetableTeacher[]> => {
-        return api.get<TimetableTeacher[]>('/timetable/teacher-options');
+    getTeacherAssignments: async (academicYearId: string, staffId: string): Promise<TeacherAssignments> => {
+        const result = await api.get<TeacherAssignments | TeacherAssignments['slots']>(
+            '/timetable/teacher-timetable',
+            { academic_year_id: academicYearId, staff_id: staffId, include_assignments: '1' },
+            { silent: true },
+        );
+        // Older servers return only scheduled periods.
+        return Array.isArray(result) ? { slots: result, subjects: [] } : result;
+    },
+
+    getTeacherOptions: async (options?: { silent?: boolean }): Promise<TimetableTeacher[]> => {
+        return api.get<TimetableTeacher[]>('/timetable/teacher-options', undefined, options);
     },
 
     // ── Period structure ("format") ─────────────────────────────────────
