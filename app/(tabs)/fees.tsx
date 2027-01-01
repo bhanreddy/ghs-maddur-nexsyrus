@@ -6,10 +6,8 @@ import ScreenLayout from '../../src/components/ScreenLayout';
 import StudentHeader from '../../src/components/StudentHeader';
 import HtmlPreview from '../../src/components/HtmlPreview';
 import { StudentService } from '../../src/services/studentService';
-import { useStudentQuery } from '../../src/hooks/useStudentQuery';
-import type { Student } from '../../src/types/models';
 import { FeeService } from '../../src/services/feeService';
-import { StudentFee, FeeReceipt } from '../../src/types/models';
+import { StudentFee, FeeReceipt, FeeResponse } from '../../src/types/models';
 import { useAuth } from '../../src/hooks/useAuth';
 import * as Haptics from '@/src/utils/haptics';
 import { escapeHtml, shareHtmlAsPdf } from '../../src/utils/pdfGenerator';
@@ -21,70 +19,51 @@ import { t_field } from '../../src/utils/lang';
 import { alertCompat } from '../../src/utils/crossPlatformAlert';
 import { useFeatureGuard } from '../../src/hooks/useFeatures';
 import ParentFinesSection from '../../src/features/fines/ParentFinesSection';
+import ParentArrearsSection from '../../src/components/ParentArrearsSection';
+import { isStudentRole } from '../../src/utils/roleHelpers';
+
 export default function FeesScreen() {
+  const { user, role } = useAuth();
+  const contextId = user?.portalContexts?.activeContextId;
+  return <FeesContent key={`${user?.userId}:${contextId}:${role}`} />;
+}
+
+function FeesContent() {
   useFeatureGuard('nav.fees'); // deep-link guard: redirect Home if Fees is disabled
   const {
     theme,
     isDark
   } = useTheme();
   const styles = React.useMemo(() => getStyles(theme), [theme]);
-  const {
-    user
-  } = useAuth();
+  const { user, role } = useAuth();
+  const canLoadFees = !!user?.userId && isStudentRole(role);
   const { t } = useTranslation();
   const { width } = useWindowDimensions();
   const isWide = width >= 900;
   const isCompact = width < 520;
-  const roleCode = typeof user?.role === 'object' && user?.role !== null ? (user.role as { code: string }).code : user?.role;
-  const isStudent = roleCode === 'student';
   const [activeTab, setActiveTab] = useState<'breakdown' | 'history'>('breakdown');
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(canLoadFees);
   const [refreshing, setRefreshing] = useState(false);
-  const { data: profile, refetch: refetchProfile } = useStudentQuery<Student>(
-    '/students/profile/me',
-    'profile',
-    3 * 60 * 1000,
-    user?.userId,
-    { enabled: !!user?.userId && isStudent }
-  );
-  const [userProfile, setUserProfile] = useState<any>(null);
-  const [fees, setFees] = useState<StudentFee[]>([]);
+  const [feeData, setFeeData] = useState<FeeResponse | null>(null);
   const [receipts, setReceipts] = useState<FeeReceipt[]>([]);
   const [loadingReceipts, setLoadingReceipts] = useState(false);
-  const [summary, setSummary] = useState({
-    total_due: 0,
-    total_paid: 0,
-    balance: 0
-  });
+  const fees = feeData?.fees || [];
+  const arrears = feeData?.arrears || [];
+  const summary = feeData?.summary || { total_due: 0, total_paid: 0, balance: 0 };
   const [schoolSettings, setSchoolSettings] = useState<SchoolSettings | null>(null);
   const [previewVisible, setPreviewVisible] = useState(false);
   const [previewHtml, setPreviewHtml] = useState<string | null>(null);
   const [preparingPreview, setPreparingPreview] = useState(false);
   const [downloadingPreview, setDownloadingPreview] = useState(false);
   useEffect(() => {
-    const run = async () => {
-      if (!user?.userId || !isStudent || !profile?.id) {
-        setLoading(false);
-        return;
-      }
-      try {
-        setUserProfile(profile);
-        const feeData = await StudentService.getFees(profile.id);
-        setFees(feeData.fees || []);
-        setSummary(feeData.summary || {
-          total_due: 0,
-          total_paid: 0,
-          balance: 0
-        });
-      } catch {
-
-      } finally {
-        setLoading(false);
-        setRefreshing(false);
-      }
-    };
-    void run();
-  }, [user?.userId, isStudent, profile]);
+    if (!canLoadFees) return;
+    let cancelled = false;
+    StudentService.getFees('me')
+      .then((data) => { if (!cancelled) setFeeData(data); })
+      .catch(() => {})
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, [canLoadFees]);
   const loadSchoolSettings = async () => {
     try {
       const data = await SchoolSettingsService.getSettings();
@@ -100,27 +79,23 @@ export default function FeesScreen() {
     setRefreshing(true);
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     try {
-      const fresh = await refetchProfile();
-      const sid = fresh?.id ?? profile?.id;
-      if (sid) {
-        const feeData = await StudentService.getFees(sid);
-        setFees(feeData.fees || []);
-        setSummary(feeData.summary || { total_due: 0, total_paid: 0, balance: 0 });
-      }
+      if (!canLoadFees) return;
+      setFeeData(await StudentService.getFees('me'));
+      if (activeTab === 'history') await loadReceipts();
+    } catch {
+      alertCompat(t('fees', 'Fees'), t('failedToFetchFees', 'Could not load fees. Please try again.'));
     } finally {
       setRefreshing(false);
     }
   };
   const loadReceipts = async () => {
-    if (!userProfile?.id) return;
+    if (!feeData?.student_id) return;
     setLoadingReceipts(true);
     try {
-      const data = await FeeService.getReceipts({
-        student_id: userProfile.id
-      });
+      const data = await FeeService.getReceipts({ student_id: feeData.student_id });
       setReceipts(data || []);
     } catch {
-
+      setReceipts([]);
     } finally {
       setLoadingReceipts(false);
     }
@@ -417,6 +392,10 @@ export default function FeesScreen() {
                         <LogoLoader size={30} />
                     </View>
       }
+      {canLoadFees && !feeData && <Text style={styles.emptyText}>
+        {t('failedToFetchFees', 'Could not load fees. Please try again.')}
+      </Text>}
+      {feeData && <>
       {/* SUMMARY CARD */}
       <TourTarget id="student.fees.summary" native><View style={styles.summaryCard}>
         <View style={[styles.summaryRow, isCompact && styles.summaryRowCompact]}>
@@ -472,7 +451,8 @@ export default function FeesScreen() {
         </View>
       </View></TourTarget>
 
-      <ParentFinesSection studentId={userProfile?.id || profile?.id || 'me'} />
+      <ParentArrearsSection dues={arrears} />
+      <ParentFinesSection studentId={feeData.student_id || 'me'} />
 
       {/* TABS */}
       <View style={styles.tabContainer}>
@@ -497,7 +477,7 @@ export default function FeesScreen() {
 
       {/* CONTENT */}
       <TourTarget id="student.fees.content" native><View style={styles.contentSection}>
-        {activeTab === 'breakdown' ? fees.length === 0 ? <View style={styles.emptyState}><View style={styles.emptyIcon}><Ionicons name="receipt-outline" size={28} color={theme.colors.textMuted} /></View><Text style={styles.emptyTitle}>{t('noFeeRecordsFound', 'No fee records found')}</Text><Text style={styles.emptyText}>{t('noFeeRecordsHint', 'Assigned fees will appear here when they are available.')}</Text></View> : <View style={styles.cardGrid}>{fees.map((item) => <React.Fragment key={item.id}>{renderFeeItem({
+        {activeTab === 'breakdown' ? fees.length === 0 && arrears.length === 0 ? <View style={styles.emptyState}><View style={styles.emptyIcon}><Ionicons name="receipt-outline" size={28} color={theme.colors.textMuted} /></View><Text style={styles.emptyTitle}>{t('noFeeRecordsFound', 'No fee records found')}</Text><Text style={styles.emptyText}>{t('noFeeRecordsHint', 'Assigned fees will appear here when they are available.')}</Text></View> : <View style={styles.cardGrid}>{fees.map((item) => <React.Fragment key={item.id}>{renderFeeItem({
             item
           })}</React.Fragment>)}</View> : (/* RECEIPTS LIST */
         loadingReceipts ? <LogoLoader size={30} color="#4F46E5" style={{
@@ -525,6 +505,7 @@ export default function FeesScreen() {
             </View>;
         })}</View>)}
       </View></TourTarget>
+      </>}
       </View>
     </TourScrollView></TourTarget>
 

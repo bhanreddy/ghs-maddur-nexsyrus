@@ -217,6 +217,20 @@ export interface FeeSummary {
     };
 }
 
+export interface ArrearsDue {
+    readonly id: string;
+    readonly due_academic_year: string;
+    readonly original_amount: number;
+    readonly paid_amount: number;
+    readonly balance: number;
+    readonly payments?: readonly {
+        readonly id: string;
+        readonly amount: number;
+        readonly payment_method: string;
+        readonly paid_at: string;
+    }[];
+}
+
 /** Per fee-type balance line on a fee receipt */
 export interface StudentFeeDueLine {
     readonly student_fee_id?: string;
@@ -233,7 +247,7 @@ export interface StudentFeeDueLine {
 export interface FeeTransaction {
     readonly id: string;
     readonly student_fee_id?: string | null;
-    readonly transaction_source?: 'tuition' | 'transport';
+    readonly transaction_source?: 'tuition' | 'transport' | 'arrears';
     readonly can_delete?: boolean;
     readonly student_id?: string;
     readonly amount: number;
@@ -268,6 +282,7 @@ export interface FeeTransaction {
     readonly deletion_approval_id?: string | null;
     /** All assigned fee types and balances for this student */
     readonly fee_dues?: readonly StudentFeeDueLine[];
+    readonly arrears?: readonly ArrearsDue[];
 }
 
 export interface FeeStructure {
@@ -400,7 +415,9 @@ export interface FeeResponse {
         readonly father_mobile?: string;
         readonly parents?: Parent[];
     };
+    readonly student_id?: string;
     readonly summary: FeeSummary;
+    readonly arrears?: readonly ArrearsDue[];
     readonly fees: StudentFee[];
     readonly fines?: any[];
     readonly transport_due?: TransportDue | null;

@@ -4,9 +4,10 @@ import { Asset } from 'expo-asset';
 import * as FileSystem from 'expo-file-system/legacy';
 import { Platform } from 'react-native';
 import { Invoice } from '../types/invoices';
-import { FeeTransaction, Parent, StudentFeeDueLine, TransportDue } from '../types/models';
+import { ArrearsDue, FeeTransaction, Parent, StudentFeeDueLine, TransportDue } from '../types/models';
 import { SCHOOL_CONFIG, SCHOOL_RECOGNITION_LINE } from '../constants/schoolConfig';
 import { printElementToWindow } from './exportCertificate';
+import { FeeService } from '../services/feeService';
 
 /**
  * expo-print `printToFileAsync` / `printAsync` on web only call `window.print()` on the main
@@ -874,7 +875,6 @@ async function resolveReceiptNo(transaction: FeeTransaction): Promise<string> {
   const txId = transaction.id;
   if (txId) {
     try {
-      const { FeeService } = await import('../services/feeService');
       const looked = await FeeService.lookupReceiptNo(txId);
       if (looked) return looked;
     } catch {
@@ -898,97 +898,69 @@ function fatherFromParents(parents: Parent[] | undefined): { fatherName: string;
 
 async function resolveReceiptContext(transaction: FeeTransaction): Promise<{
   feeDues: StudentFeeDueLine[];
+  arrearsDues: StudentFeeDueLine[];
   fatherName: string;
   fatherMobile: string;
   receiptNo: string;
 }> {
-  const studentId =
-    transaction.student_id ||
-    (transaction as { studentId?: string }).studentId;
-  const fromTx = fatherFromTransaction(transaction);
-  let fatherName = fromTx.fatherName;
-  let fatherMobile = fromTx.fatherMobile;
-
-  const embedded = (transaction as FeeTransaction & { fee_dues?: unknown[] }).fee_dues;
-  if (Array.isArray(embedded) && embedded.length > 0) {
-    let feeDues = embedded.map((row) =>
-      normalizeFeeDueLine(row as unknown as Record<string, unknown>),
-    );
-    const embeddedTransport = feeDues.find((line) => isTransportFee(line.fee_type));
-    if ((!fatherName || !fatherMobile || !embeddedTransport?.stop_name) && studentId) {
-      try {
-        const { FeeService } = await import('../services/feeService');
-        const data = await FeeService.getStudentFees(studentId);
-        const transportLine = transportDueToReceiptLine(data.transport_due);
-        if (transportLine) {
-          feeDues = embeddedTransport
-            ? feeDues.map((line) =>
-                isTransportFee(line.fee_type)
-                  ? { ...line, stop_name: line.stop_name || transportLine.stop_name }
-                  : line,
-              )
-            : [...feeDues, transportLine];
-        }
-        fatherName = fatherName || (data.student?.father_name || '').trim();
-        fatherMobile = fatherMobile || (data.student?.father_mobile || '').trim();
-        if (!fatherName || !fatherMobile) {
-          const picked = fatherFromParents(data.student?.parents);
-          fatherName = fatherName || picked.fatherName;
-          fatherMobile = fatherMobile || picked.fatherMobile;
-        }
-      } catch {
-        /* keep transaction values */
+  const studentId = transaction.student_id || (transaction as { studentId?: string }).studentId;
+  let { fatherName, fatherMobile } = fatherFromTransaction(transaction);
+  let feeDues = (transaction.fee_dues || []).map((line) => normalizeFeeDueLine({ ...line }));
+  let arrears = transaction.arrears;
+  const embeddedTransport = feeDues.find((line) => isTransportFee(line.fee_type));
+  if (studentId && (!feeDues.length || !arrears || !fatherName || !fatherMobile || !embeddedTransport?.stop_name)) {
+    try {
+      const data = await FeeService.getStudentFees(studentId);
+      arrears ??= data.arrears;
+      if (!feeDues.length) {
+        feeDues = (data.fees || []).map((fee) => normalizeFeeDueLine({
+          ...fee, student_fee_id: fee.id,
+        }));
       }
-    }
-    const receiptNo = await resolveReceiptNo(transaction);
-    return { feeDues, fatherName, fatherMobile, receiptNo };
-  }
-
-  if (!studentId) {
-    const receiptNo = await resolveReceiptNo(transaction);
-    return { feeDues: [], fatherName, fatherMobile, receiptNo };
-  }
-
-  try {
-    const { FeeService } = await import('../services/feeService');
-    const data = await FeeService.getStudentFees(studentId);
-    const feeDues = (data.fees || []).map((f) =>
-      normalizeFeeDueLine({
-        student_fee_id: f.id,
-        fee_type: f.fee_type,
-        academic_year: (f as { academic_year?: string }).academic_year,
-        amount_due: f.amount_due,
-        amount_paid: f.amount_paid,
-        discount: f.discount,
-        status: f.status,
-      }),
-    );
-    const transportLine = transportDueToReceiptLine(data.transport_due);
-    if (transportLine) feeDues.push(transportLine);
-    fatherName = fatherName || (data.student?.father_name || '').trim();
-    fatherMobile = fatherMobile || (data.student?.father_mobile || '').trim();
-    if (!fatherName || !fatherMobile) {
-      const picked = fatherFromParents(data.student?.parents);
-      fatherName = fatherName || picked.fatherName;
-      fatherMobile = fatherMobile || picked.fatherMobile;
-    }
-    if (!fatherName || !fatherMobile) {
-      try {
+      const transportLine = transportDueToReceiptLine(data.transport_due);
+      if (transportLine) {
+        feeDues = embeddedTransport
+          ? feeDues.map((line) => line === embeddedTransport
+            ? { ...line, stop_name: line.stop_name || transportLine.stop_name }
+            : line)
+          : [...feeDues, transportLine];
+      }
+      const parent = fatherFromParents(data.student?.parents);
+      fatherName ||= (data.student?.father_name || '').trim() || parent.fatherName;
+      fatherMobile ||= (data.student?.father_mobile || '').trim() || parent.fatherMobile;
+      if (!transaction.fee_dues?.length && (!fatherName || !fatherMobile)) {
         const { StudentService } = await import('../services/studentService');
         const parents = await StudentService.getParents(studentId, { silent: true });
         const picked = fatherFromParents(parents);
-        fatherName = fatherName || picked.fatherName;
-        fatherMobile = fatherMobile || picked.fatherMobile;
-      } catch {
-        /* optional fallback */
+        fatherName ||= picked.fatherName;
+        fatherMobile ||= picked.fatherMobile;
       }
+    } catch {
+      // Keep the balances and contact details already available for printing.
     }
-    const receiptNo = await resolveReceiptNo(transaction);
-    return { feeDues, fatherName, fatherMobile, receiptNo };
-  } catch {
-    const receiptNo = await resolveReceiptNo(transaction);
-    return { feeDues: [], fatherName, fatherMobile, receiptNo };
   }
+
+  const arrearsRows: readonly ArrearsDue[] = arrears ?? (
+    transaction.transaction_source === 'arrears' && transaction.academic_year && transaction.amount_due != null
+      ? [{
+          id: transaction.id,
+          due_academic_year: transaction.academic_year,
+          original_amount: transaction.amount_due,
+          paid_amount: transaction.total_paid ?? transaction.amount,
+          balance: transaction.balance_due ?? Math.max(0, transaction.amount_due - (transaction.total_paid ?? transaction.amount)),
+        }]
+      : []
+  );
+  const arrearsYears = new Set(arrearsRows.map((due) => due.due_academic_year.split('-')[0]));
+  feeDues = feeDues.filter((line) => line.balance_due <= 0 || !arrearsYears.has(line.academic_year?.split('-')[0] ?? ''));
+  const arrearsDues = arrearsRows.map((due) => normalizeFeeDueLine({
+    fee_type: `Arrears — ${due.due_academic_year}`,
+    academic_year: due.due_academic_year,
+    amount_due: due.original_amount,
+    amount_paid: due.paid_amount,
+    balance_due: due.balance,
+  }));
+  return { feeDues: [...feeDues, ...arrearsDues], arrearsDues, fatherName, fatherMobile, receiptNo: await resolveReceiptNo(transaction) };
 }
 
 export function escapeHtml(text: string): string {
@@ -1014,7 +986,7 @@ function formatClassSection(transaction: FeeTransaction): string | null {
 
 export const generateReceiptPDF = async (transaction: FeeTransaction) => {
   try {
-    const { feeDues, fatherName, fatherMobile, receiptNo } = await resolveReceiptContext(transaction);
+    const { feeDues, arrearsDues, fatherName, fatherMobile, receiptNo } = await resolveReceiptContext(transaction);
     const studentName = transaction.student_name || 'Student';
     const admissionNo = transaction.admission_no || 'N/A';
     const classSectionText = formatClassSection(transaction);
@@ -1098,15 +1070,19 @@ export const generateReceiptPDF = async (transaction: FeeTransaction) => {
     // instead of whitespace. Capped so an unusually long list can't overflow the
     // half-page (the true totals still come from the footer row).
     const MAX_DUES_ROWS = 7;
-    const shownDues = feeDues.slice(0, MAX_DUES_ROWS);
     const transportDueLine = feeDues.find((line) => isTransportFee(line.fee_type));
-    if (
-      transportDueLine &&
-      !shownDues.includes(transportDueLine) &&
-      shownDues.length === MAX_DUES_ROWS
-    ) {
-      shownDues[MAX_DUES_ROWS - 1] = transportDueLine;
-    }
+    const paidArrearsLine = transaction.transaction_source === 'arrears'
+      ? arrearsDues.find((line) => line.academic_year === transaction.academic_year)
+      : undefined;
+    const priorityDues = [
+      ...(transportDueLine ? [transportDueLine] : []),
+      ...new Set(paidArrearsLine ? [paidArrearsLine, ...arrearsDues] : arrearsDues),
+    ];
+    const selectedDues = new Set([
+      ...priorityDues,
+      ...feeDues.filter((line) => !priorityDues.includes(line)),
+    ].slice(0, MAX_DUES_ROWS));
+    const shownDues = feeDues.filter((line) => selectedDues.has(line));
     const hiddenDuesCount = feeDues.length - shownDues.length;
     const duesRowsHtml =
       shownDues

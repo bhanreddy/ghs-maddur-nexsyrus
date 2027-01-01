@@ -17,8 +17,14 @@ import { FeeService } from '../../src/services/feeService';
 import { SchoolSettingsService, SchoolSettings } from '../../src/services/schoolSettingsService';
 import { alertCompat } from '../../src/utils/crossPlatformAlert';
 import ParentFinesSection from '../../src/features/fines/ParentFinesSection';
+import ParentArrearsSection from '../../src/components/ParentArrearsSection';
 
 const FeesScreen = () => {
+  const { user } = useAuth();
+  return <FeesContent key={`${user?.userId}:${user?.portalContexts?.activeContextId}`} />;
+};
+
+const FeesContent = () => {
   const {
     theme,
     isDark
@@ -56,7 +62,7 @@ const FeesScreen = () => {
   const loadFees = async () => {
     if (!user) return;
     try {
-      const data = await StudentService.getFees(user.userId);
+      const data = await StudentService.getFees('me');
       setFeeData(data);
     } catch (error) {
 
@@ -271,7 +277,10 @@ const FeesScreen = () => {
       </Animated.View>}
     </View>
 
-    <FlatList contentContainerStyle={styles.list} data={feeData?.fees || []} renderItem={renderFeeItem} keyExtractor={(item) => item.id} showsVerticalScrollIndicator={false} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#4F46E5" />} ListHeaderComponent={<ParentFinesSection studentId="me" />} ListEmptyComponent={<View style={styles.emptyContainer}>
+    <FlatList contentContainerStyle={styles.list} data={feeData?.fees || []} renderItem={renderFeeItem} keyExtractor={(item) => item.id} showsVerticalScrollIndicator={false} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#4F46E5" />} ListHeaderComponent={<>
+      <ParentArrearsSection dues={feeData?.arrears} />
+      <ParentFinesSection studentId="me" />
+    </>} ListEmptyComponent={feeData?.arrears?.length ? null : <View style={styles.emptyContainer}>
       <Ionicons name="wallet-outline" size={64} color="#ccc" />
       <Text style={styles.emptyText}>No fee records found.</Text>
     </View>} />
